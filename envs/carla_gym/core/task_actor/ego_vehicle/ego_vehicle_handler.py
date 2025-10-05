@@ -43,7 +43,10 @@ class EgoVehicleHandler(object):
             if len(route_config[ev_id]) == 0:
                 spawn_transform = np.random.choice([x[1] for x in self._spawn_transforms])
             else:
-                spawn_transform = route_config[ev_id][0]
+                nums = len(route_config[ev_id])-50
+                idx = np.random.choice(nums)
+                spawn_transform = route_config[ev_id][idx]
+                # spawn_transform = route_config[ev_id][0]
 
             wp = self._map.get_waypoint(spawn_transform.location)
             spawn_transform.location.z = wp.transform.location.z + 1.321
@@ -55,7 +58,7 @@ class EgoVehicleHandler(object):
                 endless = False
             else:
                 endless = endless_config[ev_id]
-            target_transforms = route_config[ev_id][1:]
+            target_transforms = route_config[ev_id][(idx+1):]
             self.ego_vehicles[ev_id] = TaskVehicle(carla_vehicle, target_transforms, self._spawn_transforms, endless)
 
             self.reward_handlers[ev_id] = self._build_instance(

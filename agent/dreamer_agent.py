@@ -1,6 +1,6 @@
 import torch
 import numpy as np
-from utils import tools
+from utils.count import Every, Once, Until
 from model.world_model import WorldModel
 from model.image_behavior import ImagBehavior
 import os
@@ -14,12 +14,12 @@ class Dreamer(nn.Module):
         super(Dreamer, self).__init__()
         self._config = config
         self._logger = logger
-        self._should_log = tools.Every(config.log_every)
+        self._should_log = Every(config.log_every)
         batch_steps = config.batch_size * config.batch_length
-        self._should_train = tools.Every(batch_steps / config.train_ratio)
-        self._should_pretrain = tools.Once()
-        self._should_reset = tools.Every(config.reset_every)
-        self._should_expl = tools.Until(int(config.expl_until / config.action_repeat))
+        self._should_train = Every(batch_steps / config.train_ratio)
+        self._should_pretrain = Once()
+        self._should_reset = Every(config.reset_every)
+        self._should_expl = Until(int(config.expl_until / config.action_repeat))
         self._metrics = {}
         # this is update step
         self._step = logger.step // config.action_repeat

@@ -6,7 +6,7 @@ from model.image_behavior import ImagBehavior
 from networks.mlp import MLP
 from utils.action_dist import OneHotDist
 from networks.optimizer import Optimizer
-from utils.tools import RequiresGrad
+from networks.init_weight import RequiresGrad
 
 
 class Random(nn.Module):

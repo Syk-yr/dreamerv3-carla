@@ -3,8 +3,8 @@ from torch import nn
 from torch import distributions as torchd
 from networks.grucell import GRUCell
 from utils.action_dist import OneHotDist, ContDist
-from utils.tools import weight_init, uniform_weight_init
-from utils.tools import static_scan
+from networks.init_weight import weight_init, uniform_weight_init
+from utils.lambda_fn import static_scan
 
 
 class RSSM(nn.Module):

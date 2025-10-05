@@ -5,7 +5,7 @@ from model.multi_decoder import MultiDecoder
 from model.rssm import RSSM
 from networks.mlp import MLP
 from networks.optimizer import Optimizer
-from utils.tools import RequiresGrad
+from networks.init_weight import RequiresGrad
 
 to_np = lambda x: x.detach().cpu().numpy()
 

@@ -6,17 +6,17 @@ import sys
 
 os.environ["MUJOCO_GL"] = "osmesa"
 
-import numpy as np
-import ruamel.yaml as yaml
-
 sys.path.append(str(pathlib.Path(__file__).parent))
 
 from agent.dreamer_agent import Dreamer
 from agent.random_agent import RandomAgent
-from utils import tools
 import envs.wrappers as wrappers
 from utils.parallel import Parallel, Damy
-from utils.buffer import make_dataset
+from utils.buffer import make_dataset, load_episodes
+from utils.logger import Logger
+from networks.init_weight import recursively_load_optim_state_dict, recursively_collect_optim_state_dict
+from utils.tools import set_seed_everywhere,enable_deterministic_run, args_type
+from utils.simulate import simulate
 
 import torch
 import hydra
@@ -27,8 +27,6 @@ to_np = lambda x: x.detach().cpu().numpy()
 
 def count_steps(folder):
     return sum(int(str(n).split("-")[-1][:-4]) - 1 for n in folder.glob("*.npz"))
-
-
 
 
 import hydra
@@ -69,7 +67,7 @@ def get_config():
         recursive_update(defaults, configs[name])
     parser = argparse.ArgumentParser()
     for key, value in sorted(defaults.items(), key=lambda x: x[0]):
-        arg_type = tools.args_type(value)
+        arg_type = args_type(value)
         parser.add_argument(f"--{key}", type=arg_type, default=arg_type(value))
     config = parser.parse_args(remaining)
     return config
@@ -77,9 +75,9 @@ def get_config():
 @hydra.main(config_path='envs/carla_gym/configs', config_name='start_carla')
 def main(carla_cfg):
     config = get_config()
-    tools.set_seed_everywhere(config.seed)
+    set_seed_everywhere(config.seed)
     if config.deterministic_run:
-        tools.enable_deterministic_run()
+        enable_deterministic_run()
     logdir = pathlib.Path(config.logdir).expanduser()
     config.traindir = config.traindir or logdir / "train_eps"
     config.evaldir = config.evaldir or logdir / "eval_eps"
@@ -94,19 +92,19 @@ def main(carla_cfg):
     config.evaldir.mkdir(parents=True, exist_ok=True)
     step = count_steps(config.traindir)
     # step in logger is environmental step
-    logger = tools.Logger(logdir, config.action_repeat * step)
+    logger = Logger(logdir, config.action_repeat * step)
 
     print("Create envs.")
     if config.offline_traindir:
         directory = config.offline_traindir.format(**vars(config))
     else:
         directory = config.traindir
-    train_eps = tools.load_episodes(directory, limit=config.dataset_size)
+    train_eps = load_episodes(directory, limit=config.dataset_size)
     if config.offline_evaldir:
         directory = config.offline_evaldir.format(**vars(config))
     else:
         directory = config.evaldir
-    eval_eps = tools.load_episodes(directory, limit=1)
+    eval_eps = load_episodes(directory, limit=1)
     # make = lambda mode, id: make_env(config, mode, id)
     train_envs = [make_env(carla_cfg) for i in range(config.envs)]
     # eval_envs = [make("eval", i) for i in range(config.envs)]
@@ -126,7 +124,7 @@ def main(carla_cfg):
         print(f"Prefill dataset ({prefill} steps).")
         random_agent = RandomAgent(acts, config)
 
-        state = tools.simulate(
+        state = simulate(
             random_agent.random_agent,
             train_envs,
             train_eps,
@@ -152,7 +150,7 @@ def main(carla_cfg):
     if (logdir / "latest.pt").exists():
         checkpoint = torch.load(logdir / "latest.pt")
         agent.load_state_dict(checkpoint["agent_state_dict"])
-        tools.recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
+        recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
 
     # make sure eval will be executed once after config.steps
@@ -161,7 +159,7 @@ def main(carla_cfg):
         if config.eval_episode_num > 0:
             print("Start evaluation.")
             eval_policy = functools.partial(agent, training=False)
-            tools.simulate(
+            simulate(
                 eval_policy,
                 train_envs,
                 eval_eps,
@@ -174,7 +172,7 @@ def main(carla_cfg):
                 video_pred = agent._wm.video_pred(next(eval_dataset))
                 logger.video("eval_openl", to_np(video_pred))
         print("Start training.")
-        state = tools.simulate(
+        state = simulate(
             agent,
             train_envs,
             train_eps,
@@ -186,7 +184,7 @@ def main(carla_cfg):
         )
         items_to_save = {
             "agent_state_dict": agent.state_dict(),
-            "optims_state_dict": tools.recursively_collect_optim_state_dict(agent),
+            "optims_state_dict": recursively_collect_optim_state_dict(agent),
         }
         torch.save(items_to_save, logdir / "latest.pt")
     for env in train_envs:

@@ -59,6 +59,8 @@ class CarlaMultiAgentEnv(gym.Env):
         self.discrete_acc = [-2.0, 0.0, 2.0]
         self.discrete_steer = [-0.6, -0.2, 0.0, 0.2, 0.6]
         self.n_steer = len(self.discrete_steer)
+        self.last_steer = 0.0
+        self.soft_steer = 0.5
 
     def set_task_idx(self, task_idx):
         self._task_idx = task_idx
@@ -81,6 +83,7 @@ class CarlaMultiAgentEnv(gym.Env):
             self._task_idx = np.random.choice(self.num_tasks)
             self._task = self._all_tasks[self._task_idx].copy()
         self.clean()
+        self.last_steer = 0.0
 
         # self._wt_handler.reset(self._task['weather'])
         # logger.debug("_wt_handler reset done!!")
@@ -146,7 +149,8 @@ class CarlaMultiAgentEnv(gym.Env):
             steer = self.discrete_steer[action % self.n_steer]
         else:
             acc = action[0]
-            steer = action[1]
+            steer = self.soft_steer * action[1] + (1 - self.soft_steer) * self.last_steer
+        self.last_steer = steer
         # Convert acceleration to throttle and brake
         if acc > 0:
             throttle = np.clip(acc / 3, 0, 1)
@@ -155,7 +159,7 @@ class CarlaMultiAgentEnv(gym.Env):
             throttle = 0
             brake = np.clip(-acc / 3, 0, 1)
 
-        return carla.VehicleControl(throttle=float(1/3+throttle), steer=float(-steer), brake=float(brake),gear=1)
+        return carla.VehicleControl(throttle=float(throttle), steer=float(-steer), brake=float(brake),gear=1)
 
     def save_img(self,obs):
         img = obs['hero']['birdview']['rendered']

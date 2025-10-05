@@ -50,7 +50,7 @@ class ValeoAction(object):
         r_action = 0.0
         # 动作奖励：惩罚转向变化过大，鼓励平稳驾驶
         if abs(action[-1] - self._last_action[-1]) > 0.01:
-            r_action = -2.0 * abs(action[-1] - self._last_action[-1])
+            r_action = -5.0 * abs(action[-1] - self._last_action[-1])
         if abs(action[0] - self._last_action[0]) > 0.01:
             r_action = -1.0 * abs(action[0] - self._last_action[0])
             

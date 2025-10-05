@@ -2,13 +2,13 @@ import copy
 import torch
 from torch import nn
 
-import networks
+
 from networks.mlp import MLP
 from networks.optimizer import Optimizer
-from utils.tools import RequiresGrad
+from networks.init_weight import RequiresGrad
 from utils.tools import tensorstats
 from utils.lambda_fn import lambda_return
-from utils.tools import static_scan
+from utils.lambda_fn import static_scan
 
 to_np = lambda x: x.detach().cpu().numpy()
 
@@ -40,7 +40,7 @@ class ImagBehavior(nn.Module):
             feat_size = config.dyn_stoch * config.dyn_discrete + config.dyn_deter
         else:
             feat_size = config.dyn_stoch + config.dyn_deter
-        self.actor = networks.MLP(
+        self.actor = MLP(
             feat_size,
             (config.num_actions,),
             config.actor["layers"],
@@ -57,7 +57,7 @@ class ImagBehavior(nn.Module):
             outscale=config.actor["outscale"],
             name="Actor",
         )
-        self.value = networks.MLP(
+        self.value = MLP(
             feat_size,
             (255,) if config.critic["dist"] == "symlog_disc" else (),
             config.critic["layers"],
