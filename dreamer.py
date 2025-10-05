@@ -17,6 +17,7 @@ from utils.logger import Logger
 from networks.init_weight import recursively_load_optim_state_dict, recursively_collect_optim_state_dict
 from utils.tools import set_seed_everywhere,enable_deterministic_run, args_type
 from utils.simulate import simulate
+import random
 
 import torch
 import hydra
@@ -154,6 +155,7 @@ def main(carla_cfg):
         agent._should_pretrain._once = False
 
     # make sure eval will be executed once after config.steps
+    save_step = 0
     while agent._step < config.steps + config.eval_every:
         logger.write()
         if config.eval_episode_num > 0:
@@ -182,11 +184,19 @@ def main(carla_cfg):
             steps=config.eval_every,
             state=state,
         )
-        items_to_save = {
-            "agent_state_dict": agent.state_dict(),
-            "optims_state_dict": recursively_collect_optim_state_dict(agent),
-        }
-        torch.save(items_to_save, logdir / "latest.pt")
+        if agent._step - save_step > 5000:
+            save_step = agent._step
+            torch.save(items_to_save, logdir / f"{agent._step}.pt")
+            torch.save(items_to_save, logdir / "latest.pt")
+            # 以30%的概率重置
+            if random.random() < 0.4 and agent._step > 50000:
+                agent.reset_task_behavior()
+
+    items_to_save = {
+        "agent_state_dict": agent.state_dict(),
+        "optims_state_dict": recursively_collect_optim_state_dict(agent),
+    }
+    torch.save(items_to_save, logdir / "latest.pt")
     for env in train_envs:
         try:
             env.close()

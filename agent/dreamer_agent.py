@@ -115,3 +115,6 @@ class Dreamer(nn.Module):
                 self._metrics[name] = [value]
             else:
                 self._metrics[name].append(value)
+    
+    def reset_task_behavior(self):
+        self._task_behavior.reset()

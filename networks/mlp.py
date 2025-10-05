@@ -41,6 +41,7 @@ class MLP(nn.Module):
         self._unimix_ratio = unimix_ratio
         self._symlog_inputs = symlog_inputs
         self._device = device
+        self._outscale = outscale
 
         self.layers = nn.Sequential()
         for i in range(layers):
@@ -74,6 +75,17 @@ class MLP(nn.Module):
                 assert dist in ("tanh_normal", "normal", "trunc_normal", "huber"), dist
                 self.std_layer = nn.Linear(units, np.prod(self._shape))
                 self.std_layer.apply(uniform_weight_init(outscale))
+    
+    def reset(self):
+        self.layers.apply(weight_init)
+        if isinstance(self._shape, dict):
+            self.mean_layer.apply(uniform_weight_init(self._outscale))
+            if self._std == "learned":
+                self.std_layer.apply(uniform_weight_init(self._outscale))
+        else:
+            self.mean_layer.apply(uniform_weight_init(self._outscale))
+            if self._std == "learned":
+                self.std_layer.apply(uniform_weight_init(self._outscale))
 
     def forward(self, features, dtype=None):
         x = features

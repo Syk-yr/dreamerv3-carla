@@ -41,16 +41,16 @@ class ImagBehavior(nn.Module):
         else:
             feat_size = config.dyn_stoch + config.dyn_deter
         self.actor = MLP(
-            feat_size,
-            (config.num_actions,),
-            config.actor["layers"],
-            config.units,
-            config.act,
-            config.norm,
-            config.actor["dist"],
-            config.actor["std"],
-            config.actor["min_std"],
-            config.actor["max_std"],
+            inp_dim = feat_size,
+            shape = (config.num_actions,),
+            layers = config.actor["layers"],
+            units = config.units,
+            act = config.act,
+            norm = config.norm,
+            dist = config.actor["dist"],
+            std = config.actor["std"],
+            min_std = config.actor["min_std"],
+            max_std = config.actor["max_std"],
             absmax=1.0,
             temp=config.actor["temp"],
             unimix_ratio=config.actor["unimix_ratio"],
@@ -101,6 +101,13 @@ class ImagBehavior(nn.Module):
                 "ema_vals", torch.zeros((2,), device=self._config.device)
             )
             self.reward_ema = RewardEMA(device=self._config.device)
+
+    def reset(self):
+        self.actor.reset()
+        self.value.reset()
+        if hasattr(self, "_slow_value"):
+            self._slow_value.reset()
+            self._updates = 0
 
     def _train(
         self,
@@ -252,3 +259,23 @@ class ImagBehavior(nn.Module):
                 for s, d in zip(self.value.parameters(), self._slow_value.parameters()):
                     d.data = mix * s.data + (1 - mix) * d.data
             self._updates += 1
+    
+    def init_state_dict(self):
+        # 初始化 actor 和 value 网络的参数
+        def init_weights(m):
+            if isinstance(m, nn.Linear):
+                nn.init.xavier_uniform_(m.weight)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.Conv2d) or isinstance(m, nn.ConvTranspose2d):
+                nn.init.kaiming_uniform_(m.weight, nonlinearity='relu')
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.LayerNorm):
+                nn.init.ones_(m.weight)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+        self.actor.apply(init_weights)
+        self.value.apply(init_weights)
+        if hasattr(self, "_slow_value"):
+            self._slow_value.apply(init_weights)

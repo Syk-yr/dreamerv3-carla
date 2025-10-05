@@ -38,7 +38,7 @@ class Carla(gym.Env):
     @staticmethod
     def action_space():
         # return self._env.action_space[self._ev_id]
-        return spaces.Box(low=np.array([-3.0, -1.0]), high=np.array([3.0, 1.0]),shape=(2,), dtype=np.float32)
+        return spaces.Box(low=np.array([-3.0, -0.9]), high=np.array([3.0, 0.9]),shape=(2,), dtype=np.float32)
         # return spaces.Discrete(15)
         
     @staticmethod
