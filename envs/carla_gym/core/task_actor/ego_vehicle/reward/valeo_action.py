@@ -151,7 +151,7 @@ class ValeoAction(object):
         r_rotation = -1.0 * (angle_difference - 0.1) if angle_difference > 0.1 else 0.0
 
         
-        r_driving = ego_info['route_completion']['distance_traveled']
+        r_driving = ego_info['route_completion']['distance_traveled'] * 3
         # 总奖励 = 速度奖励 + 位置奖励 + 朝向奖励 + 终止奖励 + 动作奖励
         reward = r_speed + r_position + r_rotation + terminal_reward + r_action + r_driving
 

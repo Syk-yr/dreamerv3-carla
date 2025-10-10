@@ -60,6 +60,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self.discrete_steer = [-0.6, -0.2, 0.0, 0.2, 0.6]
         self.n_steer = len(self.discrete_steer)
         self.last_steer = 0.0
+        self.last_acc = 0.0
         self.soft_steer = 0.5
 
     def set_task_idx(self, task_idx):
@@ -84,6 +85,7 @@ class CarlaMultiAgentEnv(gym.Env):
             self._task = self._all_tasks[self._task_idx].copy()
         self.clean()
         self.last_steer = 0.0
+        self.last_acc = 0.0
 
         # self._wt_handler.reset(self._task['weather'])
         # logger.debug("_wt_handler reset done!!")
@@ -148,16 +150,19 @@ class CarlaMultiAgentEnv(gym.Env):
             acc = self.discrete_acc[action // self.n_steer]
             steer = self.discrete_steer[action % self.n_steer]
         else:
-            acc = action[0]
-            steer = self.soft_steer * action[1] + (1 - self.soft_steer) * self.last_steer
+            acc = np.clip(action[0] + self.last_acc, -30, 30)
+            # steer = self.soft_steer * action[1] + (1 - self.soft_steer) * self.last_steer
+            steer = np.clip(action[1] + self.last_steer, -15, 15)
         self.last_steer = steer
+        self.last_acc = acc
         # Convert acceleration to throttle and brake
         if acc > 0:
-            throttle = np.clip(acc / 3, 0, 1)
+            throttle = np.clip(acc / 30, 0, 1)
             brake = 0
         else:
             throttle = 0
-            brake = np.clip(-acc / 3, 0, 1)
+            brake = np.clip(-acc / 30, 0, 1)
+        steer = np.clip(steer / 30, -0.5, 0.5)
 
         return carla.VehicleControl(throttle=float(throttle), steer=float(-steer), brake=float(brake),gear=1)
 

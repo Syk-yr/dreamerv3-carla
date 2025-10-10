@@ -153,6 +153,8 @@ def main(carla_cfg):
         agent.load_state_dict(checkpoint["agent_state_dict"])
         recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
+    
+    agent.reset_task_behavior()
 
     # make sure eval will be executed once after config.steps
     save_step = 0
@@ -184,7 +186,11 @@ def main(carla_cfg):
             steps=config.eval_every,
             state=state,
         )
-        if agent._step - save_step > 5000:
+        if agent._step - save_step > 2000:
+            items_to_save = {
+                "agent_state_dict": agent.state_dict(),
+                "optims_state_dict": recursively_collect_optim_state_dict(agent),
+            }
             save_step = agent._step
             torch.save(items_to_save, logdir / f"{agent._step}.pt")
             torch.save(items_to_save, logdir / "latest.pt")
