@@ -82,6 +82,8 @@ class WorldModel(nn.Module):
         print(
             f"Optimizer model_opt has {sum(param.numel() for param in self.parameters())} variables."
         )
+        self.image_mean = torch.tensor((0.485, 0.456, 0.406),device=config.device).unsqueeze(0).unsqueeze(0)
+        self.image_std = torch.tensor((0.229, 0.224, 0.225),device=config.device).unsqueeze(0).unsqueeze(0)
         # other losses are scaled by 1.0.
         self._scales = dict(
             reward=config.reward_head["loss_scale"],
@@ -160,6 +162,7 @@ class WorldModel(nn.Module):
             for k, v in obs.items()
         }
         obs["image"] = obs["image"] / 255.0
+        obs["image"] = (obs["image"] - self.image_mean) / self.image_std
         if "discount" in obs:
             obs["discount"] *= self._config.discount
             # (batch_size, batch_length) -> (batch_size, batch_length, 1)

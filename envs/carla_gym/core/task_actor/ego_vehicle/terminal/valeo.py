@@ -56,9 +56,9 @@ class Valeo(object):
         is_free_road = (hazard_vehicle_loc is None) and (hazard_ped_loc is None) \
             and (light_state is None or light_state == carla.TrafficLightState.Green)
 
-        if is_free_road and np.mean(self._speed_queue) < 1.0:
+        if is_free_road and np.mean(self._speed_queue) < 0.2:
             self._vehicle_stuck_counter += 1
-        if np.mean(self._speed_queue) >= 1.0:
+        if np.mean(self._speed_queue) >= 0.2:
             self._vehicle_stuck_counter = 0
 
         c_vehicle_stuck = self._vehicle_stuck_counter >= self._vehicle_stuck_step

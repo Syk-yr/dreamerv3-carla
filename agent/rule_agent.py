@@ -263,7 +263,7 @@ class PIDController:
     
 
 class RuleAgent:
-    def __init__(self, env, acts, config,agent = None):
+    def __init__(self, env, acts, config, agent = None):
         self.rule = PIDController()
         self._agent = agent
         self.env = env
@@ -275,9 +275,10 @@ class RuleAgent:
             1,
         )
 
-    def agent(self,o, d, s, training=False, sample=True):
+    def agent(self,o, d, s):
         if self._agent is not None:
             self._agent.update_step()
         action = torch.tensor(self.rule.get_control(self.env), dtype=torch.float32).reshape(1, -1)
         logprob = self.random_actor.log_prob(action)
+        action[0][1] *= 8
         return {"action": action, "logprob": logprob}, None

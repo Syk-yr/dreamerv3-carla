@@ -13,7 +13,7 @@ class RandomAgent():
         else:
             self.random_actor = torchd.independent.Independent(
                 torchd.uniform.Uniform(
-                    torch.tensor(acts.low).repeat(config.envs, 1),
+                    torch.tensor(acts.low+0.5).repeat(config.envs, 1),
                     torch.tensor(acts.high).repeat(config.envs, 1),
                 ),
                 1,
