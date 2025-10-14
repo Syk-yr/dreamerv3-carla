@@ -10,6 +10,7 @@ sys.path.append(str(pathlib.Path(__file__).parent))
 
 from agent.dreamer_agent import Dreamer
 from agent.random_agent import RandomAgent
+from agent.rule_agent import RuleAgent
 import envs.wrappers as wrappers
 from utils.parallel import Parallel, Damy
 from utils.buffer import make_dataset, load_episodes
@@ -124,6 +125,19 @@ def main(carla_cfg):
         prefill = max(0, config.prefill - count_steps(config.traindir))
         print(f"Prefill dataset ({prefill} steps).")
         random_agent = RandomAgent(acts, config)
+        rule_agent = RuleAgent(train_envs[0], acts, config)
+
+        state = simulate(
+            rule_agent.agent,
+            train_envs,
+            train_eps,
+            config.traindir,
+            logger,
+            limit=config.dataset_size,
+            steps=prefill,
+        )
+        logger.step += prefill * config.action_repeat
+        print(f"Logger: ({logger.step} steps).")
 
         state = simulate(
             random_agent.random_agent,
@@ -147,7 +161,7 @@ def main(carla_cfg):
         logger,
         train_dataset,
     ).to(config.device)
-    agent.requires_grad_(requires_grad=False)
+    agent.requires_grad_(requires_grad=True)
     if (logdir / "latest.pt").exists():
         checkpoint = torch.load(logdir / "latest.pt")
         agent.load_state_dict(checkpoint["agent_state_dict"])
@@ -195,7 +209,7 @@ def main(carla_cfg):
             torch.save(items_to_save, logdir / f"{agent._step}.pt")
             torch.save(items_to_save, logdir / "latest.pt")
             # 以30%的概率重置
-            if random.random() < 0.4 and agent._step > 50000:
+            if random.random() < 0.5 and agent._step > 50000:
                 agent.reset_task_behavior()
 
     items_to_save = {

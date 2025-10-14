@@ -152,8 +152,8 @@ class CarlaMultiAgentEnv(gym.Env):
             steer = self.discrete_steer[action % self.n_steer]
         else:
             acc = np.clip(action[0], -1.0, 1.0)
-            steer = self.soft_steer * action[1] / 6 + (1 - self.soft_steer) * self.last_steer
-            steer = np.clip(steer, -0.2, 0.2)
+            steer = self.soft_steer * action[1] / 4 + (1 - self.soft_steer) * self.last_steer
+            steer = np.clip(steer, -0.25, 0.25)
             # steer = np.clip(action[1] / 100 + self.last_steer, -0.5, 0.5)
         self.last_steer = steer
         self.last_acc = acc

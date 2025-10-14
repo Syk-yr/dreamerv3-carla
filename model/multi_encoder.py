@@ -44,13 +44,15 @@ class MultiEncoder(nn.Module):
         if self.cnn_shapes:
             input_ch = sum([v[-1] for v in self.cnn_shapes.values()])
             input_shape = tuple(self.cnn_shapes.values())[0][:2] + (input_ch,)
-            # self._cnn = ConvEncoder(
-            #     input_shape, cnn_depth, act, norm, kernel_size, minres
-            # )
-            self._cnn = timm.create_model('resnet18', pretrained=True, features_only=True,out_indices=[4]) 
-            feature_info = self._cnn.feature_info.get_dicts(keys=['num_chs', 'reduction']) # 
-            self.fc = nn.Linear(feature_info[-1]['num_chs'], 1024)
-            self.outdim += 1024
+            self._cnn = ConvEncoder(
+                input_shape, cnn_depth, act, norm, kernel_size, minres
+            )
+            self.outdim += self._cnn.outdim
+
+            # self._cnn = timm.create_model('resnet18', pretrained=True, features_only=True,out_indices=[4]) 
+            # feature_info = self._cnn.feature_info.get_dicts(keys=['num_chs', 'reduction']) # 
+            # self.fc = nn.Linear(feature_info[-1]['num_chs'], 512)
+            # self.outdim += 512
         if self.mlp_shapes:
             input_size = sum([sum(v) for v in self.mlp_shapes.values()])
             self._mlp = MLP(
@@ -69,17 +71,18 @@ class MultiEncoder(nn.Module):
         outputs = []
         if self.cnn_shapes:
             inputs = torch.cat([obs[k] for k in self.cnn_shapes], -1)
-            if len(inputs.shape) == 5:
-                b,t,h,w,c = inputs.shape
-                inputs = inputs.reshape(-1, *inputs.shape[2:]).permute(0,3,1,2)
-                cnn_output = self._cnn(inputs)[0]
-                cnn_output = F.adaptive_avg_pool2d(cnn_output, (1, 1)).flatten(1)
-                cnn_output = self.fc(cnn_output).reshape(b,t,-1)
-            else:
-                inputs = inputs.permute(0,3,1,2)
-                cnn_output = self._cnn(inputs)[0]
-                cnn_output = F.adaptive_avg_pool2d(cnn_output, (1, 1)).flatten(1)
-                cnn_output = self.fc(cnn_output)
+            cnn_output = self._cnn(inputs)
+            # if len(inputs.shape) == 5:
+            #     b,t,h,w,c = inputs.shape
+            #     inputs = inputs.reshape(-1, *inputs.shape[2:]).permute(0,3,1,2)
+            #     cnn_output = self._cnn(inputs)[0]
+            #     cnn_output = F.adaptive_avg_pool2d(cnn_output, (1, 1)).flatten(1)
+            #     cnn_output = self.fc(cnn_output).reshape(b,t,-1)
+            # else:
+            #     inputs = inputs.permute(0,3,1,2)
+            #     cnn_output = self._cnn(inputs)[0]
+            #     cnn_output = F.adaptive_avg_pool2d(cnn_output, (1, 1)).flatten(1)
+            #     cnn_output = self.fc(cnn_output)
             outputs.append(cnn_output)
         if self.mlp_shapes:
             inputs = torch.cat([obs[k] for k in self.mlp_shapes], -1)

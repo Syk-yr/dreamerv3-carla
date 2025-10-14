@@ -121,9 +121,9 @@ class ImagBehavior(nn.Module):
             with torch.cuda.amp.autocast(self._use_amp):
                 imag_feat, imag_state, imag_action = self._imagine(
                     start, self.actor, self._config.imag_horizon
-                )
+                ) # 15 * 1024 * 1536
                 reward = objective(imag_feat, imag_state, imag_action)
-                actor_ent = self.actor(imag_feat).entropy()
+                actor_ent = self.actor(imag_feat).entropy() ### 15*1024*1536
                 state_ent = self._world_model.dynamics.get_dist(imag_state).entropy()
                 # this target is not scaled by ema or sym_log.
                 target, weights, base = self._compute_target(
@@ -179,7 +179,7 @@ class ImagBehavior(nn.Module):
             state, _, _ = prev
             feat = dynamics.get_feat(state)
             inp = feat.detach()
-            action = policy(inp).sample()
+            action = policy(inp).sample() ### 1024*1536 ==> action 1024*2
             succ = dynamics.img_step(state, action)
             return succ, feat, action
 
@@ -220,7 +220,7 @@ class ImagBehavior(nn.Module):
     ):
         metrics = {}
         inp = imag_feat.detach()
-        policy = self.actor(inp)
+        policy = self.actor(inp) ### 15*1024*1536
         # Q-val for actor is not transformed using symlog
         target = torch.stack(target, dim=1)
         if self._config.reward_EMA:

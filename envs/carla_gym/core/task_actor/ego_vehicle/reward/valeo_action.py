@@ -136,7 +136,7 @@ class ValeoAction(object):
         wp_unit_forward = wp_transform.rotation.get_forward_vector()
         np_wp_unit_right = np.array([-wp_unit_forward.y, wp_unit_forward.x], dtype=np.float32)
         lateral_distance = np.abs(np.dot(np_wp_unit_right, np_d_vec))      
-        r_position = -1.0 * (lateral_distance - 0.1) if lateral_distance > 0.1 else 0.0
+        r_position = -3.0 * (lateral_distance - 0.1) if lateral_distance > 0.1 else 0.0
         # loc = wp_transform.location
         # loc.z += 2.0
         # ev_loc = ev_head_transform.location
@@ -148,7 +148,7 @@ class ValeoAction(object):
         angle_difference = np.deg2rad(np.abs(trans_utils.cast_angle(
             ev_transform.rotation.yaw - wp_transform.rotation.yaw)))
         # r_rotation = -1.0 * (angle_difference / np.pi)
-        r_rotation = -1.0 * (angle_difference - 0.1) if angle_difference > 0.1 else 0.0
+        r_rotation = -3.0 * (angle_difference - 0.1) if angle_difference > 0.1 else 0.0
 
         
         r_driving = ego_info['route_completion']['distance_traveled'] * 3
