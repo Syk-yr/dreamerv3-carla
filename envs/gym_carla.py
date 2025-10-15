@@ -121,7 +121,7 @@ class Carla(gym.Env):
         obs["is_first"] = False
         obs["is_last"] = bool(done_dict[self._ev_id])
         obs["cost"] = info['step_penalty']
-        obs["is_terminal"] = obs["cost"] > 0
+        obs["is_terminal"] = bool(done_dict[self._ev_id])
         obs["obs_state"] = state["obs_state"]
         obs["image"] = state['image']
         return obs, reward_dict[self._ev_id], done_dict[self._ev_id], info_dict[self._ev_id]

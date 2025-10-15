@@ -118,7 +118,7 @@ class ImagBehavior(nn.Module):
         metrics = {}
 
         with RequiresGrad(self.actor):
-            with torch.cuda.amp.autocast(self._use_amp):
+            with torch.amp.autocast('cuda', enabled=self._use_amp):
                 imag_feat, imag_state, imag_action = self._imagine(
                     start, self.actor, self._config.imag_horizon
                 ) # 15 * 1024 * 1536
@@ -142,7 +142,7 @@ class ImagBehavior(nn.Module):
                 value_input = imag_feat
 
         with RequiresGrad(self.value):
-            with torch.cuda.amp.autocast(self._use_amp):
+            with torch.amp.autocast('cuda', enabled=self._use_amp):
                 value = self.value(value_input[:-1].detach())
                 target = torch.stack(target, dim=1)
                 # (time, batch, 1), (time, batch, 1) -> (time, batch)

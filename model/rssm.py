@@ -176,7 +176,15 @@ class RSSM(nn.Module):
                 (len(is_first), self._num_actions), device=self._device
             )
         # overwrite the prev_state only where is_first=True
-        elif torch.sum(is_first) > 0:
+        elif torch.sum(is_first) > 0: # 仅在is_first=True的情况下覆盖prev_state
+            # # 如果 prev_action 行数比 is_first少，补齐一行全零
+            # if len(prev_action) < len(is_first):
+            #     # 在 n*2 的矩阵 prev_action 前加一个 1*2 的全零矩阵
+            #     zero_action = torch.zeros((1, prev_action.shape[1]), device=prev_action.device, dtype=prev_action.dtype)
+            #     prev_action = torch.cat([zero_action, prev_action], dim=0)
+            #     for key, val in prev_state.items():
+            #         zero_state = torch.zeros_like(val[:1])
+            #         prev_state[key] = torch.cat([zero_state, val], dim=0)
             is_first = is_first[:, None]
             prev_action *= 1.0 - is_first
             init_state = self.initial(len(is_first))
@@ -188,8 +196,11 @@ class RSSM(nn.Module):
                 prev_state[key] = (
                     val * (1.0 - is_first_r) + init_state[key] * is_first_r
                 )
-
-        prior = self.img_step(prev_state, prev_action)
+        # Dynamics Model z_t = p(z_t|h_{t})
+        # Sequence model h_t = f(h_{t-1},z_{t-1},a_{t-1})
+        prior = self.img_step(prev_state, prev_action) # 以往的观测和动作推断当前的随机隐状态和确定状态
+        # 将现在的隐状态和以前的图像编码结合用于生成当前状态的随机隐状态
+        # Encoder z_t = q(z_t|h_t,x_{t})
         x = torch.cat([prior["deter"], embed], -1)
         # (batch_size, prior_deter + embed) -> (batch_size, hidden)
         x = self._obs_out_layers(x)

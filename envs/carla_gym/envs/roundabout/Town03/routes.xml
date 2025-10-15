@@ -178,7 +178,7 @@
       <waypoint x="78.3016" y="7.6107" z="0.01" yaw="0.8558" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
   </route>
-  <route id="3">
+  <route id="2">
     <ego_vehicle id="hero">
       <waypoint x="-6.3646" y="-45.2954" z="0.01" yaw="91.4135" pitch="0.0" roll="0.0"/>
       <waypoint x="-6.3486" y="-47.6026" z="0.01" yaw="91.4135" pitch="0.0" roll="0.0"/>
@@ -256,7 +256,7 @@
       <waypoint x="7.5789" y="-42.8299" z="0.01" yaw="271.4136" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
   </route>
-  <route id="4">
+  <route id="3">
     <ego_vehicle id="hero">
       <waypoint x="1.4326" y="43.5557" z="0.01" yaw="269.6375" pitch="0.0" roll="0.0"/>
       <waypoint x="1.5419" y="41.5000" z="0.01" yaw="269.6375" pitch="0.0" roll="0.0"/>

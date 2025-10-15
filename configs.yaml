@@ -1,6 +1,6 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-torch/outputs/dreamer_carla_1'
+  logdir: '/home/yk/syk/dreamerv3-torch/outputs/dreamer_carla_2'
   traindir: null
   evaldir: null
   offline_traindir: ''
@@ -15,7 +15,7 @@ defaults:
   reset_every: 0
   device: 'cuda:0'
   compile: True
-  precision: 16
+  precision: 32
   debug: False
   video_pred_log: True
 
@@ -68,7 +68,7 @@ defaults:
   pretrain: 100
   model_lr: 1e-4
   opt_eps: 1e-8
-  grad_clip: 1000
+  grad_clip: 100
   dataset_size: 1000000
   opt: 'adam'
 
