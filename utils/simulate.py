@@ -14,6 +14,7 @@ def simulate(
     steps=0,
     episodes=0,
     state=None,
+    use_lips = False,
 ):
     # initialize or unpack simulation state
     if state is None:
@@ -23,12 +24,12 @@ def simulate(
         obs = [None] * len(envs)
         agent_state = None
         reward = [0] * len(envs)
-        # obses = []
-        # agent_states = []
+        obses = []
+        agent_states = []
     else:
         step, episode, done, length, obs, agent_state, reward = state
-        # obses = obs
-        # agent_states = [] if agent_state is None else [agent_state]
+        obses = obs
+        agent_states = [] if agent_state is None else [agent_state]
     while (steps and step < steps) or (episodes and episode < episodes):
         # reset envs if necessary
         if done.any():
@@ -45,14 +46,17 @@ def simulate(
                 add_to_cache(cache, envs[index].id, t)
                 # replace obs with done by initial state
                 obs[index] = result
-            # obses = obs
-            # agent_states = [] if agent_state is None else [agent_state]
+            obses = obs
+            agent_states = [] if agent_state is None else [agent_state]
         # step agents
-        obs = {k: np.stack([o[k] for o in obs]) for k in obs[0] if "log_" not in k}
-        # obs = {k: np.stack([o[k] for o in obses]) for k in obses[0] if "log_" not in k}
-        action, agent_state = agent(obs, done, agent_state)
-        # agent_states.append(agent_state)
-        # agent_states = agent_states[-16:]
+        if use_lips:
+            obs = {k: np.stack([o[k] for o in obses]) for k in obses[0] if "log_" not in k}
+            action, agent_state = agent(obs, done, agent_states)
+            agent_states.append(agent_state)
+            agent_states = agent_states[-8:]
+        else:
+            obs = {k: np.stack([o[k] for o in obs]) for k in obs[0] if "log_" not in k}
+            action, agent_state = agent(obs, done, agent_state)
         if isinstance(action, dict):
             action = [
                 {k: np.array(action[k][i].detach().cpu()) for k in action}
@@ -65,8 +69,9 @@ def simulate(
         results = [e.step(a) for e, a in zip(envs, action)]
         results = [r() for r in results]
         obs, reward, done = zip(*[p[:3] for p in results])
-        # obses.append(obs[0])
-        # obses = obses[-16:]
+        if use_lips:
+            obses.append(obs[0])
+            obses = obses[-8:]
         obs = list(obs)
         reward = list(reward)
         done = np.stack(done)

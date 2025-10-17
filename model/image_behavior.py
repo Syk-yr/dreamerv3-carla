@@ -4,6 +4,8 @@ from torch import nn
 
 
 from networks.mlp import MLP
+from networks.lipsnet_mean_mlp import Actor_MEAN_MLP
+from networks.lipsnet_mlp import Actor_MLP
 from networks.optimizer import Optimizer
 from networks.init_weight import RequiresGrad
 from utils.tools import tensorstats
@@ -40,23 +42,41 @@ class ImagBehavior(nn.Module):
             feat_size = config.dyn_stoch * config.dyn_discrete + config.dyn_deter
         else:
             feat_size = config.dyn_stoch + config.dyn_deter
-        self.actor = MLP(
-            inp_dim = feat_size,
-            shape = (config.num_actions,),
-            layers = config.actor["layers"],
-            units = config.units,
-            act = config.act,
-            norm = config.norm,
-            dist = config.actor["dist"],
-            std = config.actor["std"],
-            min_std = config.actor["min_std"],
-            max_std = config.actor["max_std"],
-            absmax=1.0,
-            temp=config.actor["temp"],
-            unimix_ratio=config.actor["unimix_ratio"],
-            outscale=config.actor["outscale"],
-            name="Actor",
-        )
+        
+        if config.use_lips:
+            self.actor = Actor_MLP(
+                inp_dim = feat_size,
+                shape = (config.num_actions,),
+                layers = config.actor["layers"],
+                units = config.units,
+                act = config.act,
+                norm = config.norm,
+                dist = config.actor["dist"],
+                std = config.actor["std"],
+                min_std = config.actor["min_std"],
+                max_std = config.actor["max_std"],
+                absmax=1.0,
+                outscale=config.actor["outscale"],
+                name="Actor",
+            )
+        else:
+            self.actor = MLP(
+                inp_dim = feat_size,
+                shape = (config.num_actions,),
+                layers = config.actor["layers"],
+                units = config.units,
+                act = config.act,
+                norm = config.norm,
+                dist = config.actor["dist"],
+                std = config.actor["std"],
+                min_std = config.actor["min_std"],
+                max_std = config.actor["max_std"],
+                absmax=1.0,
+                temp=config.actor["temp"],
+                unimix_ratio=config.actor["unimix_ratio"],
+                outscale=config.actor["outscale"],
+                name="Actor",
+            )
         self.value = MLP(
             feat_size,
             (255,) if config.critic["dist"] == "symlog_disc" else (),
@@ -139,6 +159,10 @@ class ImagBehavior(nn.Module):
                 actor_loss -= self._config.actor["entropy"] * actor_ent[:-1, ..., None]
                 actor_loss = torch.mean(actor_loss)
                 metrics.update(mets)
+                if self._config.use_lips:
+                    reg_loss = self.actor(imag_feat[0].detach(), training = True)
+                    actor_loss -= reg_loss
+                    metrics.update({"regularization_loss":to_np(reg_loss)})
                 value_input = imag_feat
 
         with RequiresGrad(self.value):
@@ -219,8 +243,6 @@ class ImagBehavior(nn.Module):
         base,
     ):
         metrics = {}
-        inp = imag_feat.detach()
-        policy = self.actor(inp) ### 15*1024*1536
         # Q-val for actor is not transformed using symlog
         target = torch.stack(target, dim=1)
         if self._config.reward_EMA:
@@ -235,11 +257,15 @@ class ImagBehavior(nn.Module):
         if self._config.imag_gradient == "dynamics":
             actor_target = adv
         elif self._config.imag_gradient == "reinforce":
+            inp = imag_feat.detach()
+            policy = self.actor(inp) ### 15*1024*1536
             actor_target = (
                 policy.log_prob(imag_action)[:-1][:, :, None]
                 * (target - self.value(imag_feat[:-1]).mode()).detach()
             )
         elif self._config.imag_gradient == "both":
+            inp = imag_feat.detach()
+            policy = self.actor(inp) ### 15*1024*1536
             actor_target = (
                 policy.log_prob(imag_action)[:-1][:, :, None]
                 * (target - self.value(imag_feat[:-1]).mode()).detach()

@@ -167,7 +167,15 @@ class RSSM(nn.Module):
                 torchd.independent.Independent(torchd.normal.Normal(mean, std), 1)
             )
         return dist
-
+    def expend_states(self, prev_action, prev_state):
+        # 在 n*2 的矩阵 prev_action 前加一个 1*2 的全零矩阵
+        zero_action = torch.zeros((1, prev_action.shape[1]), device=prev_action.device, dtype=prev_action.dtype)
+        prev_action = torch.cat([zero_action, prev_action], dim=0)
+        for key, val in prev_state.items():
+            zero_state = torch.zeros_like(val[:1])
+            prev_state[key] = torch.cat([zero_state, val], dim=0)
+        return prev_action, prev_state
+    
     def obs_step(self, prev_state, prev_action, embed, is_first, sample=True):
         # initialize all prev_state
         if prev_state == None or torch.sum(is_first) == len(is_first):
@@ -177,14 +185,8 @@ class RSSM(nn.Module):
             )
         # overwrite the prev_state only where is_first=True
         elif torch.sum(is_first) > 0: # 仅在is_first=True的情况下覆盖prev_state
-            # # 如果 prev_action 行数比 is_first少，补齐一行全零
-            # if len(prev_action) < len(is_first):
-            #     # 在 n*2 的矩阵 prev_action 前加一个 1*2 的全零矩阵
-            #     zero_action = torch.zeros((1, prev_action.shape[1]), device=prev_action.device, dtype=prev_action.dtype)
-            #     prev_action = torch.cat([zero_action, prev_action], dim=0)
-            #     for key, val in prev_state.items():
-            #         zero_state = torch.zeros_like(val[:1])
-            #         prev_state[key] = torch.cat([zero_state, val], dim=0)
+            if len(is_first) > len(prev_action):
+                prev_action, prev_state = self.expend_states(prev_action, prev_state)
             is_first = is_first[:, None]
             prev_action *= 1.0 - is_first
             init_state = self.initial(len(is_first))
@@ -196,6 +198,8 @@ class RSSM(nn.Module):
                 prev_state[key] = (
                     val * (1.0 - is_first_r) + init_state[key] * is_first_r
                 )
+        if len(is_first) > len(prev_action):
+            prev_action, prev_state = self.expend_states(prev_action, prev_state)
         # Dynamics Model z_t = p(z_t|h_{t})
         # Sequence model h_t = f(h_{t-1},z_{t-1},a_{t-1})
         prior = self.img_step(prev_state, prev_action) # 以往的观测和动作推断当前的随机隐状态和确定状态
@@ -296,3 +300,13 @@ class RSSM(nn.Module):
         loss = dyn_scale * dyn_loss + rep_scale * rep_loss
 
         return loss, value, dyn_loss, rep_loss
+    
+    def value(self, post, prior):
+        kld = torchd.kl.kl_divergence
+        dist = lambda x: self.get_dist(x)
+        sg = lambda x: {k: v.detach() for k, v in x.items()}
+        value = kld(
+            dist(post) if self._discrete else dist(post)._dist,
+            dist(sg(prior)) if self._discrete else dist(sg(prior))._dist,
+        )
+        return value

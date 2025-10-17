@@ -70,10 +70,10 @@ class Dreamer(nn.Module):
     def _policy(self, obs, state, training):
         if state is None or (isinstance(state, list) and len(state)==0):
             latent = action = None
-        # elif isinstance(state, list):
-        #     latent = [list(st)[0] for st in state]
-        #     latent = {k: torch.cat([o[k] for o in latent]) for k in latent[0]}
-        #     action = torch.cat([list(st)[1] for st in state])
+        elif isinstance(state, list):
+            latent = [list(st)[0] for st in state]
+            latent = {k: torch.cat([o[k] for o in latent]) for k in latent[0]}
+            action = torch.cat([list(st)[1] for st in state])
         else:
             latent, action = state
         obs = self._wm.preprocess(obs)
@@ -92,10 +92,12 @@ class Dreamer(nn.Module):
             actor = self._task_behavior.actor(feat)
             action = actor.sample()
         logprob = actor.log_prob(action)
-        # latent = {k: v.detach()[[-1]] if len(v) > 1 else v.detach() for k, v in latent.items()}
-        # action = action.detach()[[-1]] if len(action) > 1 else action.detach()
-        latent = {k: v.detach() for k, v in latent.items()}
-        action = action.detach()
+        if self._config.use_lips:
+            latent = {k: v.detach()[[-1]] if len(v) > 1 else v.detach() for k, v in latent.items()}
+            action = action.detach()[[-1]] if len(action) > 1 else action.detach()
+        else:
+            latent = {k: v.detach() for k, v in latent.items()}
+            action = action.detach()
         if self._config.actor["dist"] == "onehot_gumble":
             action = torch.one_hot(
                 torch.argmax(action, dim=-1), self._config.num_actions

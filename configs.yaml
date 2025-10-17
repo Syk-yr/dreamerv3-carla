@@ -1,11 +1,11 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-torch/outputs/dreamer_carla_2'
+  logdir: '/home/yk/syk/dreamerv3-torch/outputs/dreamer_lips'
   traindir: null
   evaldir: null
   offline_traindir: ''
   offline_evaldir: ''
-  seed: 0
+  seed: 1
   deterministic_run: False
   steps: 1e6
   parallel: False
@@ -92,6 +92,7 @@ defaults:
   disag_layers: 4
   disag_units: 400
   disag_action_cond: False
+  use_lips: true
 
 carla_configs:
   LAGRANGE: false

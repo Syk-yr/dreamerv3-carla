@@ -90,6 +90,29 @@ class WorldModel(nn.Module):
             cont=config.cont_head["loss_scale"],
         )
 
+        self._frozen = False
+
+    def load_wm(self, path):
+        checkpoint = torch.load(path)
+        self.load_state_dict(checkpoint["wm_state_dict"], strict=False, assign=True)
+
+    def freeze_wm(self):
+        if self._frozen:
+            return
+        self.heads["decoder"] = None
+
+        self._model_opt = None
+        for param in self.parameters():
+            param.requires_grad = False
+
+        self._model_opt = None
+        self._frozen = True
+
+    def unfreeze_wm(self):
+        for param in self.parameters():
+            param.requires_grad = True
+        self._frozen = False
+
     def _train(self, data):
         # action (batch_size, batch_length, act_dim)
         # image (batch_size, batch_length, h, w, ch)
@@ -97,21 +120,17 @@ class WorldModel(nn.Module):
         # discount (batch_size, batch_length)
         data = self.preprocess(data)
 
-        with RequiresGrad(self):
-            with torch.amp.autocast('cuda', enabled=self._use_amp):
+        if self._frozen:
+            with torch.no_grad():
                 embed = self.encoder(data)
                 post, prior = self.dynamics.observe(
-                    embed, data["action"], data["is_first"]
-                )
-                kl_free = self._config.kl_free
-                dyn_scale = self._config.dyn_scale
-                rep_scale = self._config.rep_scale
-                kl_loss, kl_value, dyn_loss, rep_loss = self.dynamics.kl_loss(
-                    post, prior, kl_free, dyn_scale, rep_scale
-                )
-                assert kl_loss.shape == embed.shape[:2], kl_loss.shape
+                        embed, data["action"], data["is_first"]
+                    )
+                kl_value = self.dynamics.value(post, prior)
                 preds = {}
                 for name, head in self.heads.items():
+                    if head is None:
+                        continue
                     grad_head = name in self._config.grad_heads
                     feat = self.dynamics.get_feat(post)
                     feat = feat if grad_head else feat.detach()
@@ -120,25 +139,50 @@ class WorldModel(nn.Module):
                         preds.update(pred)
                     else:
                         preds[name] = pred
-                losses = {}
-                for name, pred in preds.items():
-                    loss = -pred.log_prob(data[name])
-                    assert loss.shape == embed.shape[:2], (name, loss.shape)
-                    losses[name] = loss
-                scaled = {
-                    key: value * self._scales.get(key, 1.0)
-                    for key, value in losses.items()
-                }
-                model_loss = sum(scaled.values()) + kl_loss
-            metrics = self._model_opt(torch.mean(model_loss), self.parameters())
+                metrics = {}
+        else:
+            with RequiresGrad(self):
+                with torch.amp.autocast('cuda', enabled=self._use_amp):
+                    embed = self.encoder(data)
+                    post, prior = self.dynamics.observe(
+                        embed, data["action"], data["is_first"]
+                    )
+                    kl_free = self._config.kl_free
+                    dyn_scale = self._config.dyn_scale
+                    rep_scale = self._config.rep_scale
+                    kl_loss, kl_value, dyn_loss, rep_loss = self.dynamics.kl_loss(
+                        post, prior, kl_free, dyn_scale, rep_scale
+                    )
+                    assert kl_loss.shape == embed.shape[:2], kl_loss.shape
+                    preds = {}
+                    for name, head in self.heads.items():
+                        grad_head = name in self._config.grad_heads
+                        feat = self.dynamics.get_feat(post)
+                        feat = feat if grad_head else feat.detach()
+                        pred = head(feat)
+                        if type(pred) is dict:
+                            preds.update(pred)
+                        else:
+                            preds[name] = pred
+                    losses = {}
+                    for name, pred in preds.items():
+                        loss = -pred.log_prob(data[name])
+                        assert loss.shape == embed.shape[:2], (name, loss.shape)
+                        losses[name] = loss
+                    scaled = {
+                        key: value * self._scales.get(key, 1.0)
+                        for key, value in losses.items()
+                    }
+                    model_loss = sum(scaled.values()) + kl_loss
+                metrics = self._model_opt(torch.mean(model_loss), self.parameters())
 
-        metrics.update({f"{name}_loss": to_np(loss) for name, loss in losses.items()})
-        metrics["kl_free"] = kl_free
-        metrics["dyn_scale"] = dyn_scale
-        metrics["rep_scale"] = rep_scale
-        metrics["dyn_loss"] = to_np(dyn_loss)
-        metrics["rep_loss"] = to_np(rep_loss)
-        metrics["kl"] = to_np(torch.mean(kl_value))
+            metrics.update({f"{name}_loss": to_np(loss) for name, loss in losses.items()})
+            metrics["kl_free"] = kl_free
+            metrics["dyn_scale"] = dyn_scale
+            metrics["rep_scale"] = rep_scale
+            metrics["dyn_loss"] = to_np(dyn_loss)
+            metrics["rep_loss"] = to_np(rep_loss)
+            metrics["kl"] = to_np(torch.mean(kl_value))
         with torch.amp.autocast('cuda', enabled=self._use_amp):
             metrics["prior_ent"] = to_np(
                 torch.mean(self.dynamics.get_dist(prior).entropy())
