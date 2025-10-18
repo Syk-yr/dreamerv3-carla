@@ -1,6 +1,6 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-torch/outputs/dreamer_lips'
+  logdir: '/home/syk/Project/dreamerv3-torch/outputs/dreamer_carla_5'
   traindir: null
   evaldir: null
   offline_traindir: ''
