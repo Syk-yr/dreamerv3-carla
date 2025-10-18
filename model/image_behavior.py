@@ -157,12 +157,12 @@ class ImagBehavior(nn.Module):
                     base,
                 )
                 actor_loss -= self._config.actor["entropy"] * actor_ent[:-1, ..., None]
-                actor_loss = torch.mean(actor_loss)
-                metrics.update(mets)
                 if self._config.use_lips:
                     reg_loss = self.actor(imag_feat[0].detach(), training = True)
-                    actor_loss -= reg_loss
+                    actor_loss += reg_loss
                     metrics.update({"regularization_loss":to_np(reg_loss)})
+                actor_loss = torch.mean(actor_loss)
+                metrics.update(mets)
                 value_input = imag_feat
 
         with RequiresGrad(self.value):
