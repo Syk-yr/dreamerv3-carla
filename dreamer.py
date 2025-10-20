@@ -200,7 +200,7 @@ def main(carla_cfg):
             steps=config.eval_every,
             state=state,
         )
-        if agent._step - save_step > 2000:
+        if agent._step - save_step > 5000:
             items_to_save = {
                 "agent_state_dict": agent.state_dict(),
                 "optims_state_dict": recursively_collect_optim_state_dict(agent),
@@ -209,7 +209,7 @@ def main(carla_cfg):
             torch.save(items_to_save, logdir / f"{agent._step}.pt")
             torch.save(items_to_save, logdir / "latest.pt")
             # 以30%的概率重置
-            if random.random() < 0.5 and agent._step > 50000:
+            if random.random() < 0.2 and agent._step > 50000:
                 agent.reset_task_behavior()
 
     items_to_save = {

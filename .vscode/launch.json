@@ -12,10 +12,10 @@
       "console": "integratedTerminal"
     },
     {
-      "name": "dreamer_lips",
+      "name": "dreamer_freeze_wm",
       "type": "debugpy",
       "request": "launch",
-      "program": "${workspaceFolder}/dreamer_lips.py",
+      "program": "${workspaceFolder}/dreamer_freeze_wm.py",
       "console": "integratedTerminal"
     },
     {
@@ -26,7 +26,7 @@
       "console": "integratedTerminal"
     },
     {
-      "name": "dreamer",
+      "name": "dreamer_test",
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/dreamer_test.py",

@@ -91,6 +91,8 @@ def simulate(
             transition["reward"] = r
             transition["discount"] = info.get("discount", np.array(1 - float(d)))
             add_to_cache(cache, env.id, transition)
+            if is_eval and d:
+                cache[envs[0].id]['done_info'] = info
 
         if done.any():
             indices = [index for index, d in enumerate(done) if d]

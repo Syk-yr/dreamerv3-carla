@@ -142,9 +142,22 @@ class ImagBehavior(nn.Module):
                 imag_feat, imag_state, imag_action = self._imagine(
                     start, self.actor, self._config.imag_horizon
                 ) # 15 * 1024 * 1536
+                if self._config.clip_horizon:
+                    state_ent = self._world_model.dynamics.get_dist(imag_state).entropy() # 15*1024
+                    state_ent_mean = state_ent.mean(dim=1)
+                    threshold = torch.quantile(state_ent.mean(dim=1)[1:],0.85)
+                    idx = 1
+                    for i, val in enumerate(state_ent_mean):
+                        if val > threshold:
+                            idx = max(i,2)
+                            break
+                    imag_feat = imag_feat[:idx]
+                    imag_state = {'stoch':imag_state['stoch'][:idx], \
+                                  'deter':imag_state['deter'][:idx], \
+                                    'logit':imag_state['logit'][:idx]}
+                    imag_action = imag_action[:idx]
                 reward = objective(imag_feat, imag_state, imag_action)
                 actor_ent = self.actor(imag_feat).entropy() ### 15*1024*1536
-                state_ent = self._world_model.dynamics.get_dist(imag_state).entropy()
                 # this target is not scaled by ema or sym_log.
                 target, weights, base = self._compute_target(
                     imag_feat, imag_state, reward

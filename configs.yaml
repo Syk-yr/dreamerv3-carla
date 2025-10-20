@@ -1,11 +1,11 @@
 defaults:
 
-  logdir: '/home/syk/Project/dreamerv3-torch/outputs/dreamer_carla_5'
+  logdir: '/home/syk/Project/dreamerv3-torch/outputs/dreamer_carla_clip_horizon'
   traindir: null
   evaldir: null
   offline_traindir: ''
   offline_evaldir: ''
-  seed: 1
+  seed: 0
   deterministic_run: False
   steps: 1e6
   parallel: False
@@ -17,7 +17,7 @@ defaults:
   compile: True
   precision: 32
   debug: False
-  video_pred_log: True
+  video_pred_log: true
 
   # Environment
   task: 'carla_roundabout'
@@ -92,7 +92,8 @@ defaults:
   disag_layers: 4
   disag_units: 400
   disag_action_cond: False
-  use_lips: true
+  use_lips: False
+  clip_horizon: True
 
 carla_configs:
   LAGRANGE: false

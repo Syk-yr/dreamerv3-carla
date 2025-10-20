@@ -122,11 +122,11 @@ def main(carla_cfg):
     ).to(config.device)
     agent.requires_grad_(requires_grad=False)
     if (logdir / "latest.pt").exists():
-        checkpoint = torch.load(logdir / "latest.pt")
+        checkpoint = torch.load(logdir / "251000_test.pt")
         agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
         recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
-    config.eval_episode_num = 100
+    config.eval_episode_num = 1000
     # make sure eval will be executed once after config.steps
     logger.write()
     if config.eval_episode_num > 0:
@@ -140,6 +140,7 @@ def main(carla_cfg):
             logger,
             is_eval=True,
             episodes=config.eval_episode_num,
+            use_lips = config.use_lips
         )
         if config.video_pred_log:
             video_pred = agent._wm.video_pred(next(eval_dataset))
