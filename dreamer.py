@@ -208,9 +208,9 @@ def main(carla_cfg):
             save_step = agent._step
             torch.save(items_to_save, logdir / f"{agent._step}.pt")
             torch.save(items_to_save, logdir / "latest.pt")
-            # 以30%的概率重置
-            if random.random() < 0.2 and agent._step > 50000:
-                agent.reset_task_behavior()
+            # # 以30%的概率重置
+            # if random.random() < 0.2 and agent._step > 50000:
+            #     agent.reset_task_behavior()
 
     items_to_save = {
         "agent_state_dict": agent.state_dict(),
