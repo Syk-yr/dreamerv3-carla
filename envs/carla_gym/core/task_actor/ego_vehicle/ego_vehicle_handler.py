@@ -6,7 +6,7 @@ import numpy as np
 from importlib import import_module
 
 PENALTY_COLLISION_PEDESTRIAN = 0.50
-PENALTY_COLLISION_VEHICLE = 0.60
+PENALTY_COLLISION_VEHICLE = 1.0
 PENALTY_COLLISION_STATIC = 0.65
 PENALTY_TRAFFIC_LIGHT = 0.70
 PENALTY_STOP = 0.80
@@ -95,13 +95,14 @@ class EgoVehicleHandler(object):
         for ev_id, control in control_dict.items():
             self.ego_vehicles[ev_id].vehicle.apply_control(control)
     def compute_step_penalty(self, info):
-        score_penalty_step = 1.0 * (PENALTY_OUTSIDE_LANE ** info['outside_lane'])\
-                    * (PENALTY_WRONG_LANE ** info['wrong_lane']) \
-                    * (PENALTY_COLLISION_STATIC ** info['collisions_layout']) \
-                    * (PENALTY_COLLISION_VEHICLE ** info['collisions_vehicle']) \
-                    * (PENALTY_COLLISION_PEDESTRIAN ** info['collisions_pedestrian']) \
-                    * (PENALTY_TRAFFIC_LIGHT ** info['run_red_light']) \
-                    * (PENALTY_STOP ** info['run_stop_sign'])
+        # score_penalty_step = 1.0 * (PENALTY_OUTSIDE_LANE ** info['outside_lane'])\
+        #             * (PENALTY_WRONG_LANE ** info['wrong_lane']) \
+        #             * (PENALTY_COLLISION_VEHICLE ** info['collisions_vehicle'])
+                    # * (PENALTY_COLLISION_STATIC ** info['collisions_layout']) \
+                    # * (PENALTY_COLLISION_PEDESTRIAN ** info['collisions_pedestrian']) \
+                    # * (PENALTY_TRAFFIC_LIGHT ** info['run_red_light']) \
+                    # * (PENALTY_STOP ** info['run_stop_sign'])
+        score_penalty_step = info['collisions_vehicle']
         return score_penalty_step
     def tick(self, timestamp):
         reward_dict, done_dict, info_dict = {}, {}, {}
@@ -122,7 +123,7 @@ class EgoVehicleHandler(object):
             # accumulate into buffers
             self.reward_buffers[ev_id].append(reward)
             penalty_step={'collisions_pedestrian':0,'collisions_layout':0,\
-                          'collisions_vehicle':0,
+                          'collisions_vehicle':0.0,
                           'run_red_light':0,'encounter_light':0, \
                           'route_deviation':0, 'wrong_lane':0,'blocked':0,\
                             'run_stop_sign':0,'outside_lane':0}
@@ -131,10 +132,10 @@ class EgoVehicleHandler(object):
                     penalty_step['collisions_layout'] = 1
                     self.info_buffers[ev_id]['collisions_layout'].append(info['collision'])
                 elif info['collision']['collision_type'] == 1:
-                    penalty_step['collisions_vehicle'] = 2
+                    penalty_step['collisions_vehicle'] = 1.0
                     self.info_buffers[ev_id]['collisions_vehicle'].append(info['collision'])
                 elif info['collision']['collision_type'] == 2:
-                    penalty_step['collisions_pedestrian'] = 2
+                    penalty_step['collisions_pedestrian'] = 1
                     self.info_buffers[ev_id]['collisions_pedestrian'].append(info['collision'])
                 else:
                     self.info_buffers[ev_id]['collisions_others'].append(info['collision'])

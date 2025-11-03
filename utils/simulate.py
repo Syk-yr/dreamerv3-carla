@@ -44,6 +44,7 @@ def simulate(
                 t["discount"] = 1.0
                 # initial state should be added to cache
                 add_to_cache(cache, envs[index].id, t)
+                cache[envs[index].id]['collision_episode'] = [result['collision'] > 0]
                 # replace obs with done by initial state
                 obs[index] = result
             obses = obs
@@ -93,6 +94,7 @@ def simulate(
             add_to_cache(cache, env.id, transition)
             if is_eval and d:
                 cache[envs[0].id]['done_info'] = info
+            cache[envs[0].id]['collision_episode'] = [info['collision'] is not None]
 
         if done.any():
             indices = [index for index, d in enumerate(done) if d]

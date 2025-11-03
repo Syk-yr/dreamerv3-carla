@@ -124,9 +124,9 @@ def main(carla_cfg):
     if (logdir / "latest.pt").exists():
         checkpoint = torch.load(logdir / "251000_test.pt")
         agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
-        recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
+        # recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
-    config.eval_episode_num = 1000
+    config.eval_episode_num = 200
     # make sure eval will be executed once after config.steps
     logger.write()
     if config.eval_episode_num > 0:

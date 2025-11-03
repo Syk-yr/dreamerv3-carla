@@ -20,9 +20,16 @@ def add_to_cache(cache, id, transition):
             else:
                 cache[id][key].append(convert(val))
 
+def up_step_penalty(episodes):
+    collision_penalty = [0.001673, 0.002496, 0.00372, 0.00555, 0.00829, 0.01236, 0.0184, 0.0275, 0.041, 0.061, 0.091, 0.136, 0.204, 0.303, 0.451, 0.6735, 1.0]
+    for key, val in episodes.items():
+        if val['collision_episode'][-1]:
+            val['collision'][-len(collision_penalty):] = np.array(collision_penalty,dtype=np.float32)
+
 def save_episodes(directory, episodes):
     directory = pathlib.Path(directory).expanduser()
     directory.mkdir(parents=True, exist_ok=True)
+    up_step_penalty(episodes)
     for filename, episode in episodes.items():
         length = len(episode["reward"])
         filename = directory / f"{filename}-{length}.npz"
@@ -41,6 +48,8 @@ def from_generator(generator, batch_size):
             batch.append(next(generator))
         data = {}
         for key in batch[0].keys():
+            if key == 'collision_episode':
+                continue
             data[key] = []
             for i in range(batch_size):
                 data[key].append(batch[i][key])
@@ -54,7 +63,7 @@ def sample_episodes(episodes, length, seed=0):
         size = 0
         ret = None
         p = np.array(
-            [len(next(iter(episode.values()))) for episode in episodes.values()]
+            [len(next(iter(episode.values()))) * (1 + episode['collision_episode'][-1]*4) for episode in episodes.values()]
         )
         p = p / np.sum(p)
         while size < length:
@@ -122,6 +131,24 @@ def load_episodes(directory, limit=None, reverse=True):
                 break
     return episodes
 
+def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
+    directory = pathlib.Path(directory).expanduser()
+    episodes = collections.OrderedDict()
+    idx = 0
+    for filename in sorted(directory.glob("*.npz")):
+        try:
+            with filename.open("rb") as f:
+                episode = np.load(f, allow_pickle=allow_pickle)
+                episode = {k: episode[k] for k in episode.keys()}
+        except Exception as e:
+            print(f"Could not load episode: {e}")
+            continue
+        episodes[str(filename)] = episode
+        idx += 1
+        if num_episodes is not None and idx >= num_episodes:
+            break
+    return episodes
+
 
 def erase_over_episodes(cache, dataset_size):
     step_in_dataset = 0
@@ -136,6 +163,52 @@ def erase_over_episodes(cache, dataset_size):
     return step_in_dataset
 
 def make_dataset(episodes, config):
-    generator = sample_episodes(episodes, config.batch_length)
-    dataset = from_generator(generator, config.batch_size)
+    if config.batch_length < 16:
+        dataset = batch_sample_episodes(episodes, config.batch_size, config.batch_length)
+    else:
+        generator = sample_episodes(episodes, config.batch_length)
+        dataset = from_generator(generator, config.batch_size)
     return dataset
+
+def batch_sample_episodes(episodes, batch_size, length, seed=0):
+    np_random = np.random.RandomState(seed)
+    episodes_list = list(episodes.values())
+    
+    while True:
+        # 批量选择episode和起始点
+        valid_episodes = [ep for ep in episodes_list if len(next(iter(ep.values()))) >= length+5]
+        if not valid_episodes:
+            continue
+            
+        # 计算权重
+        p = np.array([len(next(iter(ep.values()))) * (1 + ep['collision_episode'][-1]*2) 
+                     for ep in valid_episodes])
+        p = p / np.sum(p)
+        
+        # 批量选择episodes
+        selected_indices = np_random.choice(len(valid_episodes), size=batch_size, p=p)
+        
+        start_indices = np_random.randint(0, 
+                                         [len(valid_episodes[i]['reward']) - length + 1 
+                                          for i in selected_indices])
+        # sample_keys = [key for key in valid_episodes[0].keys() 
+        #           if key != 'collision_episode' and "log_" not in key]
+        sample_keys = ['image','reward','action','is_terminal']
+        # 一次性构建batch数据
+        batch_data = {}
+        for key in sample_keys:
+            # 批量提取数据段
+            segments = []
+            for i, (ep_idx, start_idx) in enumerate(zip(selected_indices, start_indices)):
+                episode = valid_episodes[ep_idx]
+                segment = episode[key][start_idx:start_idx + length]
+                segments.append(segment)
+            
+            batch_data[key] = np.stack(segments, axis=0)
+            
+            # 处理is_first标志
+            if key == "is_first":
+                batch_data[key][:, 0] = True
+                batch_data[key][:, 1:] = False
+        
+        yield batch_data

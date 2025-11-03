@@ -133,6 +133,7 @@ class ImagBehavior(nn.Module):
         self,
         start,
         objective,
+        collision,
     ):
         self._update_slow_target()
         metrics = {}
@@ -157,6 +158,12 @@ class ImagBehavior(nn.Module):
                                     'logit':imag_state['logit'][:idx]}
                     imag_action = imag_action[:idx]
                 reward = objective(imag_feat, imag_state, imag_action)
+                if 'collision' in self._config.grad_heads:
+                    collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()
+                    act_collision = (collision * imag_action[...,0,None])
+                    act_collision = act_collision[act_collision != 0]
+                    collision_loss = torch.clamp(act_collision.mean(),-0.5, 3)
+                    metrics.update({"collision_loss":to_np(collision_loss)})
                 actor_ent = self.actor(imag_feat).entropy() ### 15*1024*1536
                 # this target is not scaled by ema or sym_log.
                 target, weights, base = self._compute_target(
@@ -171,10 +178,12 @@ class ImagBehavior(nn.Module):
                 )
                 actor_loss -= self._config.actor["entropy"] * actor_ent[:-1, ..., None]
                 if self._config.use_lips:
-                    reg_loss = self.actor(imag_feat[0].detach(), training = True)
+                    reg_loss = self.actor(imag_feat[0].detach(), training = True)-0.6
                     actor_loss += reg_loss
                     metrics.update({"regularization_loss":to_np(reg_loss)})
                 actor_loss = torch.mean(actor_loss)
+                if 'collision' in self._config.grad_heads:
+                    actor_loss += collision_loss
                 metrics.update(mets)
                 value_input = imag_feat
 

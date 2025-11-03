@@ -1,11 +1,11 @@
 defaults:
 
-  logdir: '/home/syk/Project/dreamerv3-torch/outputs/dreamer_carla_clip_horizon'
+  logdir: '/home/syk/Project/dreamerv3-torch/outputs/dreamer_collision_10image_step'
   traindir: null
   evaldir: null
   offline_traindir: ''
   offline_evaldir: ''
-  seed: 0
+  seed: 1
   deterministic_run: False
   steps: 1e6
   parallel: False
@@ -38,7 +38,7 @@ defaults:
   dyn_mean_act: 'none'
   dyn_std_act: 'sigmoid2'
   dyn_min_std: 0.1
-  grad_heads: ['decoder', 'reward', 'cont']
+  grad_heads: ['decoder', 'reward', 'cont', 'collision']
   units: 512
   act: 'SiLU'
   norm: True
@@ -75,7 +75,7 @@ defaults:
   # Behavior.
   discount: 0.933
   discount_lambda: 0.95
-  imag_horizon: 15
+  imag_horizon: 2
   imag_gradient: 'dynamics'
   imag_gradient_mix: 0.0
   eval_state_mean: False
@@ -93,7 +93,7 @@ defaults:
   disag_units: 400
   disag_action_cond: False
   use_lips: False
-  clip_horizon: True
+  clip_horizon: False
 
 carla_configs:
   LAGRANGE: false

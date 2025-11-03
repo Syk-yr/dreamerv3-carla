@@ -98,7 +98,7 @@ class ValeoAction(object):
 
         # 取所有期望速度的最小值作为最终期望速度
         desired_speed = min(self._maxium_speed, desired_spd_veh, desired_spd_ped, desired_spd_rl, desired_spd_stop)
-        if ev_speed_long < 0.1:
+        if ev_speed_long < 0.1 and desired_speed > 5.0 and hazard_vehicle_loc is None:
             r_speed = -10
         else:
             # compute the wpt line direction

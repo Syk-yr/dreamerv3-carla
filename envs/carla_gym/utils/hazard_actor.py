@@ -18,7 +18,7 @@ def is_within_distance_ahead(target_location, max_distance, up_angle_th=60):
         False：否则
     """
     distance = np.linalg.norm(target_location[0:2])  # 计算目标点在x-y平面上的距离
-    if distance < 0.01:
+    if distance < 0.2:
         # 距离极近，认为在前方
         return True
     if distance > max_distance:

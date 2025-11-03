@@ -33,6 +33,7 @@ class Carla(gym.Env):
                     terminal_configs=terminal_configs, host=cfg.host, port=cfg.port,
                     seed=cfg.seed, no_rendering=cfg.no_rendering, **env_setup['env_configs'])
         self.pid_info = {}
+        self.forward_speed = 0
 
     
     @staticmethod
@@ -58,6 +59,7 @@ class Carla(gym.Env):
         ev_heading = input_data['route']['ev_heading']
         ev_heading = np.array([np.cos(ev_heading),np.sin(ev_heading)],dtype=np.float32)
         speed = input_data['speed']['speed_xy'][0]
+        self.forward_speed = speed[0]
         ev_pos = input_data['route']['ev_pos']
 
 
@@ -109,7 +111,9 @@ class Carla(gym.Env):
 
 
     def step(self, action):
-        print(action)
+        # # print(action)
+        if self.forward_speed > 7.6:
+            action[0] = min(action[0],0.4)
         ev_action = self._env.process_act(action)
         ev_action = {self._ev_id:ev_action}
         obs_dict, reward_dict, done_dict, info_dict = self._env.step(ev_action)
@@ -120,7 +124,7 @@ class Carla(gym.Env):
         obs = {}
         obs["is_first"] = False
         obs["is_last"] = bool(done_dict[self._ev_id])
-        obs["cost"] = info['step_penalty']
+        obs["collision"] = info['step_penalty']
         obs["is_terminal"] = bool(done_dict[self._ev_id])
         obs["obs_state"] = state["obs_state"]
         obs["image"] = state['image']
@@ -137,7 +141,7 @@ class Carla(gym.Env):
         obs["is_first"] = True
         obs["is_last"] = False
         obs["is_terminal"] = False
-        obs["cost"] = 0
+        obs["collision"] = 0
         obs["obs_state"] = state["obs_state"]
         obs["image"] = state["image"]
         return obs

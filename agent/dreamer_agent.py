@@ -114,7 +114,10 @@ class Dreamer(nn.Module):
         reward = lambda f, s, a: self._wm.heads["reward"](
             self._wm.dynamics.get_feat(s)
         ).mode()
-        metrics.update(self._task_behavior._train(start, reward)[-1])
+        collision = lambda f, s, a: self._wm.heads["collision"]\
+            (self._wm.dynamics.get_feat(s)).mode() if 'collision' in self._config.grad_heads \
+            else None
+        metrics.update(self._task_behavior._train(start, reward,collision)[-1])
         if self._config.expl_behavior != "greedy":
             mets = self._expl_behavior.train(start, context, data)[-1]
             metrics.update({"expl_" + key: value for key, value in mets.items()})
