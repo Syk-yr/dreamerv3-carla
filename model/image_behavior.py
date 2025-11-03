@@ -11,7 +11,7 @@ from networks.init_weight import RequiresGrad
 from utils.tools import tensorstats
 from utils.lambda_fn import lambda_return
 from utils.lambda_fn import static_scan
-
+import numpy as np
 to_np = lambda x: x.detach().cpu().numpy()
 
 class RewardEMA:
@@ -157,6 +157,7 @@ class ImagBehavior(nn.Module):
                                   'deter':imag_state['deter'][:idx], \
                                     'logit':imag_state['logit'][:idx]}
                     imag_action = imag_action[:idx]
+                    metrics.update({"horizon_idx":np.array([idx])})
                 reward = objective(imag_feat, imag_state, imag_action)
                 if 'collision' in self._config.grad_heads:
                     collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()
