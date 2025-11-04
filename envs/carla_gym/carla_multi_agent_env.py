@@ -228,6 +228,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self.set_no_rendering_mode(self._world, no_rendering)
 
         # self._tm.set_hybrid_physics_mode(True)
+        # self._tm.set_hybrid_physics_radius(50.0)
 
         # self._tm.set_global_distance_to_leading_vehicle(5.0)
         # logger.debug("trafficmanager set_global_distance_to_leading_vehicle")

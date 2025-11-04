@@ -1,13 +1,13 @@
 defaults:
 
-  logdir: '/home/syk/Project/dreamerv3-torch/outputs/dreamer_collision_10image_step'
+  logdir: '/home/yk/syk/dreamerv3-carla/outputs/collision_horizion' # lips_horizion' # collision_lips # collision_horizion
   traindir: null
   evaldir: null
   offline_traindir: ''
   offline_evaldir: ''
   seed: 1
   deterministic_run: False
-  steps: 1e6
+  steps: 3e5
   parallel: False
   eval_every: 1e4
   eval_episode_num: 0
@@ -65,7 +65,7 @@ defaults:
   batch_size: 16
   batch_length: 64
   train_ratio: 512
-  pretrain: 100
+  pretrain: 6000
   model_lr: 1e-4
   opt_eps: 1e-8
   grad_clip: 100
@@ -75,7 +75,7 @@ defaults:
   # Behavior.
   discount: 0.933
   discount_lambda: 0.95
-  imag_horizon: 2
+  imag_horizon: 20
   imag_gradient: 'dynamics'
   imag_gradient_mix: 0.0
   eval_state_mean: False
@@ -93,7 +93,8 @@ defaults:
   disag_units: 400
   disag_action_cond: False
   use_lips: False
-  clip_horizon: False
+  clip_horizon: True
+  collision: True
 
 carla_configs:
   LAGRANGE: false

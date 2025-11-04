@@ -162,10 +162,10 @@ def main(carla_cfg):
         train_dataset,
     ).to(config.device)
     agent.requires_grad_(requires_grad=True)
-    if (logdir / "latest.pt").exists():
-        checkpoint = torch.load(logdir / "latest.pt")
-        agent.load_state_dict(checkpoint["agent_state_dict"])
-        recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
+    if (logdir / "251000_base.pt").exists():
+        checkpoint = torch.load(logdir / "251000_base.pt")
+        agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
+        # recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
     
     agent.reset_task_behavior()

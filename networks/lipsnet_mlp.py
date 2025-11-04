@@ -137,12 +137,17 @@ class Actor_MLP(nn.Module):
         self.layers[-1].apply(uniform_weight_init(self._outscale))
         if self._std == "learned":
             self.std_layer.apply(uniform_weight_init(self._outscale))
+
+        self.filter_kernel = nn.Parameter(torch.cat([
+                torch.ones(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32),
+                torch.randn(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32) * self._kernel_scale],
+                dim=2
+            )).to(self._device)
         
-        # if self.enable_fft_2d:
-        #     if self.norm_layer_type == "batch_norm":
-        #         self.norm_layer = nn.BatchNorm1d(self._inp_dim).to(self._device)
-        #     elif self.norm_layer_type == "layer_norm":
-        #         self.norm_layer = nn.LayerNorm(self._inp_dim).to(self._device)
+        self.jacobian_fn = torch.vmap(torch.func.jacrev(self.layers))
+        self.regularization_loss = 0
+        
+        # 
         #     self.filter_kernel = nn.Parameter(torch.cat([
         #         torch.ones(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32),
         #         torch.randn(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32) * self._kernel_scale],

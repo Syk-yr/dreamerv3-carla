@@ -159,7 +159,7 @@ class ImagBehavior(nn.Module):
                     imag_action = imag_action[:idx]
                     metrics.update({"horizon_idx":np.array([idx])})
                 reward = objective(imag_feat, imag_state, imag_action)
-                if 'collision' in self._config.grad_heads:
+                if 'collision' in self._config.grad_heads and self._config.collision:
                     collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()
                     act_collision = (collision * imag_action[...,0,None])
                     act_collision = act_collision[act_collision != 0]
@@ -183,7 +183,7 @@ class ImagBehavior(nn.Module):
                     actor_loss += reg_loss
                     metrics.update({"regularization_loss":to_np(reg_loss)})
                 actor_loss = torch.mean(actor_loss)
-                if 'collision' in self._config.grad_heads:
+                if 'collision' in self._config.grad_heads and self._config.collision:
                     actor_loss += collision_loss
                 metrics.update(mets)
                 value_input = imag_feat
