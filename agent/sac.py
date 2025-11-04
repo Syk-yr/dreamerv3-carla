@@ -80,7 +80,7 @@ class SAC(nn.Module):
 
     def _policy(self, obs, state, training):
         obs = preprocess(obs,self._config.device)
-        embed = self._task_behavior.encoder(obs['image'])
+        embed = self._task_behavior.encoder({'image':obs['image']})
         action, logprob= self._task_behavior.act.get_action_logprob(embed)
         if self._config.use_lips:
             action = action.detach()[[-1]] if len(action) > 1 else action.detach()
