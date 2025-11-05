@@ -34,38 +34,38 @@ class ActorBehavior(nn.Module):
         self.alpha_optim = torch.optim.Adam((self.alpha_log,), lr=config.actor['lr'])
         kw = dict(wd=config.weight_decay, opt=config.opt, use_amp=self._use_amp)
         self.clip_grad_norm = 3.0
-        self._actor_opt = Optimizer(
-            "actor",
-            self.act.parameters(),
-            config.actor["lr"],
-            config.actor["eps"],
-            self.clip_grad_norm,
-            **kw,
-        )
+        # self._actor_opt = Optimizer(
+        #     "actor",
+        #     self.act.parameters(),
+        #     config.actor["lr"],
+        #     config.actor["eps"],
+        #     self.clip_grad_norm,
+        #     **kw,
+        # )
         print(
             f"Optimizer actor_opt has {sum(param.numel() for param in self.act.parameters())} variables."
         )
-        self._value_opt = Optimizer(
-            "value",
-            self.cri.parameters(),
-            config.critic["lr"],
-            config.critic["eps"],
-            self.clip_grad_norm,
-            **kw,
-        )
+        # self._value_opt = Optimizer(
+        #     "value",
+        #     self.cri.parameters(),
+        #     config.critic["lr"],
+        #     config.critic["eps"],
+        #     self.clip_grad_norm,
+        #     **kw,
+        # )
         print(
             f"Optimizer value_opt has {sum(param.numel() for param in self.cri.parameters())} variables."
         )
-        self._alpha_opt = Optimizer(
-            "alpha",
-            (self.alpha_log,),
-            config.actor['lr'],
-            config.actor["eps"],
-            self.clip_grad_norm,
-            **kw,
-        )
+        # self._alpha_opt = Optimizer(
+        #     "alpha",
+        #     (self.alpha_log,),
+        #     config.actor['lr'],
+        #     config.actor["eps"],
+        #     self.clip_grad_norm,
+        #     **kw,
+        # )
     
-    def load_image_encoder(self, path='model/sac_image_encoder_pt/encoder.pt'):
+    def load_image_encoder(self, path):
         checkpoint = torch.load(path)
         self.encoder.load_state_dict(checkpoint["agent_state_dict"])
 
@@ -129,8 +129,8 @@ class ActorBehavior(nn.Module):
 
         metrics.update({"obj_critics":obj_critic.item()})
         # 直接顺着这个总Loss一举反传更新这2个网络的参数，并以 soft update 方式更新它们的目标网络的参数。
-        # self.optimizer_update(self.cri_optimizer, obj_critic,retain_graph=True)
-        metrics.update(self._value_opt(obj_critic, self.cri.parameters()))
+        self.optimizer_update(self.cri_optimizer, obj_critic,retain_graph=True)
+        # metrics.update(self._value_opt(obj_critic, self.cri.parameters()))
         self.soft_update(self.cri_target, self.cri, self.soft_update_tau)
 
         '''objective of alpha (temperature parameter automatic adjustment)'''
@@ -148,8 +148,8 @@ class ActorBehavior(nn.Module):
         # 官方实现是将连续动作下的 target_entropy 设为负数非对数值 -|A| 并计算-log_prob-target_entropy；
         # 而库作者和天授则将 target_entropy 设为正数对数值 log(|A|) 且 Loss 公式相同。
         obj_alpha = (self.alpha_log * (log_prob - self.target_entropy).detach()).mean()
-        # self.optimizer_update(self.alpha_optim, obj_alpha)
-        metrics.update(self._alpha_opt(obj_alpha, (self.alpha_log,)))
+        self.optimizer_update(self.alpha_optim, obj_alpha)
+        # metrics.update(self._alpha_opt(obj_alpha, (self.alpha_log,)))
 
         '''objective of actor'''
         # obj_actor 即为 Actor/策略网络/πφ 的 Loss
@@ -170,8 +170,8 @@ class ActorBehavior(nn.Module):
         
         q_value_pg = self.cri_target(state, a_noise_pg).mean()
         obj_actor = -(q_value_pg + log_prob * alpha).mean()
-        # self.optimizer_update(self.act_optimizer, obj_actor)
-        metrics.update(self._actor_opt(obj_actor, self.act.parameters()))
+        self.optimizer_update(self.act_optimizer, obj_actor)
+        # metrics.update(self._actor_opt(obj_actor, self.act.parameters()))
         metrics.update({"obj_actors":(-obj_actor.item())})
         
         # return obj_critic.item(), -obj_actor.item(), self.alpha_log.exp().detach().item()

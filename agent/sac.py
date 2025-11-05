@@ -48,7 +48,7 @@ class SAC(nn.Module):
         self._update_count = 0
         self._dataset = dataset        
         self._task_behavior = ActorBehavior(config, obs_space, act_space)
-        self._task_behavior.load_image_encoder()
+        self._task_behavior.load_image_encoder('/home/yk/syk/dreamerv3-carla/model/sac_image_encoder_pt/encoder.pt')
         if (
             config.compile and os.name != "nt"
         ):  # compilation is not supported on windows

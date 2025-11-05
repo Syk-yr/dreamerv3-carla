@@ -1,13 +1,13 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-carla/outputs/sac_2'
+  logdir: '/home/yk/syk/dreamerv3-carla/outputs/sac'
   traindir: null
   evaldir: null
   offline_traindir: ''
   offline_evaldir: ''
   seed: 1
   deterministic_run: False
-  steps: 1e6
+  steps: 3e5
   parallel: False
   eval_every: 1e4
   eval_episode_num: 0
