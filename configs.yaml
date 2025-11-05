@@ -1,6 +1,6 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-carla/outputs/collision_horizion' # lips_horizion' # collision_lips # collision_horizion
+  logdir: '/home/syk/Project/dreamerv3-torch/outputs/horizon' # lips_horizion' # collision_lips # collision_horizion
   traindir: null
   evaldir: null
   offline_traindir: ''
@@ -11,7 +11,7 @@ defaults:
   parallel: False
   eval_every: 1e4
   eval_episode_num: 0
-  log_every: 1e4
+  log_every: 1e3
   reset_every: 0
   device: 'cuda:0'
   compile: True
@@ -94,7 +94,7 @@ defaults:
   disag_action_cond: False
   use_lips: False
   clip_horizon: True
-  collision: True
+  collision: False
 
 carla_configs:
   LAGRANGE: false
