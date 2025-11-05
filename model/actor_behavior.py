@@ -65,6 +65,10 @@ class ActorBehavior(nn.Module):
             **kw,
         )
     
+    def load_image_encoder(self, path='model/sac_image_encoder_pt/encoder.pt'):
+        checkpoint = torch.load(path)
+        self.encoder.load_state_dict(checkpoint["agent_state_dict"])
+
     def get_obj_critic_raw(self, data) : # -> tuple(Tensor, Tensor):
         """
         Calculate the loss of networks with **uniform sampling**.
@@ -78,17 +82,16 @@ class ActorBehavior(nn.Module):
             reward, mask, action, image, next_s = data['reward'],data['cont'],data['action'],data['image'],data['next_image']
             
             next_s = self.encoder({'image':next_s}).detach()
+            state = self.encoder({'image':image}).detach()
 
             next_a = self.act_target(next_s)
             # Q(s_t+1, a_t+1)
             critic_targets: torch.Tensor = self.cri_target(next_s, next_a)
             (next_q, min_indices) = torch.min(critic_targets, dim=1, keepdim=True)
             q_label = reward.reshape(-1,1) + mask * next_q
-        state = self.encoder({'image':image})
         q = self.cri(state, action)
         obj_critic = self.criterion(q, q_label)
-
-        return obj_critic, state.detach()
+        return obj_critic, state
     
     @staticmethod
     def soft_update(target_net, current_net, tau: float):
