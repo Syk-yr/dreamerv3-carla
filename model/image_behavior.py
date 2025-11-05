@@ -146,7 +146,7 @@ class ImagBehavior(nn.Module):
                 if self._config.clip_horizon:
                     state_ent = self._world_model.dynamics.get_dist(imag_state).entropy() # 15*1024
                     state_ent_mean = state_ent.mean(dim=1)
-                    threshold = torch.quantile(state_ent.mean(dim=1)[1:],0.85)
+                    threshold = torch.quantile(state_ent_mean[1:],0.75)
                     idx = 1
                     for i, val in enumerate(state_ent_mean):
                         if val > threshold:
@@ -158,6 +158,7 @@ class ImagBehavior(nn.Module):
                                     'logit':imag_state['logit'][:idx]}
                     imag_action = imag_action[:idx]
                     metrics.update({"horizon_idx":np.array([idx])})
+                    metrics.update({"horizon_threshold":np.array([threshold])})
                 reward = objective(imag_feat, imag_state, imag_action)
                 if 'collision' in self._config.grad_heads and self._config.collision:
                     collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()
