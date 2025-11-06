@@ -158,7 +158,7 @@ class ImagBehavior(nn.Module):
                                     'logit':imag_state['logit'][:idx]}
                     imag_action = imag_action[:idx]
                     metrics.update({"horizon_idx":np.array([idx])})
-                    metrics.update({"horizon_threshold":np.array([threshold])})
+                    metrics.update({"horizon_threshold":to_np(threshold)})
                 reward = objective(imag_feat, imag_state, imag_action)
                 if 'collision' in self._config.grad_heads and self._config.collision:
                     collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()
