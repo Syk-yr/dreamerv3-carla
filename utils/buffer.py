@@ -77,7 +77,7 @@ def sample_episodes(episodes, length, seed=0):
                 ret = {
                     k: v[index : min(index + length, total)].copy()
                     for k, v in episode.items()
-                    if "log_" not in k
+                    if "log_" not in k and 'info' not in k
                 }
                 if "is_first" in ret:
                     ret["is_first"][0] = True
@@ -90,7 +90,7 @@ def sample_episodes(episodes, length, seed=0):
                         ret[k], v[index : min(index + possible, total)].copy(), axis=0
                     )
                     for k, v in episode.items()
-                    if "log_" not in k
+                    if "log_" not in k and 'info' not in k
                 }
                 if "is_first" in ret:
                     ret["is_first"][size] = True

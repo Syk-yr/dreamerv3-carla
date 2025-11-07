@@ -5,14 +5,16 @@ import numpy as np
 #             "dreamer_carla_clip_horizon",\
 #             "dreamer_carla_4_warm_start_wm",\
 #             "dreamer_carla_lips_horizon"]
-directorys = ['dreamer_collision_action_loss']
+directorys = ['norm']
 for directory in directorys:
-    path = "/home/syk/Project/dreamerv3-torch/outputs/" + directory + "/eval_eps"
+    path = "/home/yk/syk/dreamerv3-carla/train_data/" + directory + "/eval_eps"
     eval_eps = load_all_episodes(path, num_episodes=1000, allow_pickle=True)
     all_actions = []
     unsuccess = 0
+    all = 0
     route_completed_in_m = 0
     for _, episode in eval_eps.items():
+        all += 1
         for key, val in episode.items():
             if key == 'action':
                 all_actions.append(val)
@@ -34,4 +36,8 @@ for directory in directorys:
     print("action_mean: ", action_mean)
     print("action_std: ", action_std)
     print("unsuccess: ", unsuccess)
+    print("all: ", all)
+    print("unsuccess rate: ", unsuccess/all)
+    print("route_completed_in_m: ", route_completed_in_m)
+    print("route_completed_in_m_mean: ", route_completed_in_m/all)
     print('end')
