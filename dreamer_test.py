@@ -12,7 +12,7 @@ from agent.dreamer_agent import Dreamer
 from agent.random_agent import RandomAgent
 import envs.wrappers as wrappers
 from utils.parallel import Parallel, Damy
-from utils.buffer import make_dataset, load_episodes
+from utils.buffer import make_eval_dataset, load_episodes
 from utils.logger import Logger
 from networks.init_weight import recursively_load_optim_state_dict, recursively_collect_optim_state_dict
 from utils.tools import set_seed_everywhere,enable_deterministic_run, args_type
@@ -48,7 +48,7 @@ def get_config():
     args, remaining = parser.parse_known_args()
     yaml = YAML(typ='safe', pure=True)
     configs = yaml.load(
-        (pathlib.Path(sys.argv[0]).parent / "configs.yaml").read_text()
+        (pathlib.Path(sys.argv[0]).parent / "configs_test.yaml").read_text()
     )
     # configs = yaml.safe_load(
     #     (pathlib.Path(sys.argv[0]).parent / "configs.yaml").read_text()
@@ -112,7 +112,7 @@ def main(carla_cfg):
     config.num_actions = acts.n if hasattr(acts, "n") else acts.shape[0]
 
     print("Simulate agent.")
-    eval_dataset = make_dataset(eval_eps, config)
+    eval_dataset = make_eval_dataset(eval_eps)
     agent = Dreamer(
         eval_envs[0].observation_space,
         eval_envs[0].action_space,
@@ -122,7 +122,7 @@ def main(carla_cfg):
     ).to(config.device)
     agent.requires_grad_(requires_grad=False)
     if (logdir / "latest.pt").exists():
-        checkpoint = torch.load(logdir / "251000_test.pt")
+        checkpoint = torch.load(logdir / "latest.pt")
         agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
         # recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
@@ -132,19 +132,20 @@ def main(carla_cfg):
     if config.eval_episode_num > 0:
         print("Start evaluation.")
         eval_policy = functools.partial(agent, training=False)
-        simulate(
-            eval_policy,
-            eval_envs,
-            eval_eps,
-            config.evaldir,
-            logger,
-            is_eval=True,
-            episodes=config.eval_episode_num,
-            use_lips = config.use_lips
-        )
-        if config.video_pred_log:
-            video_pred = agent._wm.video_pred(next(eval_dataset))
-            logger.video("eval_openl", to_np(video_pred))
+        for _ in range(config.eval_episode_num):
+            simulate(
+                eval_policy,
+                eval_envs,
+                eval_eps,
+                config.evaldir,
+                logger,
+                is_eval=True,
+                episodes=1,
+                use_lips = config.use_lips
+            )
+            if config.video_pred_log:
+                video_pred = agent._wm.video_pred(next(eval_dataset))
+                logger.video("eval_openl", to_np(video_pred))
     for env in eval_envs:
         try:
             env.close()

@@ -137,3 +137,5 @@ dmypy.json
 .vscode/*
 outputs/*
 train_data/*
+train_data_2/*
+draw_pictures/*

@@ -26,6 +26,7 @@ COLOR_YELLOW = (255, 255, 0)
 COLOR_YELLOW_2 = (160, 160, 0)
 COLOR_WHITE = (255, 255, 255)
 COLOR_ALUMINIUM_0 = (238, 238, 236)
+COLOR_ALUMINIUM_2 = (180, 180, 180)
 COLOR_ALUMINIUM_3 = (136, 138, 133)
 COLOR_ALUMINIUM_5 = (46, 52, 54)
 
@@ -170,6 +171,9 @@ class ObsManager(ObsManagerBase):
                 and abs(ev_loc.z - w.location.z) < 8.0
             c_ev = abs(ev_loc.x - w.location.x) < 1.0 and abs(ev_loc.y - w.location.y) < 1.0
             return c_distance and (not c_ev)
+        def ego_is_within_distance(w):
+            c_ev = abs(ev_loc.x - w.location.x) < 1.0 and abs(ev_loc.y - w.location.y) < 1.0
+            return c_ev
         vehicle_bbox_list = []
         for label in [carla.CityObjectLabel.Car,carla.CityObjectLabel.Bus,carla.CityObjectLabel.Truck,\
                       carla.CityObjectLabel.Motorcycle,carla.CityObjectLabel.Bicycle]:
@@ -178,6 +182,7 @@ class ObsManager(ObsManagerBase):
         walker_bbox_list = self._world.get_level_bbs(carla.CityObjectLabel.Pedestrians)
         if self._scale_bbox:
             vehicles = self._get_surrounding_actors(vehicle_bbox_list, is_within_distance, 1.0)
+            egos = self._get_surrounding_actors(vehicle_bbox_list, ego_is_within_distance, 1.0)
             walkers = self._get_surrounding_actors(walker_bbox_list, is_within_distance, 2.0)
         else:
             vehicles = self._get_surrounding_actors(vehicle_bbox_list, is_within_distance)
@@ -188,12 +193,12 @@ class ObsManager(ObsManagerBase):
         tl_red = TrafficLightHandler.get_stopline_vtx(ev_loc, 2)
         stops = self._get_stops(self._parent_actor.criteria_stop)
 
-        self._history_queue.append((vehicles, walkers, tl_green, tl_yellow, tl_red, stops))
+        self._history_queue.append((egos, vehicles, walkers, tl_green, tl_yellow, tl_red, stops))
 
         M_warp = self._get_warp_transform(ev_loc, ev_rot)
 
         # objects with history
-        vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks \
+        ego_masks, vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks \
             = self._get_history_masks(M_warp)
 
         # road_mask, lane_mask
@@ -236,6 +241,9 @@ class ObsManager(ObsManagerBase):
             image[mask] = tint(COLOR_BLUE, (h_len-i)*0.2)
         for i, mask in enumerate(walker_masks):
             image[mask] = tint(COLOR_CYAN, (h_len-i)*0.2)
+        
+        for i, mask in enumerate(ego_masks):
+            image[mask] = tint(COLOR_ALUMINIUM_2, (i)*0.2)
 
         image[ev_mask] = COLOR_WHITE
         # image[obstacle_mask] = COLOR_BLUE
@@ -270,20 +278,21 @@ class ObsManager(ObsManagerBase):
 
     def _get_history_masks(self, M_warp):
         qsize = len(self._history_queue)
-        vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks = [], [], [], [], [], []
+        ego_masks, vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks = [], [], [], [], [], [], []
         for idx in self._history_idx:
             idx = max(idx, -1 * qsize)
 
-            vehicles, walkers, tl_green, tl_yellow, tl_red, stops = self._history_queue[idx]
+            egos, vehicles, walkers, tl_green, tl_yellow, tl_red, stops = self._history_queue[idx]
 
             vehicle_masks.append(self._get_mask_from_actor_list(vehicles, M_warp))
+            ego_masks.append(self._get_mask_from_actor_list(egos, M_warp))
             walker_masks.append(self._get_mask_from_actor_list(walkers, M_warp))
             tl_green_masks.append(self._get_mask_from_stopline_vtx(tl_green, M_warp))
             tl_yellow_masks.append(self._get_mask_from_stopline_vtx(tl_yellow, M_warp))
             tl_red_masks.append(self._get_mask_from_stopline_vtx(tl_red, M_warp))
             stop_masks.append(self._get_mask_from_actor_list(stops, M_warp))
 
-        return vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks
+        return ego_masks, vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks
 
     def _get_mask_from_stopline_vtx(self, stopline_vtx, M_warp):
         mask = np.zeros([self._width, self._width], dtype=np.uint8)

@@ -161,11 +161,11 @@ class ImagBehavior(nn.Module):
                     metrics.update({"horizon_threshold":to_np(threshold)})
                 reward = objective(imag_feat, imag_state, imag_action)
                 if 'collision' in self._config.grad_heads and self._config.collision:
-                    collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()
+                    collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()*5
                     act_collision = (collision * imag_action[...,0,None])
                     act_collision = act_collision[act_collision != 0]
                     collision_loss = torch.clamp(act_collision.mean(),-0.5, 3)
-                    metrics.update({"collision_loss":to_np(collision_loss)})
+                    metrics.update({"image_collision_loss":to_np(collision_loss)})
                 actor_ent = self.actor(imag_feat).entropy() ### 15*1024*1536
                 # this target is not scaled by ema or sym_log.
                 target, weights, base = self._compute_target(

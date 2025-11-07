@@ -98,6 +98,23 @@ def sample_episodes(episodes, length, seed=0):
         yield ret
 
 
+def get_episodes(episodes):
+    while True:
+        episode = list(episodes.values())[-1]
+        total = len(next(iter(episode.values())))
+        if total < 2:
+            continue
+        ret = {
+            k: v.copy()
+            for k, v in episode.items()
+            if "log_" not in k and 'info' not in k
+        }
+        if "is_first" in ret:
+            ret["is_first"][0] = True
+        yield ret
+
+
+
 def load_episodes(directory, limit=None, reverse=True):
     directory = pathlib.Path(directory).expanduser()
     episodes = collections.OrderedDict()
@@ -168,6 +185,11 @@ def make_dataset(episodes, config):
     else:
         generator = sample_episodes(episodes, config.batch_length)
         dataset = from_generator(generator, config.batch_size)
+    return dataset
+
+def make_eval_dataset(episodes):
+    generator = get_episodes(episodes)
+    dataset = from_generator(generator, 1)
     return dataset
 
 def batch_sample_episodes(episodes, batch_size, length, seed=0):
