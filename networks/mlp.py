@@ -167,6 +167,14 @@ class MLP(nn.Module):
             dist = DiscDist(logits=mean, device=self._device)
         elif dist == "symlog_mse":
             dist = SymlogDist(mean)
+        elif dist == "mse":
+            # For regression tasks, output is used directly as mode
+            dist = MSEDist(mean)
+        elif dist == "mse_sigmoid":
+            # For [0,1] range regression (e.g., collision risk)
+            # Apply sigmoid to map output to [0,1] range
+            mean = torch.sigmoid(mean)
+            dist = MSEDist(mean)
         else:
             raise NotImplementedError(dist)
         return dist

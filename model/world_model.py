@@ -70,13 +70,13 @@ class WorldModel(nn.Module):
         if 'collision' in config.grad_heads:
             self.heads["collision"] = MLP(
                 feat_size,
-                (255,) if config.reward_head["dist"] == "symlog_disc" else (),
-                config.reward_head["layers"],
+                (),
+                config.cont_head["layers"],
                 config.units,
                 config.act,
                 config.norm,
-                dist=config.reward_head["dist"],
-                outscale=config.reward_head["outscale"],
+                dist="mse_sigmoid",
+                outscale=config.cont_head["outscale"],
                 device=config.device,
                 name="Collision",
             )
