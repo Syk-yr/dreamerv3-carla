@@ -216,6 +216,7 @@ def main(carla_cfg):
         "agent_state_dict": agent.state_dict(),
         "optims_state_dict": recursively_collect_optim_state_dict(agent),
     }
+    torch.save(items_to_save, logdir / f"{agent._step}.pt")
     torch.save(items_to_save, logdir / "latest.pt")
     for env in train_envs:
         try:

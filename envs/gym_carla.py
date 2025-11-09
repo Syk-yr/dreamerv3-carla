@@ -17,6 +17,7 @@ class Carla(gym.Env):
         obs_configs =  {}
         reward_configs = {}
         terminal_configs = {}
+        self.is_test = cfg.get('is_test', False)
         for ev_id, ev_cfg in cfg['actors'].items():
             obs_configs[ev_id] = cfg['obs_configs']
             self._ev_id = ev_id
@@ -111,21 +112,22 @@ class Carla(gym.Env):
 
 
     def step(self, action):
-        # # print(action)
-        ttc_1 = self._env.get_ttc_1()
-        # 根据ttc_1与acc的关系动态调整制动
-        # ttc_1越小(碰撞时间越近)，acc越低(制动越强)
-        # 当ttc_1大于安全阈值则不干预
-        if ttc_1 > 0.2:
-            # 设定acc=clamp(-1, 1-torch.sigmoid(alpha*ttc_1), 1)的形式,
-            # 这里alpha调整制动强度，ttc越小，sigmoid越接近0，acc趋向于-1，ttc大时acc趋近于0(不制动)
-            import math
-            alpha = 2.0  # 可以调整制动灵敏度
-            acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (ttc_1 - 0.2)))
-            # 取原有动作和安全制动的较小值(优先保证安全)
-            action[0] = min(action[0], acc_brake)
-        elif self.forward_speed > 7.6:
-            action[0] = min(action[0], 0.4)
+        if self.is_test:
+            # # print(action)
+            ttc_1 = self._env.get_ttc_1()
+            # 根据ttc_1与acc的关系动态调整制动
+            # ttc_1越小(碰撞时间越近)，acc越低(制动越强)
+            # 当ttc_1大于安全阈值则不干预
+            if ttc_1 > 0.2:
+                # 设定acc=clamp(-1, 1-torch.sigmoid(alpha*ttc_1), 1)的形式,
+                # 这里alpha调整制动强度，ttc越小，sigmoid越接近0，acc趋向于-1，ttc大时acc趋近于0(不制动)
+                import math
+                alpha = 2.0  # 可以调整制动灵敏度
+                acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (ttc_1 - 0.2)))
+                # 取原有动作和安全制动的较小值(优先保证安全)
+                action[0] = min(action[0], acc_brake)
+            elif self.forward_speed > 7.6:
+                action[0] = min(action[0], 0.4)
         ev_action = self._env.process_act(action)
         ev_action = {self._ev_id: ev_action}
         obs_dict, reward_dict, done_dict, info_dict = self._env.step(ev_action)

@@ -168,9 +168,9 @@ class ImagBehavior(nn.Module):
                     # loss = collision * (acc + 1)，这样 acc=-1 时 loss=0，acc 越大 loss 越大
                     act_collision = collision * (imag_action[...,0,None] + 1)
                     # 过滤掉零值（collision=0 或 acc=-1 的情况）
-                    act_collision = act_collision[act_collision != 0]
+                    act_collision = act_collision[act_collision > 0.0001]
                     if len(act_collision) > 0:
-                        collision_loss = torch.clamp(act_collision.mean(), 0, 3)
+                        collision_loss = torch.clamp(act_collision.mean(), 0, 1)
                     else:
                         collision_loss = torch.tensor(0.0, device=imag_action.device)
                     metrics.update({"image_collision_loss":to_np(collision_loss)})

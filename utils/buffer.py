@@ -21,7 +21,7 @@ def add_to_cache(cache, id, transition):
                 cache[id][key].append(convert(val))
 
 def up_step_penalty(episodes):
-    collision_penalty = [0.001673, 0.002496, 0.00372, 0.00555, 0.00829, 0.01236, 0.0184, 0.0275, 0.041, 0.061, 0.091, 0.136, 0.204, 0.303, 0.451, 0.6735, 1.0]
+    collision_penalty = [0.01236, 0.0184, 0.0275, 0.041, 0.061, 0.091, 0.136, 0.204, 0.303, 0.451, 0.6735, 1.0, 1.0, 1.0, 1.0, 1.0]
     for key, val in episodes.items():
         if val['collision_episode'][-1]:
             val['collision'][-len(collision_penalty):] = np.array(collision_penalty,dtype=np.float32)

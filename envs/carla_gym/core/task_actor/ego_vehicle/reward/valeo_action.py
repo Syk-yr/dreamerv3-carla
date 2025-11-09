@@ -21,7 +21,7 @@ class ValeoAction(object):
         self.om_vehicle.attach_ego_vehicle(self._ego_vehicle)
         # self.om_pedestrian.attach_ego_vehicle(self._ego_vehicle)
 
-        self._maxium_speed = 8.0
+        self._maxium_speed = 7.6
         self._last_steer = 0.0
         self._last_action = np.zeros(2)
         self._tl_offset = -0.8 * self._ego_vehicle.vehicle.bounding_box.extent.x
@@ -71,7 +71,7 @@ class ValeoAction(object):
 
         # 车辆危险：距离越近期望速度越低
         if hazard_vehicle_loc is not None:
-            dist_veh = max(0.0, np.linalg.norm(hazard_vehicle_loc[0:2])-8.0)
+            dist_veh = max(0.0, np.linalg.norm(hazard_vehicle_loc[0:2])-7.6)
             desired_spd_veh = self._maxium_speed * np.clip(dist_veh, 0.0, 5.0)/5.0
 
         # # 行人危险：距离越近期望速度越低
@@ -119,7 +119,8 @@ class ValeoAction(object):
             speed_parallel = np.dot(vel_vec, waypoint_direction)
             speed_perpendicular = np.abs(np.dot(vel_vec, perp_direction))
             r_speed = 0.5 * (desired_speed - np.abs(speed_parallel - desired_speed) - 2 * min(speed_perpendicular, 0.5))
-
+        if ev_speed_long > (self._maxium_speed -0.6):
+            r_speed -= 3 * (ev_speed_long - (self._maxium_speed -0.6))
 
         # # 速度奖励：鼓励实际速度接近期望速度
         # if ev_speed_long > desired_speed:
