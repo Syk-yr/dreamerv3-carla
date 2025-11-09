@@ -162,9 +162,17 @@ class ImagBehavior(nn.Module):
                 reward = objective(imag_feat, imag_state, imag_action)
                 if 'collision' in self._config.grad_heads and self._config.collision:
                     collision = torch.clip(collision(imag_feat, imag_state, imag_action),0,1).detach()*5
-                    act_collision = (collision * imag_action[...,0,None])
+                    # 惩罚：collision 越大，acc 应该越小
+                    # 当 collision=1 时，理想 acc=-1（刹车），此时 loss=0
+                    # 当 collision=1 且 acc=1 时，loss 最大（惩罚加速）
+                    # loss = collision * (acc + 1)，这样 acc=-1 时 loss=0，acc 越大 loss 越大
+                    act_collision = collision * (imag_action[...,0,None] + 1)
+                    # 过滤掉零值（collision=0 或 acc=-1 的情况）
                     act_collision = act_collision[act_collision != 0]
-                    collision_loss = torch.clamp(act_collision.mean(),-0.5, 3)
+                    if len(act_collision) > 0:
+                        collision_loss = torch.clamp(act_collision.mean(), 0, 3)
+                    else:
+                        collision_loss = torch.tensor(0.0, device=imag_action.device)
                     metrics.update({"image_collision_loss":to_np(collision_loss)})
                 actor_ent = self.actor(imag_feat).entropy() ### 15*1024*1536
                 # this target is not scaled by ema or sym_log.

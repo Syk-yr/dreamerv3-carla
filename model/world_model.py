@@ -102,7 +102,7 @@ class WorldModel(nn.Module):
         self._scales = dict(
             reward=config.reward_head["loss_scale"],
             cont=config.cont_head["loss_scale"],
-            collision=config.cont_head["loss_scale"],
+            collision=config.cont_head["loss_scale"]*10,
         )
 
         self._frozen = False
