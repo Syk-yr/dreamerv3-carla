@@ -1,6 +1,7 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-carla/train_data/collision' # lips_horizion' # collision_lips # collision_horizion
+  logdir: '/home/yk/syk/dreamerv3-carla/train_data/collision_lips_2' # lips_horizion' # collision_lips # collision_horizion
+  pt_name: '256584_base.pt'
   traindir: null
   evaldir: null
   offline_traindir: ''
@@ -92,7 +93,7 @@ defaults:
   disag_layers: 4
   disag_units: 400
   disag_action_cond: False
-  use_lips: False
+  use_lips: True
   clip_horizon: False
   collision: True
 
