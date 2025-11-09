@@ -30,7 +30,12 @@ def is_within_distance_ahead(target_location, max_distance, up_angle_th=60):
     return abs(angle) < up_angle_th  # 判断夹角是否在阈值范围内
 
 
-def lbc_hazard_vehicle(obs_surrounding_vehicles, ev_speed=None, proximity_threshold=9.5):
+def lbc_hazard_vehicle(obs_surrounding_vehicles, 
+                       sv_yaw_throshold=150, 
+                       proximity_threshold=9.5,
+                       up_angle_th=45,
+                       ev_speed=None,
+                       if_return_obs=False):
     """
     检查周围车辆中是否存在危险车辆（即与自车同向且在前方一定距离内的车辆）。
 
@@ -47,13 +52,20 @@ def lbc_hazard_vehicle(obs_surrounding_vehicles, ev_speed=None, proximity_thresh
             continue  # 跳过无效目标
 
         sv_yaw = obs_surrounding_vehicles['rotation'][i][2]  # 目标车辆与自车的相对航向角
-        same_heading = abs(sv_yaw) <= 150  # 判断是否为同向车辆（航向角差小于150度）
+        same_heading = abs(sv_yaw) <= sv_yaw_throshold  # 判断是否为同向车辆（航向角差小于150度）
 
         sv_loc = obs_surrounding_vehicles['location'][i]  # 目标车辆相对自车的位置
         # 判断目标车辆是否在自车前方一定距离内，且夹角小于45度
-        with_distance_ahead = is_within_distance_ahead(sv_loc, proximity_threshold, up_angle_th=45)
+        with_distance_ahead = is_within_distance_ahead(sv_loc, proximity_threshold, up_angle_th=up_angle_th)
         if same_heading and with_distance_ahead:
-            return sv_loc  # 返回第一个检测到的危险车辆位置
+            if if_return_obs:
+                return {
+                    'delta_location': sv_loc,
+                    'devlta_yaw': sv_yaw,
+                    'absolute_velocity': obs_surrounding_vehicles['absolute_velocity'][i],
+                    'extent': obs_surrounding_vehicles['extent'][i],
+                }
+            return sv_loc# 返回第一个检测到的危险车辆位置
     return None  # 未检测到危险车辆
 
 

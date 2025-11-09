@@ -6,14 +6,15 @@ import numpy as np
 
 import carla
 import cv2
-from .core.zombie_walker.zombie_walker_handler import ZombieWalkerHandler
+# from .core.zombie_walker.zombie_walker_handler import ZombieWalkerHandler
 from .core.zombie_vehicle.zombie_vehicle_handler import ZombieVehicleHandler
 from .core.obs_manager.obs_manager_handler import ObsManagerHandler
 from .core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleHandler
-from .core.task_actor.scenario_actor.scenario_actor_handler import ScenarioActorHandler
+# from .core.task_actor.scenario_actor.scenario_actor_handler import ScenarioActorHandler
 from .utils.traffic_light import TrafficLightHandler
-from .utils.dynamic_weather import WeatherHandler
+# from .utils.dynamic_weather import WeatherHandler
 from envs.carla_gym.utils.constants import CARLA_FPS
+from envs.carla_gym.utils.hazard_actor import lbc_hazard_vehicle
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +167,39 @@ class CarlaMultiAgentEnv(gym.Env):
             brake = -acc
         return carla.VehicleControl(throttle=float(throttle), steer=float(steer), brake=float(brake),gear=1)
 
+    def get_ttc_1(self):
+        obs_vehicle = self._ev_handler.reward_handlers['hero'].om_vehicle.get_observation()
+        hazard_vehicle = lbc_hazard_vehicle(obs_vehicle, 
+                                            sv_yaw_throshold=20, 
+                                            proximity_threshold=9.2,
+                                            up_angle_th=10,
+                                            if_return_obs=True)
+        # 计算自车前方车辆与自己的ttc（time to collision）
+        if hazard_vehicle is not None:
+            ev_transform = self._ev_handler.ego_vehicles['hero'].vehicle.get_transform()
+            ev_extent = self._ev_handler.ego_vehicles['hero'].vehicle.bounding_box.extent
+            ev_yaw = np.deg2rad(ev_transform.rotation.yaw)
+            forward_vec = np.array([np.cos(ev_yaw), np.sin(ev_yaw)])
+            ev_speed = self._ev_handler.ego_vehicles['hero'].vehicle.get_velocity()
+            ev_speed_vec = np.array([ev_speed.x, ev_speed.y])
+            ev_speed_long = np.dot(ev_speed_vec, forward_vec)
+            
+            # 获取危险车辆的位置和速度（世界坐标）
+            if isinstance(hazard_vehicle, dict):
+                sv_loc = np.array(hazard_vehicle['delta_location'])
+                sv_vel = np.array(hazard_vehicle['absolute_velocity'])
+                extent = np.array(hazard_vehicle['extent'])
+            else:
+                sv_loc = np.array(hazard_vehicle)
+                idx = np.where(np.all(obs_vehicle['location'] == sv_loc, axis=1))[0][0]
+                sv_vel = np.array(obs_vehicle['absolute_velocity'][idx])
+
+            # 只考虑前方直线：将相对位置和相对速度投影到自车前进方向
+            ev_speed_proj = max(0,ev_speed_long-sv_vel[0])
+            delta_dis = max(0.001,sv_loc[0]-extent[0] - ev_extent[0])
+            return ev_speed_proj / delta_dis
+        return 0
+        
     def save_img(self,obs):
         img = obs['hero']['birdview']['rendered']
         cv2.imwrite(f"/home/yk/syk/dreamer_carla/envs/carla_gym/img_{self._timestamp['step']}.png", img)
