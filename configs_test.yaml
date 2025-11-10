@@ -1,6 +1,8 @@
 defaults:
 
-  logdir: '/home/syk/Project/dreamerv3-torch/train_data/collision_horizion' # lips_horizion' # collision_lips # collision_horizion
+  logdir: '/home/syk/Project/dreamerv3-torch/train_data_2/collision_based_collison_3' # lips_horizion' # collision_lips # collision_horizion
+  pt_name: '151000.pt'
+  is_test: False
   traindir: null
   evaldir: null
   offline_traindir: ''
@@ -93,8 +95,8 @@ defaults:
   disag_units: 400
   disag_action_cond: False
   use_lips: False
-  clip_horizon: True
-  collision: False
+  clip_horizon: False
+  collision: True
 
 carla_configs:
   LAGRANGE: false
