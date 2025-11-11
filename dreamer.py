@@ -168,8 +168,6 @@ def main(carla_cfg):
         recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
     
-    config.reg_lambda = 0
-    
     # agent.reset_task_behavior()
 
     # make sure eval will be executed once after config.steps
