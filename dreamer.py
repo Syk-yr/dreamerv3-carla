@@ -162,11 +162,13 @@ def main(carla_cfg):
         train_dataset,
     ).to(config.device)
     agent.requires_grad_(requires_grad=True)
-    if (logdir / "latest.pt").exists():
-        checkpoint = torch.load(logdir / "latest.pt")
-        agent.load_state_dict(checkpoint["agent_state_dict"])
+    if (logdir / config.pt_name).exists():
+        checkpoint = torch.load(logdir / config.pt_name)
+        agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
         recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
+    
+    config.reg_lambda = 0
     
     # agent.reset_task_behavior()
 
@@ -201,6 +203,7 @@ def main(carla_cfg):
             state=state,
         )
         if agent._step - save_step > 5000:
+            agent._task_behavior._config.reg_lambda += 0.1
             items_to_save = {
                 "agent_state_dict": agent.state_dict(),
                 "optims_state_dict": recursively_collect_optim_state_dict(agent),

@@ -67,7 +67,7 @@ class Actor_MLP(nn.Module):
         self.enable_fft_2d = True
         self.norm_layer_type = "layer_norm"
         self._kernel_scale = 0.02
-        self.lambda_h = 0.0001
+        self.lambda_h = 0.04
         self.lambda_k = 0.1
         if self.enable_fft_2d:
             if self.norm_layer_type == "batch_norm":
@@ -76,7 +76,7 @@ class Actor_MLP(nn.Module):
                 self.norm_layer = nn.LayerNorm(self._inp_dim).to(self._device)
             self.filter_kernel = nn.Parameter(torch.cat([
                 torch.ones(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32),
-                torch.randn(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32) * self._kernel_scale],
+                torch.randn(self.obs_len, self._inp_dim//2 + 1, 1,  dtype=torch.float32) * self._kernel_scale],
                 dim=2
             )).to(self._device)
         else:
@@ -113,7 +113,7 @@ class Actor_MLP(nn.Module):
             #             (batch     , f output dim  , x intput dim)
             # calcute jac norm
             norm = torch.norm(jacobi, 2, dim=(1,2)).unsqueeze(1)
-            return self.lambda_h * (self.filter_kernel ** 2).sum() \
+            return self.lambda_h * (self.filter_kernel ** 2).mean() \
                                       + self.lambda_k * norm.mean()
             # self.regularization_loss += self.loss_lambda * self.filter_kernel.abs().sum()
         else:

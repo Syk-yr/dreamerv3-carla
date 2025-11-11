@@ -1,14 +1,16 @@
 defaults:
 
-  logdir: '/home/yk/syk/dreamerv3-carla/train_data/collision_lips_2' # lips_horizion' # collision_lips # collision_horizion
-  pt_name: '256584_base.pt'
+  logdir: '/home/yukang.shi/workspace/dreamerv3-carla/outputs/collision_horizon_lipts' # lips_horizion' # collision_lips # collision_horizion
+  pt_name: '156000_base.pt'
+  is_test: False
+  reg_lambda: 0
   traindir: null
   evaldir: null
   offline_traindir: ''
   offline_evaldir: ''
   seed: 1
   deterministic_run: False
-  steps: 2e5
+  steps: 3e5
   parallel: False
   eval_every: 1e4
   eval_episode_num: 0
@@ -94,7 +96,7 @@ defaults:
   disag_units: 400
   disag_action_cond: False
   use_lips: True
-  clip_horizon: False
+  clip_horizon: True
   collision: True
 
 carla_configs:

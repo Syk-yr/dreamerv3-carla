@@ -188,8 +188,8 @@ class ImagBehavior(nn.Module):
                 )
                 actor_loss -= self._config.actor["entropy"] * actor_ent[:-1, ..., None]
                 if self._config.use_lips:
-                    reg_loss = self.actor(imag_feat[0].detach(), training = True)-0.6
-                    actor_loss += reg_loss
+                    reg_loss = self.actor(imag_feat[0].detach(), training = True)
+                    actor_loss += min(1.0, self._config.reg_lambda) * reg_loss
                     metrics.update({"regularization_loss":to_np(reg_loss)})
                 actor_loss = torch.mean(actor_loss)
                 if 'collision' in self._config.grad_heads and self._config.collision:
