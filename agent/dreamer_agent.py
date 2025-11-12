@@ -129,3 +129,8 @@ class Dreamer(nn.Module):
     
     def reset_task_behavior(self):
         self._task_behavior.reset()
+    
+    def use_lips_net(self,):
+        self._task_behavior = None
+        self._config.use_lips = True
+        self._task_behavior = ImagBehavior(self._config, self._wm).to(device=self._config.device)

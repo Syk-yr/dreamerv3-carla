@@ -111,16 +111,15 @@ class WorldModel(nn.Module):
         checkpoint = torch.load(path)
         self.load_state_dict(checkpoint["wm_state_dict"], strict=False, assign=True)
 
-    def freeze_wm(self):
+    def freeze_wm(self, video_pred=True):
         if self._frozen:
             return
-        self.heads["decoder"] = None
-
-        self._model_opt = None
+        if not video_pred:
+            self.heads["decoder"] = None
+            self._model_opt = None
         for param in self.parameters():
             param.requires_grad = False
 
-        self._model_opt = None
         self._frozen = True
 
     def unfreeze_wm(self):

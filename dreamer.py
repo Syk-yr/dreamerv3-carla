@@ -172,6 +172,8 @@ def main(carla_cfg):
 
     # make sure eval will be executed once after config.steps
     save_step = 0
+    unfree = True
+    use_lips = True
     while agent._step < config.steps + config.eval_every:
         logger.write()
         if config.eval_episode_num > 0:
@@ -201,7 +203,7 @@ def main(carla_cfg):
             state=state,
         )
         if agent._step - save_step > 5000:
-            agent._task_behavior._config.reg_lambda += 0.1
+            # agent._task_behavior._config.reg_lambda += 0.1
             items_to_save = {
                 "agent_state_dict": agent.state_dict(),
                 "optims_state_dict": recursively_collect_optim_state_dict(agent),
@@ -212,6 +214,14 @@ def main(carla_cfg):
             # # 以30%的概率重置
             # if random.random() < 0.2 and agent._step > 50000:
             #     agent.reset_task_behavior()
+        if agent._step > 100000 and unfree:
+            agent._wm.unfreeze_wm()
+            unfree = False
+        elif agent._step > 50000 and use_lips:
+            agent._wm.freeze_wm()
+            agent.use_lips_net()
+            use_lips =  False
+        
 
     items_to_save = {
         "agent_state_dict": agent.state_dict(),
