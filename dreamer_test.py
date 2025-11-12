@@ -125,6 +125,7 @@ def main(carla_cfg):
         checkpoint = torch.load(logdir / config.pt_name)
         agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
         # recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
+        agent._wm.freeze_wm(config.video_pred_log)
         agent._should_pretrain._once = False
     config.eval_episode_num = 500
     # make sure eval will be executed once after config.steps

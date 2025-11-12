@@ -1,7 +1,7 @@
 defaults:
 
-  logdir: '/home/syk/Project/dreamerv3-torch/train_data_2/collision_based_collison_3' # lips_horizion' # collision_lips # collision_horizion
-  pt_name: '151000.pt'
+  logdir: '/home/syk/Project/dreamerv3-torch/train_data_2/colloision_horizion_lips_3' # lips_horizion' # collision_lips # collision_horizion
+  pt_name: '150396.pt'
   is_test: False
   traindir: null
   evaldir: null
@@ -19,7 +19,7 @@ defaults:
   compile: True
   precision: 32
   debug: False
-  video_pred_log: true
+  video_pred_log: False
 
   # Environment
   task: 'carla_roundabout'
@@ -94,8 +94,8 @@ defaults:
   disag_layers: 4
   disag_units: 400
   disag_action_cond: False
-  use_lips: False
-  clip_horizon: False
+  use_lips: True
+  clip_horizon: True
   collision: True
 
 carla_configs:
