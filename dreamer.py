@@ -208,6 +208,7 @@ def main(carla_cfg):
             limit=config.dataset_size,
             steps=config.eval_every,
             state=state,
+            use_lips=config.use_lips,
         )
         if agent._step - save_step > 5000:
             # agent._task_behavior._config.reg_lambda += 0.1
