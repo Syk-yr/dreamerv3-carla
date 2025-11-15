@@ -5,9 +5,9 @@ import numpy as np
 #             "dreamer_carla_clip_horizon",\
 #             "dreamer_carla_4_warm_start_wm",\
 #             "dreamer_carla_lips_horizon"]
-directorys = ['collison_horizon']
+directorys = ['collision_lipts_3']
 for directory in directorys:
-    path = "/home/yukang.shi/workspace/dreamerv3-carla/outputs/" + directory + "/eval_eps"
+    path = "/home/syk/Project/dreamerv3-torch/train_data_2/" + directory + "/eval_eps"
     eval_eps = load_all_episodes(path, num_episodes=1000, allow_pickle=True)
     all_actions = []
     unsuccess = 0
@@ -31,7 +31,8 @@ for directory in directorys:
                 route_completed_in_m += val['route_completion']['route_completed_in_m']
             if key == 'obs_state':
                 vel = val[:,9]
-
+    vel = np.array(vel)
+    vel = vel[vel > 0.01]
     actions = np.concatenate(all_actions,axis=0)
     action_mean = np.mean(actions,axis=0)
     action_std = np.std(actions, axis=0)

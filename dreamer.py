@@ -172,8 +172,8 @@ def main(carla_cfg):
 
     # make sure eval will be executed once after config.steps
     save_step = 0
-    unfreeze_wm = True
-    use_lips_net = True
+    # unfreeze_wm = True
+    # use_lips_net = True
     while agent._step < config.steps + config.eval_every:
         logger.write()
         if config.eval_episode_num > 0:
@@ -214,13 +214,13 @@ def main(carla_cfg):
             # # 以30%的概率重置
             # if random.random() < 0.2 and agent._step > 50000:
             #     agent.reset_task_behavior()
-        if agent._step > 100000 and unfreeze_wm:
-            agent._wm.unfreeze_wm()
-            unfreeze_wm = False
-        elif agent._step > 50000 and use_lips_net:
-            agent._wm.freeze_wm()
-            agent.use_lips_net()
-            use_lips_net =  False
+        # if agent._step > 100000 and unfreeze_wm:
+        #     agent._wm.unfreeze_wm()
+        #     unfreeze_wm = False
+        # elif agent._step > 50000 and use_lips_net:
+        #     agent._wm.freeze_wm()
+        #     agent.use_lips_net()
+        #     use_lips_net =  False
         
 
     items_to_save = {
