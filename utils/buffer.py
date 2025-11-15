@@ -234,3 +234,19 @@ def batch_sample_episodes(episodes, batch_size, length, seed=0):
                 batch_data[key][:, 1:] = False
         
         yield batch_data
+
+
+def load_episode(path):
+    filename = pathlib.Path(path).expanduser()
+    with filename.open("rb") as f:
+        episode = np.load(f,allow_pickle=True)
+        episode = {k: episode[k] for k in episode.keys()}
+    return episode
+
+def expend_dim(data):
+    obs = {
+            k: np.array(v)[np.newaxis,:]
+            for k, v in data.items()
+            if "log_" not in k and 'info' not in k
+        }
+    return obs

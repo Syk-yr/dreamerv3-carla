@@ -22,7 +22,7 @@ class Dreamer(nn.Module):
         self._should_expl = Until(int(config.expl_until / config.action_repeat))
         self._metrics = {}
         # this is update step
-        self._step = logger.step // config.action_repeat
+        self._step = logger.step // config.action_repeat if logger is not None else 0
         self._update_count = 0
         self._dataset = dataset
         self._wm = WorldModel(obs_space, act_space, self._step, config)

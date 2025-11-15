@@ -1,6 +1,6 @@
 defaults:
 
-  logdir: '/home/syk/Project/dreamerv3-torch/train_data_2/colloision_horizion_lips_3' # lips_horizion' # collision_lips # collision_horizion
+  logdir: '/home/yukang.shi/workspace/dreamerv3-carla/outputs' # lips_horizion' # collision_lips # collision_horizion
   pt_name: '150396.pt'
   is_test: False
   traindir: null
