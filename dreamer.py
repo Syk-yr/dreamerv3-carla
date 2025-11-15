@@ -168,6 +168,13 @@ def main(carla_cfg):
         recursively_load_optim_state_dict(agent, checkpoint["optims_state_dict"])
         agent._should_pretrain._once = False
     
+    # Save a copy of config.yaml in the logdir folder
+    import shutil
+
+    config_yaml_path = pathlib.Path(sys.argv[0]).parent / "configs.yaml"
+    log_config_yaml_path = logdir / "config.yaml"
+    shutil.copyfile(config_yaml_path, log_config_yaml_path)
+    
     # agent.reset_task_behavior()
 
     # make sure eval will be executed once after config.steps

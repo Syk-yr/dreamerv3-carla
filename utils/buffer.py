@@ -26,7 +26,7 @@ def up_step_penalty(episodes):
         if val['collision_episode'][-1]:
             val['collision'][-len(collision_penalty):] = np.array(collision_penalty,dtype=np.float32)
 
-def save_episodes(directory, episodes):
+def save_episodes(directory, episodes, is_eval=False):
     directory = pathlib.Path(directory).expanduser()
     directory.mkdir(parents=True, exist_ok=True)
     up_step_penalty(episodes)
@@ -38,6 +38,36 @@ def save_episodes(directory, episodes):
             f1.seek(0)
             with filename.open("wb") as f2:
                 f2.write(f1.read())
+        if is_eval:
+            # 保存 episode['image'] 为 mp4 视频
+            import cv2
+            images = episode.get("image")
+            if images is not None and len(images) > 0:
+                # 假设图像格式为 (T, H, W, C) 或 (T, H, W)
+                imgs = np.array(images)
+                if imgs.ndim == 4:
+                    h, w = imgs.shape[1], imgs.shape[2]
+                elif imgs.ndim == 3:
+                    h, w = imgs.shape[1], imgs.shape[2]
+                    imgs = imgs[..., None]
+                else:
+                    raise ValueError("episode['image'] shape not supported: %s" % (imgs.shape,))
+
+                # 如果像素值是0~1则做归一化
+                if imgs.max() <= 1.1:
+                    imgs = (imgs * 255).astype(np.uint8)
+                else:
+                    imgs = imgs.astype(np.uint8)
+                # 若为灰度，转为BGR
+                if imgs.shape[-1] == 1:
+                    imgs = np.repeat(imgs, 3, axis=-1)
+                # Choose fps (e.g., 20)
+                fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+                out_path = directory / f"{filename.stem}.mp4"
+                video = cv2.VideoWriter(str(out_path), fourcc, 30, (w, h))
+                for frame in imgs:
+                    video.write(frame[..., ::-1])  # cv2 uses BGR
+                video.release()
     return True
 
 
