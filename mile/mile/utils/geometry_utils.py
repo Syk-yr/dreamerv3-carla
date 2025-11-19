@@ -55,7 +55,7 @@ def get_out_of_view_mask(cfg):
     new_w = cfg.IMAGE.CROP[2] - cfg.IMAGE.CROP[0]
     mask = (ucoords >= 0) & (ucoords < new_w)
     mask = ~mask[::-1]
-    mask_behind_ego_vehicle = np.ones((int(camera_offset / resolution), mask.shape[1]), dtype=np.bool)
+    mask_behind_ego_vehicle = np.ones((int(camera_offset / resolution), mask.shape[1]), dtype=np.bool_)
     return np.vstack([mask, mask_behind_ego_vehicle])
 
 

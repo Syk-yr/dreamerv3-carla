@@ -1,6 +1,7 @@
 # new town / new weather
-- env_id: LeaderBoard-v0
+- env_id: Endless-v0
   env_configs:
     carla_map: Town03
-    routes_group: null
-    weather_group: new
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+    weather_group: train

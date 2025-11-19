@@ -169,7 +169,7 @@ class CarlaDataset(Dataset):
         single_element_t['birdview_label'] = birdview_label
 
         # TODO: get person and car instance ids with json
-        instance_mask = birdview[3].astype(np.bool) | birdview[4].astype(np.bool)
+        instance_mask = birdview[3].astype(np.bool_) | birdview[4].astype(np.bool_)
         instance_label, _ = scipy.ndimage.label(instance_mask[None].astype(np.int64))
         single_element_t['instance_label'] = instance_label
 

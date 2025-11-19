@@ -69,9 +69,14 @@ class MileAgent:
         # Custom metrics
         if self._policy.cfg.SEMANTIC_SEG.ENABLED and DISPLAY_SEGMENTATION:
             self.iou = JaccardIndex(task='multiclass', num_classes=self._policy.cfg.SEMANTIC_SEG.N_CHANNELS).cuda()
+            # self.real_time_iou = JaccardIndex(
+            #     task='multiclass', num_classes=self._policy.cfg.SEMANTIC_SEG.N_CHANNELS, compute_on_step=True,
+            # ).cuda()
+
             self.real_time_iou = JaccardIndex(
-                task='multiclass', num_classes=self._policy.cfg.SEMANTIC_SEG.N_CHANNELS, compute_on_step=True,
-            ).cuda()
+                    task='multiclass', 
+                    num_classes=self._policy.cfg.SEMANTIC_SEG.N_CHANNELS,
+                ).cuda()
 
         if self.cfg['online_deployment']:
             print('Online deployment')

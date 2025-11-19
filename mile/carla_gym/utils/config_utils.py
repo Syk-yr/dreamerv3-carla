@@ -22,7 +22,7 @@ def check_h5_maps(env_configs, obs_configs, carla_sh_path):
         # agent does not require birdview map as observation
         return
 
-    save_dir = Path(hydra.utils.get_original_cwd()) / 'carla_gym/core/obs_manager/birdview/maps'
+    save_dir = Path(hydra.utils.get_original_cwd()) / 'mile/carla_gym/core/obs_manager/birdview/maps'
     txt_command = f'Please run map generation script from project root directory. \n' \
         f'\033[93m' \
         f'python -m carla_gym.utils.birdview_map ' \
