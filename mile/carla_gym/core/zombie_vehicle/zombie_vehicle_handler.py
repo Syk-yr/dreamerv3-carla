@@ -29,16 +29,25 @@ class ZombieVehicleHandler(object):
     def _filter_spawn_points(self, ev_spawn_locations):
         all_spawn_points = self._world.get_map().get_spawn_points()
 
-        def proximity_to_ev(transform): return any([ev_loc.distance(transform.location) < self._spawn_distance_to_ev
+        def proximity_to_ev(transform,dist): return any([ev_loc.distance(transform.location) < dist
                                                     for ev_loc in ev_spawn_locations])
 
-        filtered_spawn_points = [transform for transform in all_spawn_points if not proximity_to_ev(transform)]
+        filtered_spawn_points = [transform for transform in all_spawn_points if \
+                                 not proximity_to_ev(transform,self._spawn_distance_to_ev) \
+                                    and proximity_to_ev(transform,self._spawn_distance_to_ev*15)]
 
         return filtered_spawn_points
 
     def _spawn_vehicles(self, spawn_transforms):
         zombie_vehicle_ids = []
         blueprints = self._world.get_blueprint_library().filter("vehicle.*")
+        blueprints = [x for x in blueprints if int(x.get_attribute('number_of_wheels')) == 4]
+        blueprints = [x for x in blueprints if not x.id.endswith('firetruck')]
+        blueprints = [x for x in blueprints if not x.id.endswith('ambulance')]
+        blueprints = [x for x in blueprints if not x.id.endswith('sprinter')]
+        blueprints = [x for x in blueprints if not x.id.endswith('fusorosa')]
+        blueprints = [x for x in blueprints if not x.id.endswith('cybertruck')]
+        blueprints = [x for x in blueprints if not x.id.endswith('microlino')]
         SpawnActor = carla.command.SpawnActor
         SetAutopilot = carla.command.SetAutopilot
         FutureActor = carla.command.FutureActor

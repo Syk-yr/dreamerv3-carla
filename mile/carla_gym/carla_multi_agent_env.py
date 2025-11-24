@@ -71,6 +71,7 @@ class CarlaMultiAgentEnv(gym.Env):
             self._task_idx = np.random.choice(self.num_tasks)
             self._task = self._all_tasks[self._task_idx].copy()
         self.clean()
+        self.upstep = 0
 
         self._wt_handler.reset(self._task['weather'])
         logger.debug("_wt_handler reset done!!")
@@ -91,6 +92,7 @@ class CarlaMultiAgentEnv(gym.Env):
         logger.debug("_om_handler reset done!!")
 
         self._world.tick()
+        self._spectator = self._world.get_spectator()
 
         snap_shot = self._world.get_snapshot()
         self._timestamp = {
@@ -130,6 +132,15 @@ class CarlaMultiAgentEnv(gym.Env):
 
         # get observations
         obs_dict = self._om_handler.get_observation(self.timestamp)
+
+        if self.upstep % 1 == 0 :
+            # 观察者（spectator）放置
+            if self._spectator is None:
+                self._spectator = self._world.get_spectator()
+            transform = self._ev_handler.ego_vehicles['hero'].vehicle.get_transform()
+            self._spectator.set_transform(carla.Transform(transform.location + carla.Location(z=30),
+                                                          carla.Rotation(pitch=-90)))
+        self.upstep += 1
 
         # update weather
         self._wt_handler.tick(snap_shot.timestamp.delta_seconds)

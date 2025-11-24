@@ -11,11 +11,11 @@ import os.path
 import sys
 from time import time
 
-from gym.wrappers.monitoring.video_recorder import ImageEncoder
-from stable_baselines3.common.vec_env.base_vec_env import tile_images
+# from gym.wrappers.monitoring.video_recorder import ImageEncoder
+# from stable_baselines3.common.vec_env.base_vec_env import tile_images
 
-from carla_gym.utils import config_utils
-from utils import server_utils
+from envs.carla_gym.utils import config_utils
+# from mile.utils import server_utils
 from mile.agents.rl_birdview.utils.wandb_callback import WandbCallback
 from mile.constants import CARLA_FPS
 
@@ -60,8 +60,8 @@ def run_single(run_name, env, agents_dict, agents_log_dir, log_video, max_step=N
 
         if len(list_render) > 15000:
             del list_render[0]
-        if log_video:
-            list_render.append(tile_images(render_imgs))
+        # if log_video:
+        #     list_render.append(tile_images(render_imgs))
 
         timestamp = env.timestamp
         if max_step and timestamp['step'] > max_step:
@@ -79,13 +79,13 @@ def run_single(run_name, env, agents_dict, agents_log_dir, log_video, max_step=N
 
 @hydra.main(config_path='config', config_name='evaluate')
 def main(cfg: DictConfig):
-    log.setLevel(getattr(logging, cfg.log_level.upper()))
-    if cfg.kill_running:
-        server_utils.kill_carla(cfg.port)
+    # log.setLevel(getattr(logging, cfg.log_level.upper()))
+    # if cfg.kill_running:
+    #     server_utils.kill_carla(cfg.port)
 
-    # start carla servers
-    server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, port=cfg.port)
-    server_manager.start()
+    # # start carla servers
+    # server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, port=cfg.port)
+    # server_manager.start()
 
     # single actor, place holder for multi actors
     agents_dict = {}
@@ -117,11 +117,11 @@ def main(cfg: DictConfig):
     else:
         env_idx = 0
 
-    # This is used when resuming benchmarking to indicate that all scenarios were evaluated.
-    if env_idx >= len(cfg.test_suites):
-        log.info(f'Finished! env_idx: {env_idx}')
-        server_manager.stop()
-        return
+    # # This is used when resuming benchmarking to indicate that all scenarios were evaluated.
+    # if env_idx >= len(cfg.test_suites):
+    #     log.info(f'Finished! env_idx: {env_idx}')
+    #     server_manager.stop()
+    #     return
 
     # resume task_idx from ep_stat_buffer_{env_idx}.json
     ep_state_buffer_json = f'{hydra.utils.get_original_cwd()}/outputs/port_{cfg.port}_ep_stat_buffer_{env_idx}.json'
@@ -171,13 +171,14 @@ def main(cfg: DictConfig):
             run_name, env, agents_dict, agents_log_dir, cfg.log_video)
         # log video
         if cfg.log_video:
-            video_path = (video_dir / f'{run_name}.mp4').as_posix()
-            encoder = ImageEncoder(video_path, list_render[0].shape, 2*CARLA_FPS, 2*CARLA_FPS)
-            for im in list_render:
-                encoder.capture_frame(im)
-            encoder.close()
-            encoder = None
-            wandb.log({f'video/{task_idx}-{run_name}': wandb.Video(video_path)}, step=task_idx)
+            pass
+            # video_path = (video_dir / f'{run_name}.mp4').as_posix()
+            # encoder = ImageEncoder(video_path, list_render[0].shape, 2*CARLA_FPS, 2*CARLA_FPS)
+            # for im in list_render:
+            #     encoder.capture_frame(im)
+            # encoder.close()
+            # encoder = None
+            # wandb.log({f'video/{task_idx}-{run_name}': wandb.Video(video_path)}, step=task_idx)
 
         # dump events
         diags_json_path = (diags_dir / f'{task_idx:03}_{run_name}.json').as_posix()
@@ -212,7 +213,7 @@ def main(cfg: DictConfig):
     # close env
     env.close()
     env = None
-    server_manager.stop()
+    # server_manager.stop()
 
     # log after suite is completed
     table_data = []
