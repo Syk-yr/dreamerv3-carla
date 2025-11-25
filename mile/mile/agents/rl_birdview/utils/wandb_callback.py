@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 import wandb
 from stable_baselines3.common.callbacks import BaseCallback
-from gym.wrappers.monitoring.video_recorder import ImageEncoder
+# from gym.wrappers.monitoring.video_recorder import ImageEncoder
 from omegaconf import OmegaConf
 
 
@@ -122,20 +122,20 @@ class WandbCallback(BaseCallback):
             wandb.log({f'alpha[{i}]': wandb.Histogram(mu_statistics[:, i])}, step=self.model.num_timesteps)
             wandb.log({f'beta[{i}]': wandb.Histogram(sigma_statistics[:, i])}, step=self.model.num_timesteps)
 
-        # render buffer
-        if (self.model.num_timesteps - self._last_time_buffer) >= self._buffer_step:
-            self._last_time_buffer = self.model.num_timesteps
-            buffer_video_path = (self._video_path / f'buffer_{self.model.num_timesteps}.mp4').as_posix()
+        # # render buffer
+        # if (self.model.num_timesteps - self._last_time_buffer) >= self._buffer_step:
+        #     self._last_time_buffer = self.model.num_timesteps
+        #     buffer_video_path = (self._video_path / f'buffer_{self.model.num_timesteps}.mp4').as_posix()
 
-            list_buffer_im = self.model.buffer.render()
-            encoder = ImageEncoder(buffer_video_path, list_buffer_im[0].shape, 30, 30)
-            for im in list_buffer_im:
-                encoder.capture_frame(im)
-            encoder.close()
-            encoder = None
+        #     list_buffer_im = self.model.buffer.render()
+        #     encoder = ImageEncoder(buffer_video_path, list_buffer_im[0].shape, 30, 30)
+        #     for im in list_buffer_im:
+        #         encoder.capture_frame(im)
+        #     encoder.close()
+        #     encoder = None
 
-            wandb.log({f'buffer/{self.model.num_timesteps}': wandb.Video(buffer_video_path)},
-                      step=self.model.num_timesteps)
+        #     wandb.log({f'buffer/{self.model.num_timesteps}': wandb.Video(buffer_video_path)},
+        #               step=self.model.num_timesteps)
 
     @staticmethod
     def evaluate_policy(env, policy, video_path, min_eval_steps=3000):
@@ -175,11 +175,11 @@ class WandbCallback(BaseCallback):
                 ep_events[f'venv_{i}'].append(info[i]['episode_event'])
                 n_timeout += int(info[i]['timeout'])
 
-        # conda install x264=='1!152.20180717' ffmpeg=4.0.2 -c conda-forge
-        encoder = ImageEncoder(video_path, list_render[0].shape, 30, 30)
-        for im in list_render:
-            encoder.capture_frame(im)
-        encoder.close()
+        # # conda install x264=='1!152.20180717' ffmpeg=4.0.2 -c conda-forge
+        # encoder = ImageEncoder(video_path, list_render[0].shape, 30, 30)
+        # for im in list_render:
+        #     encoder.capture_frame(im)
+        # encoder.close()
 
         avg_ep_stat = WandbCallback.get_avg_ep_stat(ep_stat_buffer, prefix='eval/')
         avg_ep_stat['eval/eval_timeout'] = n_timeout

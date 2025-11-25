@@ -1,17 +1,19 @@
 """Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
 
 from carla_gym.carla_multi_agent_env import CarlaMultiAgentEnv
-
+from carla_gym import CARLA_GYM_ROOT_DIR
+from carla_gym.utils import config_utils
+import json
 
 class EndlessEnv(CarlaMultiAgentEnv):
     def __init__(self, carla_map, host, port, seed, no_rendering, obs_configs, reward_configs, terminal_configs,
                  num_zombie_vehicles, num_zombie_walkers, weather_group):
-        all_tasks = self.build_all_tasks(num_zombie_vehicles, num_zombie_walkers, weather_group)
+        all_tasks = self.build_all_tasks(carla_map, num_zombie_vehicles, num_zombie_walkers, weather_group)
         super().__init__(carla_map, host, port, seed, no_rendering,
                          obs_configs, reward_configs, terminal_configs, all_tasks)
 
     @staticmethod
-    def build_all_tasks(num_zombie_vehicles, num_zombie_walkers, weather_group):
+    def build_all_tasks(carla_map, num_zombie_vehicles, num_zombie_walkers, weather_group):
         if weather_group == 'new':
             weathers = ['SoftRainSunset', 'WetSunset']
         elif weather_group == 'train':
@@ -22,37 +24,57 @@ class EndlessEnv(CarlaMultiAgentEnv):
                         'SoftRainSunset', 'MidRainSunset', 'HardRainSunset']
         else:
             weathers = [weather_group]
-
-        actor_configs_dict = {
-            'ego_vehicles': {
-                'hero': {'model': 'vehicle.lincoln.mkz2017'}
-            }
-        }
-        route_descriptions_dict = {
-            'ego_vehicles': {
-                'hero': []
-            }
-        }
-        endless_dict = {
-            'ego_vehicles': {
-                'hero': True
-            }
-        }
         all_tasks = []
-        for weather in weathers:
-            task = {
-                'weather': weather,
-                'description_folder': 'None',
-                'route_id': 0,
-                'num_zombie_vehicles': num_zombie_vehicles,
-                'num_zombie_walkers': num_zombie_walkers,
+        endless_dict = {
                 'ego_vehicles': {
-                    'routes': route_descriptions_dict['ego_vehicles'],
-                    'actors': actor_configs_dict['ego_vehicles'],
-                    'endless': endless_dict['ego_vehicles']
-                },
-                'scenario_actors': {},
+                    'hero': True
+                }
             }
-            all_tasks.append(task)
+        if carla_map == 'Town03' or carla_map == 'Town15':
+            description_folder = CARLA_GYM_ROOT_DIR / 'envs/roundabout' / carla_map
+            actor_configs_dict = json.load(open(description_folder / 'actors.json'))
+            route_descriptions_dict = config_utils.parse_routes_file(description_folder / 'routes.xml')
+            for weather in weathers:
+                for route_id, route_description in route_descriptions_dict.items():
+                    task = {
+                        'weather': weather,
+                        'description_folder': 'None',
+                        'route_id': route_id,
+                        'num_zombie_vehicles': num_zombie_vehicles,
+                        'num_zombie_walkers': num_zombie_walkers,
+                        'ego_vehicles': {
+                            'routes': route_description['ego_vehicles'],
+                            'actors': actor_configs_dict['ego_vehicles'],
+                            'endless': {'hero': False} if carla_map == 'Town03' else {'hero': True}
+                        },
+                        'scenario_actors': {},
+                    }
+                    all_tasks.append(task)
+        else:
+            actor_configs_dict = {
+                'ego_vehicles': {
+                    'hero': {'model': 'vehicle.lincoln.mkz_2020'}
+                }
+            }
+            route_descriptions_dict = {
+                'ego_vehicles': {
+                    'hero': []
+                }
+            }
+            for weather in weathers:
+                task = {
+                    'weather': weather,
+                    'description_folder': 'None',
+                    'route_id': 0,
+                    'num_zombie_vehicles': num_zombie_vehicles,
+                    'num_zombie_walkers': num_zombie_walkers,
+                    'ego_vehicles': {
+                        'routes': route_descriptions_dict['ego_vehicles'],
+                        'actors': actor_configs_dict['ego_vehicles'],
+                        'endless': endless_dict['ego_vehicles']
+                    },
+                    'scenario_actors': {},
+                }
+                all_tasks.append(task)        
 
         return all_tasks
