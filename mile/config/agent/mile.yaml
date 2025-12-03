@@ -3,7 +3,7 @@ defaults:
 
 mile:
   entry_point: agents.mile.mile_agent:MileAgent
-  ckpt: '/home/yukang.shi/workspace/dreamerv3-carla/mile/mile.ckpt'
+  ckpt: '/home/syk/Project/dreamerv3-torch/mile/mile.ckpt'
   online_deployment: false
   env_wrapper:
     entry_point: agents.mile.mile_wrapper:MileWrapper

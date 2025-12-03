@@ -42,8 +42,11 @@ class EgoVehicleHandler(object):
 
             if len(route_config[ev_id]) == 0:
                 spawn_transform = np.random.choice([x[1] for x in self._spawn_transforms])
+            elif len(route_config[ev_id]) < 10:
+                idx = 0
+                spawn_transform = route_config[ev_id][0]
             else:
-                nums = len(route_config[ev_id])-50
+                nums = max(len(route_config[ev_id])-50,1)
                 idx = np.random.choice(nums)
                 spawn_transform = route_config[ev_id][idx]
                 # spawn_transform = route_config[ev_id][0]

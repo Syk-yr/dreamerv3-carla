@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import cv2
 
-episode = load_episode('/home/yukang.shi/workspace/dreamerv3-carla/outputs/20251112T225136-495b6bf5142b490a91cc41ea9315a756-501.npz')
+# episode = load_episode('/home/yukang.shi/workspace/dreamerv3-carla/outputs/20251112T225136-495b6bf5142b490a91cc41ea9315a756-501.npz')
 
 # for i, image in enumerate(episode['image']):
 #     cv2.imwrite(f'/home/syk/Project/dreamerv3-torch/pictures/image_collision/{i}.png', image[...,[2,1,0]])
@@ -93,7 +93,7 @@ def main():
         checkpoint = torch.load(logdir / config.pt_name)
         agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
 
-    episode = load_episode('/home/yukang.shi/workspace/dreamerv3-carla/outputs/20251112T105009-77fb43ed5d7c41b6906045f5be7f9e82-501.npz')
+    episode = load_episode('/home/syk/Project/dreamerv3-torch/train_data_2/colloision_horizion_lips_3/20251115T204600-e33270c3363b45699a0d005f910d0b57-501.npz')
     
     video_pred = agent._wm.video_pred(expend_dim(episode))
 

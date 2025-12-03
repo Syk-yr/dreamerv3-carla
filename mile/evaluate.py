@@ -14,7 +14,7 @@ from time import time
 # from gym.wrappers.monitoring.video_recorder import ImageEncoder
 # from stable_baselines3.common.vec_env.base_vec_env import tile_images
 
-from envs.carla_gym.utils import config_utils
+from carla_gym.utils import config_utils
 # from mile.utils import server_utils
 from mile.agents.rl_birdview.utils.wandb_callback import WandbCallback
 from mile.constants import CARLA_FPS
@@ -117,11 +117,11 @@ def main(cfg: DictConfig):
     else:
         env_idx = 0
 
-    # # This is used when resuming benchmarking to indicate that all scenarios were evaluated.
-    # if env_idx >= len(cfg.test_suites):
-    #     log.info(f'Finished! env_idx: {env_idx}')
-    #     server_manager.stop()
-    #     return
+    # This is used when resuming benchmarking to indicate that all scenarios were evaluated.
+    if env_idx >= len(cfg.test_suites):
+        log.info(f'Finished! env_idx: {env_idx}')
+        # server_manager.stop()
+        return
 
     # resume task_idx from ep_stat_buffer_{env_idx}.json
     ep_state_buffer_json = f'{hydra.utils.get_original_cwd()}/outputs/port_{cfg.port}_ep_stat_buffer_{env_idx}.json'

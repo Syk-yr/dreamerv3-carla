@@ -114,11 +114,11 @@ def main():
     xml_string = format_xml(root)
     
     # 写入文件
-    with open('envs/carla_gym/envs/roundabout/Town15/routes.xml', 'w', encoding='utf-8') as f:
+    with open('envs/carla_gym/envs/roundabout/Town15/routes_out.xml', 'w', encoding='utf-8') as f:
         f.write(xml_string)
     
     print(f"已生成路由文件，包含 {len([wp for data in roundabout_data.values() for wp in data['input']])} 个输入点")
-    print("文件已保存到: envs/carla_gym/envs/roundabout/Town15/routes.xml")
+    print("文件已保存到: envs/carla_gym/envs/roundabout/Town15/routes_out.xml")
 
 if __name__ == "__main__":
     main() 

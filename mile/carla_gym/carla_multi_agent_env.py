@@ -5,13 +5,13 @@ import gym
 import numpy as np
 import carla
 
-from .core.zombie_walker.zombie_walker_handler import ZombieWalkerHandler
+# from .core.zombie_walker.zombie_walker_handler import ZombieWalkerHandler
 from .core.zombie_vehicle.zombie_vehicle_handler import ZombieVehicleHandler
 from .core.obs_manager.obs_manager_handler import ObsManagerHandler
 from .core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleHandler
-from .core.task_actor.scenario_actor.scenario_actor_handler import ScenarioActorHandler
+# from .core.task_actor.scenario_actor.scenario_actor_handler import ScenarioActorHandler
 from .utils.traffic_light import TrafficLightHandler
-from .utils.dynamic_weather import WeatherHandler
+# from .utils.dynamic_weather import WeatherHandler
 from stable_baselines3.common.utils import set_random_seed
 from mile.constants import CARLA_FPS
 
@@ -34,10 +34,10 @@ class CarlaMultiAgentEnv(gym.Env):
         self._om_handler = ObsManagerHandler(obs_configs)
         # this contains all info related to reward, traffic lights violations etc
         self._ev_handler = EgoVehicleHandler(self._client, reward_configs, terminal_configs)
-        self._zw_handler = ZombieWalkerHandler(self._client)
+        # self._zw_handler = ZombieWalkerHandler(self._client)
         self._zv_handler = ZombieVehicleHandler(self._client, tm_port=self._tm.get_port())
-        self._sa_handler = ScenarioActorHandler(self._client)
-        self._wt_handler = WeatherHandler(self._world)
+        # self._sa_handler = ScenarioActorHandler(self._client)
+        # self._wt_handler = WeatherHandler(self._world)
 
         # observation spaces
         self.observation_space = self._om_handler.observation_space
@@ -73,17 +73,17 @@ class CarlaMultiAgentEnv(gym.Env):
         self.clean()
         self.upstep = 0
 
-        self._wt_handler.reset(self._task['weather'])
-        logger.debug("_wt_handler reset done!!")
+        # self._wt_handler.reset(self._task['weather'])
+        # logger.debug("_wt_handler reset done!!")
 
         ev_spawn_locations = self._ev_handler.reset(self._task['ego_vehicles'])
         logger.debug("_ev_handler reset done!!")
 
-        self._sa_handler.reset(self._task['scenario_actors'], self._ev_handler.ego_vehicles)
-        logger.debug("_sa_handler reset done!!")
+        # self._sa_handler.reset(self._task['scenario_actors'], self._ev_handler.ego_vehicles)
+        # logger.debug("_sa_handler reset done!!")
 
-        self._zw_handler.reset(self._task['num_zombie_walkers'], ev_spawn_locations)
-        logger.debug("_zw_handler reset done!!")
+        # self._zw_handler.reset(self._task['num_zombie_walkers'], ev_spawn_locations)
+        # logger.debug("_zw_handler reset done!!")
 
         self._zv_handler.reset(self._task['num_zombie_vehicles'], ev_spawn_locations)
         logger.debug("_zv_handler reset done!!")
@@ -114,7 +114,7 @@ class CarlaMultiAgentEnv(gym.Env):
 
     def step(self, control_dict):
         self._ev_handler.apply_control(control_dict)
-        self._sa_handler.tick()
+        # self._sa_handler.tick()
         # tick world
         self._world.tick()
 
@@ -142,8 +142,8 @@ class CarlaMultiAgentEnv(gym.Env):
                                                           carla.Rotation(pitch=-90)))
         self.upstep += 1
 
-        # update weather
-        self._wt_handler.tick(snap_shot.timestamp.delta_seconds)
+        # # update weather
+        # self._wt_handler.tick(snap_shot.timestamp.delta_seconds)
 
         # num_walkers = len(self._world.get_actors().filter("*walker.pedestrian*"))
         # num_vehicles = len(self._world.get_actors().filter("vehicle*"))
@@ -212,10 +212,10 @@ class CarlaMultiAgentEnv(gym.Env):
         self._tm = None
 
     def clean(self):
-        self._sa_handler.clean()
-        self._zw_handler.clean()
+        # self._sa_handler.clean()
+        # self._zw_handler.clean()
         self._zv_handler.clean()
         self._om_handler.clean()
         self._ev_handler.clean()
-        self._wt_handler.clean()
+        # self._wt_handler.clean()
         self._world.tick()

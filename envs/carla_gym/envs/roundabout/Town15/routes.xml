@@ -1,168 +1,28 @@
 <?xml version="1.0" ?>
 <routes>
-  <route id="0">
+  <!-- <route id="0">
     <ego_vehicle id="hero">
-      <waypoint x="-1021.21" y="111.18" z="168.0" yaw="30.71" pitch="360.0" roll="0.0"/>
+      <waypoint x="665.56" y="417.03" z="117.00" yaw="42.72" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
-  </route>
-  <route id="1">
+  </route> -->
+  <!-- <route id="1">
     <ego_vehicle id="hero">
-      <waypoint x="-323.52" y="-239.87" z="147.22" yaw="274.65" pitch="355.28" roll="0.0"/>
+      <waypoint x="671.57" y="384.63" z="117.00" yaw="158.30" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
-  </route>
-  <route id="2">
+  </route> -->
+  <!-- <route id="2">
     <ego_vehicle id="hero">
-      <waypoint x="-219.58" y="-367.69" z="134.09" yaw="29.19" pitch="-2.12" roll="0.0"/>
+      <waypoint x="419.00" y="609.00" z="122.66" yaw="34.51" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
-  </route>
-  <route id="3">
+  </route> -->
+  <!-- <route id="4">
     <ego_vehicle id="hero">
-      <waypoint x="-221.53" y="-372.39" z="134.24" yaw="29.19" pitch="-2.12" roll="0.0"/>
+      <waypoint x="-145.47" y="164.43" z="151.50" yaw="49.92" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
-  </route>
-  <route id="4">
-    <ego_vehicle id="hero">
-      <waypoint x="-261.05" y="-460.82" z="140.07" yaw="281.82" pitch="365.29" roll="0.0"/>
-    </ego_vehicle>
-  </route>
+  </route> -->
   <route id="5">
     <ego_vehicle id="hero">
-      <waypoint x="-294.64" y="-340.19" z="138.48" yaw="116.34" pitch="4.72" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="6">
-    <ego_vehicle id="hero">
-      <waypoint x="-168.71" y="-646.71" z="162.83" yaw="143.28" pitch="-4.63" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="7">
-    <ego_vehicle id="hero">
-      <waypoint x="-66.51" y="-647.41" z="165.2" yaw="41.47" pitch="359.23" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="8">
-    <ego_vehicle id="hero">
-      <waypoint x="-163.91" y="-713.29" z="166.1" yaw="217.27" pitch="360.44" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="9">
-    <ego_vehicle id="hero">
-      <waypoint x="-236.05" y="-763.8" z="165.88" yaw="37.27" pitch="0.0" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="10">
-    <ego_vehicle id="hero">
-      <waypoint x="0.78" y="-122.63" z="125.85" yaw="111.03" pitch="0.79" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="11">
-    <ego_vehicle id="hero">
-      <waypoint x="-21.85" y="-219.95" z="127.25" yaw="-133.16" pitch="1.15" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="12">
-    <ego_vehicle id="hero">
-      <waypoint x="-226.22" y="145.04" z="156.19" yaw="-180.03" pitch="3.41" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="13">
-    <ego_vehicle id="hero">
-      <waypoint x="-226.22" y="142.04" z="156.19" yaw="-180.03" pitch="3.41" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="14">
-    <ego_vehicle id="hero">
-      <waypoint x="-159.71" y="209.01" z="154.38" yaw="113.69" pitch="4.71" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="15">
-    <ego_vehicle id="hero">
-      <waypoint x="-32.61" y="148.97" z="149.55" yaw="41.69" pitch="-1.15" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="16">
-    <ego_vehicle id="hero">
-      <waypoint x="-49.66" y="190.99" z="153.24" yaw="25.99" pitch="1.26" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="17">
-    <ego_vehicle id="hero">
-      <waypoint x="-48.35" y="188.29" z="153.24" yaw="25.99" pitch="1.26" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="18">
-    <ego_vehicle id="hero">
-      <waypoint x="328.03" y="420.04" z="133.98" yaw="-61.24" pitch="-3.66" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="19">
-    <ego_vehicle id="hero">
-      <waypoint x="350.47" y="527.06" z="129.99" yaw="40.75" pitch="-5.56" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="20">
-    <ego_vehicle id="hero">
-      <waypoint x="353.78" y="518.13" z="130.34" yaw="-139.71" pitch="5.49" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="21">
-    <ego_vehicle id="hero">
-      <waypoint x="517.54" y="537.43" z="116.97" yaw="320.94" pitch="357.04" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="22">
-    <ego_vehicle id="hero">
-      <waypoint x="437.81" y="687.96" z="123.93" yaw="82.07" pitch="360.51" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="23">
-    <ego_vehicle id="hero">
-      <waypoint x="441.27" y="687.48" z="123.93" yaw="82.07" pitch="360.51" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="24">
-    <ego_vehicle id="hero">
-      <waypoint x="361.96" y="621.62" z="123.16" yaw="155.79" pitch="1.21" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="25">
-    <ego_vehicle id="hero">
-      <waypoint x="618.55" y="344.71" z="117.56" yaw="-140.11" pitch="0.68" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="26">
-    <ego_vehicle id="hero">
-      <waypoint x="620.47" y="342.4" z="117.56" yaw="-140.11" pitch="0.68" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="27">
-    <ego_vehicle id="hero">
-      <waypoint x="628.94" y="435.77" z="116.11" yaw="141.08" pitch="-1.78" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="28">
-    <ego_vehicle id="hero">
-      <waypoint x="780.6" y="319.63" z="123.08" yaw="-38.94" pitch="3.45" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="29">
-    <ego_vehicle id="hero">
-      <waypoint x="784.2" y="320.9" z="123.2" yaw="-38.94" pitch="3.45" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="30">
-    <ego_vehicle id="hero">
-      <waypoint x="862.59" y="241.58" z="129.89" yaw="140.85" pitch="-3.43" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="31">
-    <ego_vehicle id="hero">
-      <waypoint x="866.19" y="242.84" z="130.01" yaw="140.85" pitch="-3.43" roll="0.0"/>
-    </ego_vehicle>
-  </route>
-  <route id="32">
-    <ego_vehicle id="hero">
-      <waypoint x="-212.05" y="338.96" z="158.89" yaw="294.58" pitch="361.13" roll="0.0"/>
+      <waypoint x="-128.85" y="139.76" z="151.50" yaw="-175.38" pitch="0.0" roll="0.0"/>
     </ego_vehicle>
   </route>
 </routes>

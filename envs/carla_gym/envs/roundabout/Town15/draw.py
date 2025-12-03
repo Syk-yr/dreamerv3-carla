@@ -203,7 +203,7 @@ def plot_points_3d_from_file(filename):
     plt.show()
 
 if __name__ == "__main__":
-    filename = "imgs/town15point.txt"
+    filename = "/home/syk/Project/dreamerv3-torch/envs/carla_gym/envs/roundabout/Town15/town15point.txt"
     
     # print("正在绘制2D点图（带部分索引）...")
     # plot_points_from_file(filename)

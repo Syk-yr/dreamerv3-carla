@@ -8,7 +8,7 @@ port: 2000
 
 log_level: INFO
 host: localhost
-seed: 2021
+seed: 0
 no_rendering: false
 kill_running: true
 resume: true

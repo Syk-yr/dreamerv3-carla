@@ -256,4 +256,10 @@ class WorldModel(nn.Module):
 
         return torch.cat([truth, model, error], 2)
 
+# [cv2.imwrite(f'/home/yukang.shi/workspace/dreamerv3-carla/imgs/episode/recon_{i}.png', image[...,[2,1,0]].cpu().numpy()*255) for i, image in enumerate(recon[0])]
 
+# import matplotlib.pyplot as plt
+# plt.figure()
+# plt.imshow(obs[0]['image'])
+# plt.axis('off')
+# plt.savefig('/home/syk/Project/dreamerv3-torch/pictures/3.svg', format='svg', bbox_inches='tight', pad_inches=0)

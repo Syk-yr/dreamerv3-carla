@@ -65,7 +65,10 @@ def get_sampled_topology(map_topology, resolution):
             w = wp1.next(resolution)[0]
             while w.transform.location.distance(endloc) > resolution:
                 seg_dict['path'].append(w)
-                w = w.next(resolution)[0]
+                if len(w.next(resolution)) > 0:
+                    w = w.next(resolution)[0]
+                else:
+                    break
         else:
             seg_dict['path'].append(wp1.next(resolution)[0])
         topology.append(seg_dict)

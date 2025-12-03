@@ -67,6 +67,7 @@ class ObsManager(ObsManagerBase):
         self._world_offset = None
         self._distance_threshold = None
         self._current_map_name = None
+        self._small_map = False
 
         super(ObsManager, self).__init__()
 
@@ -96,6 +97,10 @@ class ObsManager(ObsManagerBase):
     def _load_map_data(self, map_name):
         """加载地图数据，使用缓存避免重复加载"""
         global _map_cache
+        if "03" in map_name:
+            self._small_map = False
+        elif "15" in map_name:
+            self._small_map = True
         
         if map_name in _map_cache:
             # 从缓存中获取地图数据
@@ -158,6 +163,89 @@ class ObsManager(ObsManagerBase):
             stops = [(carla.Transform(trans.location, trans.rotation), bb_loc, bb_ext)]
         return stops
 
+    
+    def warp_affine_large_blocks(self, data_source, M, target_size, block_size=15000):
+        """
+        统一处理函数：
+        - 输入 data_source 可以是原始大图 (np.ndarray)，也可以是缓存好的块列表 (list)。
+        - 返回 (当前帧结果, 更新后的数据源)。
+        """
+        
+        # ------------------------------------------
+        # 阶段 1: 缓存构建 (只在第一次传入大图时运行)
+        # ------------------------------------------
+        blocks_to_process = []
+        
+        if isinstance(data_source, np.ndarray):
+            # print(f"Initializing Cache: Scanning large image {data_source.shape}...")
+            height, width = data_source.shape[:2]
+            
+            for y in range(0, height, block_size):
+                for x in range(0, width, block_size):
+                    y_end = min(y + block_size, height)
+                    x_end = min(x + block_size, width)
+                    
+                    # 提取块
+                    block = data_source[y:y_end, x:x_end]
+                    
+                    # 仅保存非空块 (稀疏优化)
+                    if np.any(block):
+                        blocks_to_process.append({
+                            'img': block.astype(np.uint8).copy(), # 转为uint8加速后续处理
+                            'x': x,
+                            'y': y
+                        })
+            # print(f"Cache built. Active blocks: {len(blocks_to_process)}")
+            
+            # 将处理好的列表作为新的数据源
+            data_source = blocks_to_process
+            
+        elif isinstance(data_source, list):
+            # 如果已经是列表，直接复用
+            blocks_to_process = data_source
+        else:
+            # 防止传入 None 或其他类型
+            return np.zeros((target_size, target_size), dtype=bool), data_source
+
+        # ------------------------------------------
+        # 阶段 2: 渲染当前帧 (对块列表进行变换)
+        # ------------------------------------------
+        result_canvas = np.zeros((target_size, target_size), dtype=np.uint8)
+        
+        for item in blocks_to_process:
+            block = item['img']
+            x_offset = item['x']
+            y_offset = item['y']
+
+            # 计算当前块的局部变换矩阵
+            # 原理：Global_Pos = Local_Pos + Offset
+            # Dest_Pos = M * Global_Pos = M * Local_Pos + (M * Offset)
+            M_block = M.copy()
+            M_block[0, 2] += (M[0, 0] * x_offset + M[0, 1] * y_offset)
+            M_block[1, 2] += (M[1, 0] * x_offset + M[1, 1] * y_offset)
+
+            try:
+                # 变换当前块
+                warped_block = cv.warpAffine(
+                    block, 
+                    M_block, 
+                    (target_size, target_size),
+                    flags=cv.INTER_NEAREST,
+                    borderMode=cv.BORDER_CONSTANT,
+                    borderValue=0
+                )
+                
+                # 使用位运算累加结果 (速度快于 logical_or)
+                if np.any(warped_block):
+                    cv.bitwise_or(result_canvas, warped_block, dst=result_canvas)
+                    
+            except Exception:
+                continue
+
+        # 返回结果 (转回 bool) 和 数据源 (保持 list 结构以供下次使用)
+        return result_canvas.astype(bool), data_source
+
+
     def get_observation(self):
         ev_transform = self._parent_actor.vehicle.get_transform()
         ev_loc = ev_transform.location
@@ -200,12 +288,18 @@ class ObsManager(ObsManagerBase):
         # objects with history
         ego_masks, vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks \
             = self._get_history_masks(M_warp)
-
-        # road_mask, lane_mask
-        road_mask = cv.warpAffine(self._road, M_warp, (self._width, self._width)).astype(bool)
-        lane_mask_all = cv.warpAffine(self._lane_marking_all, M_warp, (self._width, self._width)).astype(bool)
-        lane_mask_broken = cv.warpAffine(self._lane_marking_white_broken, M_warp,
-                                         (self._width, self._width)).astype(bool)
+        if not self._small_map:
+            # road_mask, lane_mask
+            road_mask = cv.warpAffine(self._road, M_warp, (self._width, self._width)).astype(bool)
+            lane_mask_all = cv.warpAffine(self._lane_marking_all, M_warp, (self._width, self._width)).astype(bool)
+            lane_mask_broken = cv.warpAffine(self._lane_marking_white_broken, M_warp,
+                                            (self._width, self._width)).astype(bool)
+        else:
+            road_mask, self._road = self.warp_affine_large_blocks(self._road, M_warp, self._width)
+            lane_mask_all, self._lane_marking_all = self.warp_affine_large_blocks(
+                self._lane_marking_all, M_warp, self._width)
+            lane_mask_broken, self._lane_marking_white_broken = self.warp_affine_large_blocks(
+                self._lane_marking_white_broken, M_warp, self._width)
 
         # route_mask
         route_mask = np.zeros([self._width, self._width], dtype=np.uint8)

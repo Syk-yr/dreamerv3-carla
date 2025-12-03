@@ -2,7 +2,7 @@
 
 import carla
 # import weakref
-# from .navigation.global_route_planner import GlobalRoutePlanner
+from .navigation.global_route_planner import GlobalRoutePlanner
 from .navigation.route_manipulation import location_route_to_gps, downsample_route
 import numpy as np
 
@@ -27,6 +27,8 @@ class TaskVehicle(object):
         world = self.vehicle.get_world()
         self._map = world.get_map()
         self._world = world
+        full_map_name = self._map.name
+        map_name = full_map_name.split('/')[-1]  # 获取路径的最后一部分作为地图名
 
         self.criteria_blocked = blocked.Blocked()
         self.criteria_collision = collision.Collision(self.vehicle, world)
@@ -42,7 +44,7 @@ class TaskVehicle(object):
 
         self._target_transforms = target_transforms  # transforms
 
-        self._planner = None # GlobalRoutePlanner(self._map, resolution=1.0)
+        self._planner = None if map_name == "Town03" else GlobalRoutePlanner(self._map, resolution=2.0)
 
         self._global_route = []
         self._global_plan_gps = []
@@ -55,7 +57,7 @@ class TaskVehicle(object):
 
         self._endless = endless
         if len(self._target_transforms) == 0:
-            while self._route_length < 1000.0:
+            while self._route_length < 500.0:
                 self._add_random_target()
 
         self._last_route_location = self.vehicle.get_location()
@@ -90,17 +92,18 @@ class TaskVehicle(object):
         """
         计算从当前车辆位置到所有目标点的全局路径，并更新全局路径和总路径长度。
         """
-        # current_location = self.vehicle.get_location()  # 获取当前车辆位置
-        # for tt in self._target_transforms:
-        #     next_target_location = tt.location  # 获取下一个目标点的位置
-        #     # 使用全局路径规划器计算从当前位置到下一个目标点的路径
-            # route_trace = self._planner.trace_route(current_location, next_target_location)
-        #     self._global_route += route_trace  # 将新路径添加到全局路径中
-        #     self._route_length += self._compute_route_length(route_trace)  # 累加路径长度
-        #     current_location = next_target_location  # 更新当前位置为下一个目标点
-        
-        self._global_route = [(self._map.get_waypoint(x.location),-1) for x in self._target_transforms]
-        self._route_length = self._compute_route_length(self._global_route)
+        if self._planner is not None:
+            current_location = self.vehicle.get_location()  # 获取当前车辆位置
+            for tt in self._target_transforms:
+                next_target_location = tt.location  # 获取下一个目标点的位置
+                # 使用全局路径规划器计算从当前位置到下一个目标点的路径
+                route_trace = self._planner.trace_route(current_location, next_target_location)
+                self._global_route += route_trace  # 将新路径添加到全局路径中
+                self._route_length += self._compute_route_length(route_trace)  # 累加路径长度
+                current_location = next_target_location  # 更新当前位置为下一个目标点
+        else:
+            self._global_route = [(self._map.get_waypoint(x.location),-1) for x in self._target_transforms]
+            self._route_length = self._compute_route_length(self._global_route)
 
         # 更新用于leaderboard评测的全局计划
         self._update_leaderboard_plan(self._global_route)
