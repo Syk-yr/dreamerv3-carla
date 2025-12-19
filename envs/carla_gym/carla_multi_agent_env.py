@@ -196,7 +196,7 @@ class CarlaMultiAgentEnv(gym.Env):
 
             # 只考虑前方直线：将相对位置和相对速度投影到自车前进方向
             ev_speed_proj = max(0,ev_speed_long-sv_vel[0])
-            delta_dis = max(0.001,sv_loc[0]-extent[0] - ev_extent[0])
+            delta_dis = max(0.001,sv_loc[0]-extent[0] - ev_extent.x)
             return ev_speed_proj / delta_dis
         return 0
         

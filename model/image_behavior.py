@@ -189,7 +189,7 @@ class ImagBehavior(nn.Module):
                 actor_loss -= self._config.actor["entropy"] * actor_ent[:-1, ..., None]
                 if self._config.use_lips:
                     reg_loss = self.actor(imag_feat[0].detach(), training = True)
-                    actor_loss += torch.clamp(reg_loss, 0,1) # min(1.0, self._config.reg_lambda) * 
+                    actor_loss += reg_loss # min(1.0, self._config.reg_lambda) * 
                     metrics.update({"regularization_loss":to_np(reg_loss)})
                 actor_loss = torch.mean(actor_loss)
                 if 'collision' in self._config.grad_heads and self._config.collision:
@@ -337,3 +337,11 @@ class ImagBehavior(nn.Module):
         self.value.apply(init_weights)
         if hasattr(self, "_slow_value"):
             self._slow_value.apply(init_weights)
+
+# import cv2
+# idx = 10
+# state = {'stoch':imag_state['stoch'][:,idx].unsqueeze(dim=1), \
+#                                   'deter':imag_state['deter'][:,idx].unsqueeze(dim=1), \
+#                                     'logit':imag_state['logit'][:,idx].unsqueeze(dim=1)}
+# recon = self._world_model.heads["decoder"](self._world_model.dynamics.get_feat(state))["image"].mode().squeeze(dim=1)
+# [cv2.imwrite(f'/home/syk/Project/dreamerv3-torch/train_data_2/horizion_imgs/{idx}_{i}.png', recon[i][...,[2,1,0]].detach().cpu().numpy()*255) for i in range(20)]

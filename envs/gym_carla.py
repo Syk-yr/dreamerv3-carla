@@ -35,6 +35,8 @@ class Carla(gym.Env):
                     seed=cfg.seed, no_rendering=cfg.no_rendering, **env_setup['env_configs'])
         self.pid_info = {}
         self.forward_speed = 0
+        self.post_ev_pos = None
+        self.distence = 0
 
     
     @staticmethod
@@ -62,6 +64,11 @@ class Carla(gym.Env):
         speed = input_data['speed']['speed_xy'][0]
         self.forward_speed = speed[0]
         ev_pos = input_data['route']['ev_pos']
+        if self.post_ev_pos is None:
+            self.post_ev_pos = ev_pos
+        else:
+            self.distence +=  np.linalg.norm(ev_pos-self.post_ev_pos)
+            self.post_ev_pos = ev_pos
 
 
         self.pid_info['waypoint'] =  input_data['route']['route_points'][-3]
@@ -110,24 +117,15 @@ class Carla(gym.Env):
         state = np.concatenate([route_locs, speed, action])
         return {'obs_state': state,'image': birdview}
 
-
+    def ttc(self,action):
+        ttc_1 = self._env.get_ttc_1()
+        if ttc_1 > 0.2:
+            import math
+            alpha = 2.0
+            acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
+            action[0]['action'][0] = min(action[0]['action'][0], acc_brake)
+        return action
     def step(self, action):
-        if self.is_test:
-            # # print(action)
-            ttc_1 = self._env.get_ttc_1()
-            # 根据ttc_1与acc的关系动态调整制动
-            # ttc_1越小(碰撞时间越近)，acc越低(制动越强)
-            # 当ttc_1大于安全阈值则不干预
-            if ttc_1 > 0.2:
-                # 设定acc=clamp(-1, 1-torch.sigmoid(alpha*ttc_1), 1)的形式,
-                # 这里alpha调整制动强度，ttc越小，sigmoid越接近0，acc趋向于-1，ttc大时acc趋近于0(不制动)
-                import math
-                alpha = 2.0  # 可以调整制动灵敏度
-                acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (ttc_1 - 0.2)))
-                # 取原有动作和安全制动的较小值(优先保证安全)
-                action[0] = min(action[0], acc_brake)
-            elif self.forward_speed > 7.6:
-                action[0] = min(action[0], 0.4)
         ev_action = self._env.process_act(action)
         ev_action = {self._ev_id: ev_action}
         obs_dict, reward_dict, done_dict, info_dict = self._env.step(ev_action)
@@ -145,6 +143,9 @@ class Carla(gym.Env):
         return obs, reward_dict[self._ev_id], done_dict[self._ev_id], info_dict[self._ev_id]
     
     def reset(self):
+        # print(self.distence)
+        self.distence = 0
+        self.post_ev_pos = None
         # inventory will be added in _obs
         self._inventory = {}
         self._max_inventory = None

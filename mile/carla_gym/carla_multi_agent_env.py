@@ -54,7 +54,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self._task = self._all_tasks[self._task_idx].copy()
 
     def set_task_idx(self, task_idx):
-        self._task_idx = task_idx
+        self._task_idx = task_idx % len(self._all_tasks)
         self._shuffle_task = False
         self._task = self._all_tasks[self._task_idx].copy()
 

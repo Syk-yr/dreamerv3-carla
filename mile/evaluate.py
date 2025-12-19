@@ -10,6 +10,7 @@ import logging
 import os.path
 import sys
 from time import time
+import numpy as np
 
 # from gym.wrappers.monitoring.video_recorder import ImageEncoder
 # from stable_baselines3.common.vec_env.base_vec_env import tile_images
@@ -38,6 +39,7 @@ def run_single(run_name, env, agents_dict, agents_log_dir, log_video, max_step=N
 
     counter = 0
     warm_start = 25
+    actions = []
 
     while not done['__all__']:
         control_dict = {}
@@ -45,13 +47,16 @@ def run_single(run_name, env, agents_dict, agents_log_dir, log_video, max_step=N
             control_dict[actor_id] = agent.run_step(obs[actor_id], timestamp)
 
         obs, reward, done, info = env.step(control_dict)
-
+        actions.append([control_dict[actor_id].throttle-control_dict[actor_id].brake,control_dict[actor_id].steer])
         render_imgs = []
         for actor_id, agent in agents_dict.items():
             if log_video:
                 render_imgs.append(agent.render(info[actor_id]['reward_debug'], info[actor_id]['terminal_debug']))
             if done[actor_id] and (actor_id not in ep_stat_dict):
                 ep_stat_dict[actor_id] = info[actor_id]['episode_stat']
+                actions = np.array(actions)
+                ep_stat_dict[actor_id].update({'actions_mean':list(actions.mean(axis=0))})
+                ep_stat_dict[actor_id].update({'actions_std':list(actions.std(axis=0))})
                 ep_event_dict[actor_id] = info[actor_id]['episode_event']
 
                 # Add intersection-over-union metrics
@@ -163,7 +168,7 @@ def main(cfg: DictConfig):
     wandb.save('./config_agent.yaml')
 
     # loop through each route
-    for task_idx in range(ckpt_task_idx, env.num_tasks):
+    for task_idx in range(ckpt_task_idx, 500):
         env.set_task_idx(task_idx)
         run_name = f"{env.task['weather']}_{env.task['route_id']:02d}"
 
