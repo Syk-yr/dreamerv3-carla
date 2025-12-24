@@ -1,7 +1,7 @@
 import numpy as np
 import sys
 import torch
-from DSAC_v2.utils.common_utils import set_seed
+from DSAC.utils.common_utils import set_seed
 
 __all__ = ["ReplayBufferV2"]
 

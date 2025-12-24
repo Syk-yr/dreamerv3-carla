@@ -1,4 +1,4 @@
-from DSAC_v2.utils.sys_run import PolicyRunner
+from DSAC.utils.sys_run import PolicyRunner
 import os
 os.environ['KMP_DUPLICATE_LIB_OK']='True'
 runner = PolicyRunner(

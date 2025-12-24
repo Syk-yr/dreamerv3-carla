@@ -7,9 +7,9 @@ import time
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from DSAC_v2.utils.tensorboard_setup import add_scalars
-from DSAC_v2.utils.tensorboard_setup import tb_tags
-from DSAC_v2.utils.common_utils import ModuleOnDevice
+from DSAC.utils.tensorboard_setup import add_scalars
+from DSAC.utils.tensorboard_setup import tb_tags
+from DSAC.utils.common_utils import ModuleOnDevice
 
 
 class OffSerialTrainer:

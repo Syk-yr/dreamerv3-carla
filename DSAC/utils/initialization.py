@@ -52,7 +52,7 @@ def create_alg(**kwargs):
     alg_name = kwargs["algorithm"]
     alg_file_name = alg_name.lower()
     try:
-        # Try importing from DSAC_v2 package first
+        # Try importing from DSAC package first
         try:
             module = importlib.import_module(f"DSAC_v2.{alg_file_name}")
         except ModuleNotFoundError:

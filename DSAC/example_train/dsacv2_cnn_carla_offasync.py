@@ -13,12 +13,12 @@ import argparse
 import json
 
 
-from DSAC_v2.utils.initialization import create_alg,create_buffer,create_env
-from DSAC_v2.training.evaluator import create_evaluator
-from DSAC_v2.training.off_sampler import create_sampler
-from DSAC_v2.training.trainer import create_trainer
-from DSAC_v2.utils.init_args import init_args
-from DSAC_v2.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
+from DSAC.utils.initialization import create_alg,create_buffer,create_env
+from DSAC.training.evaluator import create_evaluator
+from DSAC.training.off_sampler import create_sampler
+from DSAC.training.trainer import create_trainer
+from DSAC.utils.init_args import init_args
+from DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
 import hydra
 @hydra.main(config_path='../../envs/carla_gym/configs', config_name='start_carla')
 def main(carla_cfg):
