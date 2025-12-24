@@ -18,6 +18,7 @@ class ValeoNoDetPx(object):
 
         self._eval_mode = eval_mode
         self._eval_time = 1200
+        self._max_step = 500
 
     def get(self, timestamp):
         # Done condition 1: vehicle blocked
@@ -57,10 +58,11 @@ class ValeoNoDetPx(object):
             c_collision_px = self._ego_vehicle.collision_px
 
         # endless env: timeout means succeed
-        if self._eval_mode:
-            timeout = timestamp['relative_simulation_time'] > self._eval_time
-        else:
-            timeout = False
+        # if self._eval_mode:
+        #     timeout = timestamp['relative_simulation_time'] > self._eval_time
+        # else:
+        #     timeout = False
+        timeout = timestamp['step'] > self._max_step
 
         done = c_blocked or c_lat_dist or c_run_rl or c_collision or c_run_stop or c_collision_px or timeout
 
