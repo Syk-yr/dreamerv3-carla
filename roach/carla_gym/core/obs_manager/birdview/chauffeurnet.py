@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 import carla
 from gym import spaces
@@ -119,7 +117,6 @@ class ObsManager(ObsManagerBase):
                 and abs(ev_loc.z - w.location.z) < 8.0
             c_ev = abs(ev_loc.x - w.location.x) < 1.0 and abs(ev_loc.y - w.location.y) < 1.0
             return c_distance and (not c_ev)
-
         vehicle_bbox_list = []
         for label in [carla.CityObjectLabel.Car,carla.CityObjectLabel.Bus,carla.CityObjectLabel.Truck,\
                       carla.CityObjectLabel.Motorcycle,carla.CityObjectLabel.Bicycle]:
@@ -147,10 +144,10 @@ class ObsManager(ObsManagerBase):
             = self._get_history_masks(M_warp)
 
         # road_mask, lane_mask
-        road_mask = cv.warpAffine(self._road, M_warp, (self._width, self._width)).astype(np.bool_)
-        lane_mask_all = cv.warpAffine(self._lane_marking_all, M_warp, (self._width, self._width)).astype(np.bool_)
+        road_mask = cv.warpAffine(self._road, M_warp, (self._width, self._width)).astype(np.bool)
+        lane_mask_all = cv.warpAffine(self._lane_marking_all, M_warp, (self._width, self._width)).astype(np.bool)
         lane_mask_broken = cv.warpAffine(self._lane_marking_white_broken, M_warp,
-                                         (self._width, self._width)).astype(np.bool_)
+                                         (self._width, self._width)).astype(np.bool)
 
         # route_mask
         route_mask = np.zeros([self._width, self._width], dtype=np.uint8)
@@ -158,7 +155,7 @@ class ObsManager(ObsManagerBase):
                                    for wp, _ in self._parent_actor.route_plan[0:80]])
         route_warped = cv.transform(route_in_pixel, M_warp)
         cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=16)
-        route_mask = route_mask.astype(np.bool_)
+        route_mask = route_mask.astype(np.bool)
 
         # ev_mask
         ev_mask = self._get_mask_from_actor_list([(ev_transform, ev_bbox.location, ev_bbox.extent)], M_warp)
@@ -240,12 +237,9 @@ class ObsManager(ObsManagerBase):
         for sp_locs in stopline_vtx:
             stopline_in_pixel = np.array([[self._world_to_pixel(x)] for x in sp_locs])
             stopline_warped = cv.transform(stopline_in_pixel, M_warp)
-            # cv.line(mask, tuple(stopline_warped[0, 0]), tuple(stopline_warped[1, 0]),
-                    # color=1, thickness=6)
-            pt1 = (int(stopline_warped[0, 0, 0]), int(stopline_warped[0, 0, 1]))
-            pt2 = (int(stopline_warped[1, 0, 0]), int(stopline_warped[1, 0, 1]))
-            cv.line(mask, pt1, pt2, color=1, thickness=6)
-        return mask.astype(np.bool_)
+            cv.line(mask, tuple(stopline_warped[0, 0]), tuple(stopline_warped[1, 0]),
+                    color=1, thickness=6)
+        return mask.astype(np.bool)
 
     def _get_mask_from_actor_list(self, actor_list, M_warp):
         mask = np.zeros([self._width, self._width], dtype=np.uint8)
@@ -263,7 +257,7 @@ class ObsManager(ObsManagerBase):
             corners_warped = cv.transform(corners_in_pixel, M_warp)
 
             cv.fillConvexPoly(mask, np.round(corners_warped).astype(np.int32), 1)
-        return mask.astype(np.bool_)
+        return mask.astype(np.bool)
 
     @staticmethod
     def _get_surrounding_actors(bbox_list, criterium, scale=None):

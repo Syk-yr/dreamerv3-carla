@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 class RouteDeviation():
 
     def __init__(self, offroad_min=15, offroad_max=30, max_route_percentage=0.3):

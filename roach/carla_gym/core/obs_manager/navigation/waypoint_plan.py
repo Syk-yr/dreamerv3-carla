@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 from gym import spaces
 
@@ -26,8 +24,8 @@ class ObsManager(ObsManagerBase):
     def _define_obs_space(self):
         self.obs_space = spaces.Dict({
             'location': spaces.Box(low=-100, high=1000, shape=(self._steps, 2), dtype=np.float32),
-            'command': spaces.Box(low=-1, high=6, shape=(self._steps,), dtype=np.int8),
-            'road_id': spaces.Box(low=0, high=6000, shape=(self._steps,), dtype=np.int32),
+            'command': spaces.Box(low=-1, high=6, shape=(self._steps,), dtype=np.uint8),
+            'road_id': spaces.Box(low=0, high=6000, shape=(self._steps,), dtype=np.uint8),
             'lane_id': spaces.Box(low=-20, high=20, shape=(self._steps,), dtype=np.int8),
             'is_junction': spaces.MultiBinary(self._steps)})
 
@@ -63,9 +61,9 @@ class ObsManager(ObsManagerBase):
         obs_dict = {
             'location': np.array(location_list, dtype=np.float32),
             'command': np.array(command_list, dtype=np.int8),
-            'road_id': np.array(road_id, dtype=np.int32),
-            'lane_id': np.array(lane_id, dtype=np.int32),
-            'is_junction': np.array(is_junction, dtype=np.int32)
+            'road_id': np.array(road_id, dtype=np.int8),
+            'lane_id': np.array(lane_id, dtype=np.int8),
+            'is_junction': np.array(is_junction, dtype=np.int8)
         }
         return obs_dict
 

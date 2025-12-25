@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 import carla
 from gym import spaces
@@ -45,7 +43,7 @@ class ObsManager(ObsManagerBase):
                 dtype=np.float32),
              'road_id': spaces.Box(
                 low=0, high=5000, shape=(self._max_detection_number, 1),
-                dtype=np.int32),
+                dtype=np.int8),
              'lane_id': spaces.Box(
                 low=-20, high=20, shape=(self._max_detection_number, 1),
                 dtype=np.int8)})
@@ -101,8 +99,8 @@ class ObsManager(ObsManagerBase):
             'rotation': np.array(rotation, dtype=np.float32),
             'extent': np.array(extent, dtype=np.float32),
             'absolute_velocity': np.array(absolute_velocity, dtype=np.float32),
-            'road_id': np.array(road_id, dtype=np.int32),
-            'lane_id': np.array(lane_id, dtype=np.int32)
+            'road_id': np.array(road_id, dtype=np.int8),
+            'lane_id': np.array(lane_id, dtype=np.int8)
         }
         return obs_dict
 

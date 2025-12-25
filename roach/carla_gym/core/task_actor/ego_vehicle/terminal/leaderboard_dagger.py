@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 class LeaderboardDagger(object):
 
     def __init__(self, ego_vehicle, no_collision=True, no_run_rl=True, no_run_stop=True, max_time=300):
@@ -34,7 +32,7 @@ class LeaderboardDagger(object):
         c_run_stop = c_run_stop and self._no_run_stop
 
         # Done condition 6: timeout
-        timeout = timestamp['step'] > self._max_time
+        timeout = timestamp['relative_simulation_time'] > self._max_time
 
         done = c_blocked or c_route_deviation or c_collision or c_run_rl or c_run_stop or timeout
 

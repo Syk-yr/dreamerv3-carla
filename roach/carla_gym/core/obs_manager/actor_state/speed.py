@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 from gym import spaces
 
@@ -28,17 +26,14 @@ class ObsManager(ObsManagerBase):
     def get_observation(self):
         velocity = self._parent_actor.vehicle.get_velocity()
         transform = self._parent_actor.vehicle.get_transform()
+        forward_vec = transform.get_forward_vector()
 
         np_vel = np.array([velocity.x, velocity.y, velocity.z])
-
-        # See https://github.com/carla-simulator/leaderboard/blob/8956c4e0c53bfa24e2bd0ccb1a5269ce47770a57/leaderboard/envs/sensor_interface.py#L90
-        pitch = np.deg2rad(transform.rotation.pitch)
-        yaw = np.deg2rad(transform.rotation.yaw)
-        orientation = np.array([np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), np.sin(pitch)])
-        forward_speed = np.dot(np_vel, orientation)
+        np_fvec = np.array([forward_vec.x, forward_vec.y, forward_vec.z])
 
         speed = np.linalg.norm(np_vel)
         speed_xy = np.linalg.norm(np_vel[0:2])
+        forward_speed = np.dot(np_vel, np_fvec)
 
         obs = {
             'speed': np.array([speed], dtype=np.float32),

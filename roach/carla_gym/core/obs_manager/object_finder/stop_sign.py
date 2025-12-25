@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 from gym import spaces
 import carla
 from carla_gym.core.obs_manager.obs_manager import ObsManagerBase

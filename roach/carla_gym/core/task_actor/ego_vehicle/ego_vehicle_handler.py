@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 from carla_gym.core.task_actor.common.task_vehicle import TaskVehicle
 import numpy as np
 from importlib import import_module
@@ -21,6 +19,7 @@ class EgoVehicleHandler(object):
 
         self._reward_configs = reward_configs
         self._terminal_configs = terminal_configs
+        self.terminal_configs = terminal_configs
 
         self._world = client.get_world()
         self._map = self._world.get_map()
@@ -40,10 +39,7 @@ class EgoVehicleHandler(object):
             if len(route_config[ev_id]) == 0:
                 spawn_transform = np.random.choice([x[1] for x in self._spawn_transforms])
             else:
-                # spawn_transform = route_config[ev_id][0]
-                nums = max(len(route_config[ev_id])-50,1)
-                idx = np.random.choice(nums)
-                spawn_transform = route_config[ev_id][idx]
+                spawn_transform = route_config[ev_id][0]
 
             wp = self._map.get_waypoint(spawn_transform.location)
             spawn_transform.location.z = wp.transform.location.z + 1.321

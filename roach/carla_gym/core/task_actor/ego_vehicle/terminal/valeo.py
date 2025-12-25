@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 from collections import deque
 import carla
@@ -15,7 +13,7 @@ class Valeo(object):
     Follow valeo paper as close as possible
     '''
 
-    def __init__(self, ego_vehicle, exploration_suggest=True, max_step=500, is_timeout=True, eval_mode=False):
+    def __init__(self, ego_vehicle, exploration_suggest=True, eval_mode=False):
         self._ego_vehicle = ego_vehicle
         self._exploration_suggest = exploration_suggest
 
@@ -33,8 +31,6 @@ class Valeo(object):
 
         self._eval_mode = eval_mode
         self._eval_time = 1200
-        self._max_step = max_step
-        self._is_timeout = is_timeout
 
     def get(self, timestamp):
         # Done condition 1: vehicle stuck
@@ -93,7 +89,7 @@ class Valeo(object):
         if self._eval_mode:
             timeout = timestamp['relative_simulation_time'] > self._eval_time
         else:
-            timeout = timestamp['step'] > 500
+            timeout = False
 
         done = c_vehicle_stuck or c_lat_dist or c_run_rl or c_collision or c_run_stop or c_blocked or timeout
 

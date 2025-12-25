@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 from carla_gym.utils.traffic_light import TrafficLightHandler
 
 

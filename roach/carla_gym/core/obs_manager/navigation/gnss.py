@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 import weakref
 import carla
@@ -7,9 +5,9 @@ from gym import spaces
 from queue import Queue, Empty
 
 from carla_gym.core.obs_manager.obs_manager import ObsManagerBase
+import carla_gym.utils.transforms as trans_utils
+import carla_gym.core.task_actor.common.navigation.route_manipulation as gps_util
 from carla_gym.core.task_actor.common.navigation.map_utils import RoadOption
-
-from carla_gym.data.dataset_utils import preprocess_gps
 
 
 class ObsManager(ObsManagerBase):
@@ -35,9 +33,7 @@ class ObsManager(ObsManagerBase):
             'gnss': spaces.Box(low=-10, high=10, shape=(3,), dtype=np.float32),
             'imu': spaces.Box(low=imu_low, high=imu_high, dtype=np.float32),
             'target_gps': spaces.Box(low=-1e3, high=1e3, shape=(3,), dtype=np.float32),
-            'command': spaces.Box(low=-1, high=6, shape=(1,), dtype=np.int8),
-            'target_gps_next': spaces.Box(low=-1e3, high=1e3, shape=(3,), dtype=np.float32),
-            'command_next': spaces.Box(low=-1, high=6, shape=(1,), dtype=np.int8),
+            'command': spaces.Box(low=-1, high=6, shape=(1,), dtype=np.int8)
         })
 
     def attach_ego_vehicle(self, parent_actor):
@@ -100,8 +96,11 @@ class ObsManager(ObsManagerBase):
         global_plan_gps = self._parent_actor.global_plan_gps
 
         next_gps, _ = global_plan_gps[self._idx+1]
+        next_vec_in_global = gps_util.gps_to_location(next_gps) - gps_util.gps_to_location(gnss_data)
+        compass = 0.0 if np.isnan(imu_data[-1]) else imu_data[-1]
+        ref_rot_in_global = carla.Rotation(yaw=np.rad2deg(compass)-90.0)
+        loc_in_ev = trans_utils.vec_global_to_ref(next_vec_in_global, ref_rot_in_global)
 
-        loc_in_ev = preprocess_gps(gnss_data, next_gps, imu_data)
         if np.sqrt(loc_in_ev.x**2+loc_in_ev.y**2) < 12.0 and loc_in_ev.x < 0.0:
             self._idx += 1
 
@@ -109,8 +108,6 @@ class ObsManager(ObsManagerBase):
 
         _, road_option_0 = global_plan_gps[max(0, self._idx)]
         gps_point, road_option_1 = global_plan_gps[self._idx+1]
-        # Gps waypoint after the immediate next waypoint.
-        gps_point2, road_option_2 = global_plan_gps[min(len(global_plan_gps) - 1, self._idx + 2)]
 
         if (road_option_0 in [RoadOption.CHANGELANELEFT, RoadOption.CHANGELANERIGHT]) \
                 and (road_option_1 not in [RoadOption.CHANGELANELEFT, RoadOption.CHANGELANERIGHT]):
@@ -118,19 +115,10 @@ class ObsManager(ObsManagerBase):
         else:
             road_option = road_option_0
 
-        # Handle road option for next next waypoint
-        if (road_option_1 in [RoadOption.CHANGELANELEFT, RoadOption.CHANGELANERIGHT]) \
-                and (road_option_2 not in [RoadOption.CHANGELANELEFT, RoadOption.CHANGELANERIGHT]):
-            road_option_next = road_option_2
-        else:
-            road_option_next = road_option_1
-
         obs = {'gnss': gnss_data,
                'imu': imu_data,
                'target_gps': np.array(gps_point, dtype=np.float32),
-               'command': np.array([road_option.value], dtype=np.int8),
-               'target_gps_next': np.array(gps_point2, dtype=np.float32),
-               'command_next': np.array([road_option_next.value], dtype=np.int8),
+               'command': np.array([road_option.value], dtype=np.int8)
                }
         return obs
 

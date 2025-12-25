@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 import carla
 
@@ -120,19 +118,15 @@ class ValeoAction(object):
             txt_stop = np.array2string(stop_loc[0:2], precision=1, separator=',', suppress_small=True)
 
         debug_texts = [
-            f'Desired speed: {desired_speed:5.2f}m/s',
-            f'Vehicles desired speed:{desired_spd_veh:5.2f}m/s {txt_hazard_veh}',
-            f'Pedestrians desired speed:{desired_spd_ped:5.2f}m/s {txt_hazard_ped}',
-            f'Traffic light desired speed:{desired_spd_rl:5.2f}m/s, light state: {light_state} {txt_light}',
-            f'Stop sign desired speed:{desired_spd_stop:5.2f}m/s {txt_stop}',
-            f'Reward_terminal:{terminal_reward:5.2f}'
+            f'r:{reward:5.2f} rp:{r_position:5.2f} rr:{r_rotation:5.2f}',
+            f'ds:{desired_speed:5.2f} rs:{r_speed:5.2f} ra:{r_action:5.2f}',
+            f'veh_ds:{desired_spd_veh:5.2f} {txt_hazard_veh}',
+            f'ped_ds:{desired_spd_ped:5.2f} {txt_hazard_ped}',
+            f'tl_ds:{desired_spd_rl:5.2f} {light_state}{txt_light}',
+            f'st_ds:{desired_spd_stop:5.2f} {txt_stop}',
+            f'r_term:{terminal_reward:5.2f}'
         ]
         reward_debug = {
-            'debug_texts': debug_texts,
-            'reward': reward,
-            'reward_speed': r_speed,
-            'reward_position': r_position,
-            'reward_angle': r_rotation,
-            'reward_oscillation': r_action,
+            'debug_texts': debug_texts
         }
         return reward, reward_debug

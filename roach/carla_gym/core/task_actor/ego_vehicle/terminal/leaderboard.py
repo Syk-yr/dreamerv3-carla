@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 class Leaderboard(object):
 
     def __init__(self, ego_vehicle, max_time=None):
@@ -20,9 +18,9 @@ class Leaderboard(object):
 
         # Done condition 4: timeout
         if self._max_time is not None:
-            timeout = timestamp['step'] > self._max_time
+            timeout = timestamp['relative_simulation_time'] > self._max_time
         else:
-            timeout = timestamp['step'] > 500
+            timeout = False
 
         done = c_route or c_blocked or c_route_deviation or timeout
         

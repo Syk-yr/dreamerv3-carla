@@ -45,7 +45,7 @@ def check_h5_maps(env_configs, obs_configs, carla_sh_path):
             txt_assert = f'{hf_file_path} does not exists. '
             pixels_per_meter_match = False
 
-        # assert file_exists and pixels_per_meter_match, txt_assert + txt_command
+        assert file_exists and pixels_per_meter_match, txt_assert + txt_command
 
 
 def load_entry_point(name):

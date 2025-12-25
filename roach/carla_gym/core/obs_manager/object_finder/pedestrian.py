@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 import carla
 from gym import spaces
@@ -45,7 +43,7 @@ class ObsManager(ObsManagerBase):
              'on_sidewalk': spaces.MultiBinary(self._max_detection_number),
              'road_id': spaces.Box(
                 low=0, high=5000, shape=(self._max_detection_number, 1),
-                dtype=np.int32),
+                dtype=np.int8),
              'lane_id': spaces.Box(
                 low=-20, high=20, shape=(self._max_detection_number, 1),
                 dtype=np.int8)})

@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 from carla_gym import CARLA_GYM_ROOT_DIR
 from carla_gym.carla_multi_agent_env import CarlaMultiAgentEnv
 from carla_gym.utils import config_utils
@@ -36,9 +34,7 @@ class LeaderboardEnv(CarlaMultiAgentEnv):
 
         # weather
         if weather_group == 'new':
-            weathers = ['SoftRainSunset', 'WetSunset', 'CloudyNoon', 'MidRainSunset']
-        elif weather_group == 'many_weathers':
-            weathers = ['SoftRainSunset', 'WetSunset', 'ClearNoon', 'WetNoon', 'HardRainNoon', 'ClearSunset']
+            weathers = ['SoftRainSunset', 'WetSunset']
         elif weather_group == 'train':
             weathers = ['ClearNoon', 'WetNoon', 'HardRainNoon', 'ClearSunset']
         elif weather_group == 'simple':

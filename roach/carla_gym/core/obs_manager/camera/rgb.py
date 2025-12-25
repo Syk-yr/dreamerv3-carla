@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 import numpy as np
 import copy
 import weakref
@@ -8,7 +6,6 @@ from queue import Queue, Empty
 from gym import spaces
 
 from carla_gym.core.obs_manager.obs_manager import ObsManagerBase
-from carla_gym.utils.constants import DISTORT_IMAGES
 
 
 class ObsManager(ObsManagerBase):
@@ -34,7 +31,6 @@ class ObsManager(ObsManagerBase):
         self._fov = obs_configs['fov']
         self._channels = 4
 
-        # Coordinates are forward-right-up https://carla.readthedocs.io/en/latest/ref_sensors/
         location = carla.Location(
             x=float(obs_configs['location'][0]),
             y=float(obs_configs['location'][1]),
@@ -70,14 +66,11 @@ class ObsManager(ObsManagerBase):
         bp.set_attribute('image_size_x', str(self._width))
         bp.set_attribute('image_size_y', str(self._height))
         bp.set_attribute('fov', str(self._fov))
-
-        if DISTORT_IMAGES:
-            # set in leaderboard
-            # https://github.com/carla-simulator/leaderboard/blob/8956c4e0c53bfa24e2bd0ccb1a5269ce47770a57/leaderboard/autoagents/agent_wrapper.py#L100
-            bp.set_attribute('lens_circle_multiplier', str(3.0))
-            bp.set_attribute('lens_circle_falloff', str(3.0))
-            bp.set_attribute('chromatic_aberration_intensity', str(0.5))
-            bp.set_attribute('chromatic_aberration_offset', str(0))
+        # set in leaderboard
+        bp.set_attribute('lens_circle_multiplier', str(3.0))
+        bp.set_attribute('lens_circle_falloff', str(3.0))
+        bp.set_attribute('chromatic_aberration_intensity', str(0.5))
+        bp.set_attribute('chromatic_aberration_offset', str(0))
 
         self._sensor = self._world.spawn_actor(bp, self._camera_transform, attach_to=parent_actor.vehicle)
         weak_self = weakref.ref(self)

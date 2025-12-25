@@ -1,5 +1,3 @@
-"""Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
-
 from carla_gym.core.task_actor.common.task_vehicle import TaskVehicle
 import numpy as np
 from importlib import import_module
