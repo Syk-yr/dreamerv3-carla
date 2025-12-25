@@ -1,0 +1,28 @@
+defaults:
+  - test_suites: lb_data_dsac
+  - obs_configs: birdview
+  - _self_
+
+actors:
+  hero:
+    reward:
+      entry_point: reward.valeo_action_v2:ValeoAction
+      kwargs: {}
+    terminal:
+      entry_point: terminal.valeo_no_det_px:ValeoNoDetPx
+      kwargs: {}
+env_wrapper:
+    entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
+    kwargs:
+      input_states: [control, vel_xy]
+      acc_as_action: True
+ev_id: hero
+carla_sh_path: /home/vci/CARLA_0.9.15/CarlaUE4.sh
+total_timesteps: 1e8
+seed: 2021
+kill_running: true
+dummy: false
+curriculum: false
+ppo:
+  entry_point: agents.rl_birdview.rl_birdview_agent:RlBirdviewAgent
+  

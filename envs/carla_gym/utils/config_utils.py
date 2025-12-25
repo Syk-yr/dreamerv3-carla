@@ -51,10 +51,15 @@ def check_h5_maps(env_configs, obs_configs, carla_sh_path):
         assert file_exists and pixels_per_meter_match, txt_assert + txt_command
 
 
+# def load_entry_point(name):
+#     mod_name, attr_name = name.split(":")
+#     if mod_name[:7] == "agents.":
+#         mod_name = "mile." + mod_name
+#     mod = import_module(mod_name)
+#     fn = getattr(mod, attr_name)
+#     return fn
 def load_entry_point(name):
     mod_name, attr_name = name.split(":")
-    if mod_name[:7] == "agents.":
-        mod_name = "mile." + mod_name
     mod = import_module(mod_name)
     fn = getattr(mod, attr_name)
     return fn

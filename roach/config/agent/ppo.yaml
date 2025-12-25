@@ -1,8 +1,8 @@
 # @package _group_
 ppo:
   entry_point: agents.rl_birdview.rl_birdview_agent:RlBirdviewAgent
-  wb_run_path: iccv21-roach/trained-models/10pscpih
-  wb_ckpt_step: 9179136
+  wb_run_path: null # iccv21-roach/trained-models/10pscpih
+  wb_ckpt_step: null #9179136
   env_wrapper:
     entry_point: agents.rl_birdview.utils.rl_birdview_wrapper:RlBirdviewWrapper
     kwargs:

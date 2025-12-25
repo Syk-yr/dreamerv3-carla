@@ -11,7 +11,12 @@
 import os
 import argparse
 import json
+import sys
+import os
 
+# 添加项目根目录到Python路径
+project_root = "/home/vci/dreamerv3-carla"
+sys.path.insert(0, project_root)
 
 from DSAC.utils.initialization import create_alg,create_buffer,create_env
 from DSAC.training.evaluator import create_evaluator
@@ -20,7 +25,7 @@ from DSAC.training.trainer import create_trainer
 from DSAC.utils.init_args import init_args
 from DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
 import hydra
-@hydra.main(config_path='../../envs/carla_gym/configs', config_name='start_carla')
+@hydra.main(config_path='../../envs/carla_gym/configs', config_name='start_carla_dsac')
 def main(carla_cfg):
     # Parameters Setup
     parser = argparse.ArgumentParser()

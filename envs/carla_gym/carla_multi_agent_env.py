@@ -23,8 +23,8 @@ class CarlaMultiAgentEnv(gym.Env):
     def __init__(self, carla_map, host, port, seed, no_rendering,
                  obs_configs, reward_configs, terminal_configs, all_tasks):
         self._all_tasks = all_tasks
-        self._obs_configs = obs_configs
-        self._carla_map = carla_map
+        self.obs_configs = obs_configs
+        self.carla_map = carla_map
         self._seed = seed
 
         self.name = self.__class__.__name__
@@ -75,10 +75,19 @@ class CarlaMultiAgentEnv(gym.Env):
     @property
     def num_tasks(self):
         return len(self._all_tasks)
+    @property
+    def om_handler(self):
+        return self._om_handler
+    @property
+    def ev_handler(self):
+        return self._ev_handler
 
     @property
     def task(self):
         return self._task
+    @property
+    def world(self):
+        return self._world
 
     def reset(self):
         if self._shuffle_task:

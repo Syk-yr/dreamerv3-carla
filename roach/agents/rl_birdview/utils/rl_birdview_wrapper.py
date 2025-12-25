@@ -22,8 +22,8 @@ eval_num_zombie_walkers = {
 
 class RlBirdviewWrapper(gym.Wrapper):
     def __init__(self, env, input_states=[], acc_as_action=False):
-        assert len(env._obs_configs) == 1
-        self._ev_id = list(env._obs_configs.keys())[0]
+        assert len(env.obs_configs) == 1
+        self._ev_id = list(env.obs_configs.keys())[0]
         self._input_states = input_states
         self._acc_as_action = acc_as_action
         self._render_dict = {}
@@ -68,11 +68,11 @@ class RlBirdviewWrapper(gym.Wrapper):
         if self.eval_mode:
             self.env._task['num_zombie_vehicles'] = eval_num_zombie_vehicles[self.env._carla_map]
             self.env._task['num_zombie_walkers'] = eval_num_zombie_walkers[self.env._carla_map]
-            for ev_id in self.env._ev_handler._terminal_configs:
-                self.env._ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = True
+            for ev_id in self.env.ev_handler._terminal_configs:
+                self.env.ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = True
         else:
-            for ev_id in self.env._ev_handler._terminal_configs:
-                self.env._ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = False
+            for ev_id in self.env.ev_handler._terminal_configs:
+                self.env.ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = False
 
         obs_ma = self.env.reset()
         action_ma = {self._ev_id: carla.VehicleControl(manual_gear_shift=True, gear=1)}
@@ -80,7 +80,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         action_ma = {self._ev_id: carla.VehicleControl(manual_gear_shift=False)}
         obs_ma, _, _, _ = self.env.step(action_ma)
 
-        snap_shot = self.env._world.get_snapshot()
+        snap_shot = self.env.world.get_snapshot()
         self.env._timestamp = {
             'step': 0,
             'frame': 0,

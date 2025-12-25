@@ -32,7 +32,7 @@ class PpoPolicy(nn.Module):
         self.distribution_kwargs = distribution_kwargs
 
         if th.cuda.is_available():
-            self.device = 'cuda'
+            self.device = 'cuda:1'
         else:
             self.device = 'cpu'
 

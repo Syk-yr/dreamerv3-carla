@@ -1,50 +1,47 @@
 import importlib
 import os.path
 import sys
-
+from pathlib import Path
 import gym
 from wrapping_env import wrapping_env
+import hydra
+from envs.carla_gym.utils import config_utils
+from omegaconf import DictConfig, OmegaConf
+from DSAC.utils import server_utils
+from stable_baselines3.common.utils import set_random_seed
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+def create_env(cfg):
+    if cfg.kill_running:
+        server_utils.kill_carla()
+    set_random_seed(cfg.seed, using_cuda=True)
 
+    # start carla servers
+    server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, configs=cfg.test_suites)
+    server_manager.start()
 
-def create_env(carla_cfg):
-    # env_name = kwargs["env_id"]
-    # env_name_data = env_name + "_data"
+    obs_configs = {cfg.ev_id: OmegaConf.to_container(cfg.obs_configs)}
+    reward_configs = {cfg.ev_id: OmegaConf.to_container(cfg.actors[cfg.ev_id].reward)}
+    terminal_configs = {cfg.ev_id: OmegaConf.to_container(cfg.actors[cfg.ev_id].terminal)}
 
-    # current_dir = os.path.dirname(os.path.abspath(__file__))
-    # env_gym_path = os.path.join(current_dir, "../env_gym")
-    # sys.path.append(env_gym_path)
-    # try:
-    #     file = __import__(env_name_data)
-    # except NotImplementedError:
-    #     raise NotImplementedError("This environment does not exist")
+    # env wrapper
+    EnvWrapper = config_utils.load_entry_point(cfg.env_wrapper.entry_point)
+    wrapper_kargs = cfg.env_wrapper.kwargs
 
-    # env_name_camel = formatter(env_name)
+    config_utils.check_h5_maps(cfg.test_suites, obs_configs, cfg.carla_sh_path)
 
-    # if hasattr(file, "env_creator"):
-    #     env_class = getattr(file, "env_creator")
-    #     env = env_class(**kwargs)
-    # elif hasattr(file, env_name_camel):
-    #     env_class = getattr(file, env_name_camel)
-    #     env = env_class(**kwargs)
-    # else:
-    #     print("Env name: ", env_name_camel)
-    #     raise NotImplementedError("This environment is not properly defined")
+    def env_maker(config):
+        env = gym.make(config['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
+                       terminal_configs=terminal_configs, host='localhost', port=config['port'],
+                       seed=cfg.seed, no_rendering=True, **config['env_configs'])
+        env = EnvWrapper(env, **wrapper_kargs)
+        return env
 
-    # # Wrapping the env
-    # max_episode_steps = kwargs.get("max_episode_steps", None)
-    # reward_scale = kwargs.get("reward_scale", None)
-    # reward_shift = kwargs.get("reward_shift", None)
-    # env = wrapping_env(
-    #     env=env,
-    #     max_episode_steps=max_episode_steps,
-    #     reward_shift=reward_shift,
-    #     reward_scale=reward_scale,
-    # )
-
-    # print("Create environment successfully!")
-    # return env
-    from envs.gym_carla_dsac import Carla
-    env = Carla(carla_cfg)
+    if cfg.dummy or len(server_manager.env_configs) == 1:
+        env = DummyVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
+    else:
+        env = SubprocVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
+    # from envs.gym_carla_dsac import Carla
+    # env = Carla(carla_cfg)
     return env
 
 

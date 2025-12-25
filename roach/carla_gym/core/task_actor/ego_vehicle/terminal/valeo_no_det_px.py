@@ -54,10 +54,11 @@ class ValeoNoDetPx(object):
             c_collision_px = self._ego_vehicle.collision_px
 
         # endless env: timeout means succeed
-        if self._eval_mode:
-            timeout = timestamp['relative_simulation_time'] > self._eval_time
-        else:
-            timeout = False
+        # if self._eval_mode:
+        #     timeout = timestamp['relative_simulation_time'] > self._eval_time
+        # else:
+        #     timeout = False
+        timeout = timestamp['step'] > 500
 
         done = c_blocked or c_lat_dist or c_run_rl or c_collision or c_run_stop or c_collision_px or timeout
 

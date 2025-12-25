@@ -20,7 +20,7 @@ class CarlaMultiAgentEnv(gym.Env):
                  obs_configs, reward_configs, terminal_configs, all_tasks):
         self._all_tasks = all_tasks
         self.obs_configs = obs_configs
-        self._carla_map = carla_map
+        self.carla_map = carla_map
         self._seed = seed
 
         self.name = self.__class__.__name__

@@ -31,23 +31,18 @@ def init_args(env, **args):
     #     args["obsv_dim"] = env.observation_space.shape[0]
     # else:
     #     args["obsv_dim"] = env.observation_space.shape
-    image_shape = env.observation_space()['image'].shape
+    args["obsv_dim"] = env.observation_space['image'].shape
     # Convert from HWC (height, width, channels) to CHW (channels, height, width) for CNN
-    if len(image_shape) == 3:
-        args["obsv_dim"] = (image_shape[2], image_shape[0], image_shape[1])  # (C, H, W)
-    else:
-        args["obsv_dim"] = image_shape
-
     if (
         args["action_type"] == "continu"
     ):  # get the dimension of continuous action or the num of discrete action
         args["action_dim"] = (
-            env.action_space().shape[0]
-            if len(env.action_space().shape) == 1
-            else env.action_space().shape
+            env.action_space.shape[0]
+            if len(env.action_space.shape) == 1
+            else env.action_space.shape
         )
-        args["action_high_limit"] = env.action_space().high.astype('float32')
-        args["action_low_limit"] = env.action_space().low.astype('float32')
+        args["action_high_limit"] = env.action_space.high.astype('float32')
+        args["action_low_limit"] = env.action_space.low.astype('float32')
     else:
         raise NotImplementedError('DSAC do not support discrete action space! ')
 
