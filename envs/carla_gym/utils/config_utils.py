@@ -18,6 +18,7 @@ def check_h5_maps(env_configs, obs_configs, carla_sh_path=None):
         for k,v in obs_cfg.items():
             if 'birdview' in v['module']:
                 pixels_per_meter = float(v['pixels_per_meter'])
+                break
 
     if pixels_per_meter is None:
         # agent does not require birdview map as observation

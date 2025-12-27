@@ -4,7 +4,7 @@ from omegaconf import OmegaConf
 import wandb
 import copy
 
-from carla_gym.utils.config_utils import load_entry_point
+from envs.carla_gym.utils.config_utils import load_entry_point
 
 
 class RlBirdviewAgent():
