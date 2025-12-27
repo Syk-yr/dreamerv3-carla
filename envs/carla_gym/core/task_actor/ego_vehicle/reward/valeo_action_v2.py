@@ -1,12 +1,5 @@
-      
 import numpy as np
 import carla
-import sys
-import os
-
-# 添加项目根目录到Python路径
-project_root = "/home/vci/dreamerv3-carla"
-sys.path.insert(0, project_root)
 
 import envs.carla_gym.utils.transforms as trans_utils
 from envs.carla_gym.core.obs_manager.object_finder.vehicle import ObsManager as OmVehicle
@@ -22,9 +15,9 @@ class ValeoAction(object):
         self._ego_vehicle = ego_vehicle
 
         self.om_vehicle = OmVehicle({'max_detection_number': 10, 'distance_threshold': 15})
-        self.om_pedestrian = OmPedestrian({'max_detection_number': 10, 'distance_threshold': 15})
+        # self.om_pedestrian = OmPedestrian({'max_detection_number': 10, 'distance_threshold': 15})
         self.om_vehicle.attach_ego_vehicle(self._ego_vehicle)
-        self.om_pedestrian.attach_ego_vehicle(self._ego_vehicle)
+        # self.om_pedestrian.attach_ego_vehicle(self._ego_vehicle)
 
         self._maxium_speed = 6.0
         self._last_steer = 0.0
@@ -45,11 +38,11 @@ class ValeoAction(object):
 
         # desired_speed
         obs_vehicle = self.om_vehicle.get_observation()
-        obs_pedestrian = self.om_pedestrian.get_observation()
+        # obs_pedestrian = self.om_pedestrian.get_observation()
 
         # all locations in ego_vehicle coordinate
         hazard_vehicle_loc = lbc_hazard_vehicle(obs_vehicle, proximity_threshold=9.5)
-        hazard_ped_loc = lbc_hazard_walker(obs_pedestrian, proximity_threshold=9.5)
+        # hazard_ped_loc = lbc_hazard_walker(obs_pedestrian, proximity_threshold=9.5)
         # light_state, light_loc, _ = TrafficLightHandler.get_light_state(self._ego_vehicle.vehicle,
         #                                                                 offset=self._tl_offset, dist_threshold=18.0)
 
@@ -59,9 +52,9 @@ class ValeoAction(object):
             dist_veh = max(0.0, np.linalg.norm(hazard_vehicle_loc[0:2])-8.0)
             desired_spd_veh = self._maxium_speed * np.clip(dist_veh, 0.0, 5.0)/5.0
 
-        if hazard_ped_loc is not None:
-            dist_ped = max(0.0, np.linalg.norm(hazard_ped_loc[0:2])-6.0)
-            desired_spd_ped = self._maxium_speed * np.clip(dist_ped, 0.0, 5.0)/5.0
+        # if hazard_ped_loc is not None:
+        #     dist_ped = max(0.0, np.linalg.norm(hazard_ped_loc[0:2])-6.0)
+        #     desired_spd_ped = self._maxium_speed * np.clip(dist_ped, 0.0, 5.0)/5.0
 
         # if (light_state == carla.TrafficLightState.Red or light_state == carla.TrafficLightState.Yellow):
         #     dist_rl = max(0.0, np.linalg.norm(light_loc[0:2])-5.0)
@@ -85,6 +78,8 @@ class ValeoAction(object):
         if ev_speed > self._maxium_speed:
             # r_speed = 0.0
             r_speed = 1.0 - np.abs(ev_speed-desired_speed) / self._maxium_speed
+        elif ev_speed < 0.1 and desired_speed > 5.0 and hazard_vehicle_loc is None:
+            r_speed = -1.0
         else:
             r_speed = 1.0 - np.abs(ev_speed-desired_speed) / self._maxium_speed
 
@@ -111,10 +106,10 @@ class ValeoAction(object):
             txt_hazard_veh = '[]'
         else:
             txt_hazard_veh = np.array2string(hazard_vehicle_loc[0:2], precision=1, separator=',', suppress_small=True)
-        if hazard_ped_loc is None:
-            txt_hazard_ped = '[]'
-        else:
-            txt_hazard_ped = np.array2string(hazard_ped_loc[0:2], precision=1, separator=',', suppress_small=True)
+        # if hazard_ped_loc is None:
+        #     txt_hazard_ped = '[]'
+        # else:
+        #     txt_hazard_ped = np.array2string(hazard_ped_loc[0:2], precision=1, separator=',', suppress_small=True)
         # if light_loc is None:
         #     txt_light = '[]'
         # else:
@@ -128,7 +123,7 @@ class ValeoAction(object):
             f'r:{reward:5.2f} rp:{r_position:5.2f} rr:{r_rotation:5.2f}',
             f'ds:{desired_speed:5.2f} rs:{r_speed:5.2f} ra:{r_action:5.2f}',
             f'veh_ds:{desired_spd_veh:5.2f} {txt_hazard_veh}',
-            f'ped_ds:{desired_spd_ped:5.2f} {txt_hazard_ped}',
+            # f'ped_ds:{desired_spd_ped:5.2f} {txt_hazard_ped}',
             # f'tl_ds:{desired_spd_rl:5.2f} {light_state}{txt_light}',
             f'st_ds:{desired_spd_stop:5.2f} {txt_stop}',
             f'r_term:{terminal_reward:5.2f}'
@@ -137,5 +132,3 @@ class ValeoAction(object):
             'debug_texts': debug_texts
         }
         return reward, reward_debug
-
-    

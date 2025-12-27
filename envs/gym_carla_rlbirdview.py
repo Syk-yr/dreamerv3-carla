@@ -19,6 +19,50 @@ eval_num_zombie_walkers = {
     'Town05': 120,
     'Town06': 80
 }
+from utils import server_utils
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.utils import set_random_seed
+from omegaconf import DictConfig, OmegaConf
+from envs.carla_gym.utils import config_utils
+import datetime
+
+def create_env(cfg, if_dummy=False):
+    # if cfg.kill_running:
+    #     server_utils.kill_carla()
+    agent_name = cfg.actors[cfg.ev_id].agent
+    OmegaConf.save(config=cfg.agent[agent_name], f='config_agent.yaml')
+    cfg_agent = OmegaConf.load('config_agent.yaml')
+    set_random_seed(cfg.seed, using_cuda=True)
+
+    # start carla servers
+    server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, port=cfg.port, configs=cfg.train_envs)
+    server_manager.start()
+
+    obs_configs = {cfg.ev_id: OmegaConf.to_container(cfg_agent.obs_configs)}
+    reward_configs = {cfg.ev_id: OmegaConf.to_container(cfg.actors[cfg.ev_id].reward)}
+    terminal_configs = {cfg.ev_id: OmegaConf.to_container(cfg.actors[cfg.ev_id].terminal)}
+
+    # env wrapper
+    EnvWrapper = config_utils.load_entry_point(cfg_agent.env_wrapper.entry_point)
+    wrapper_kargs = cfg_agent.env_wrapper.kwargs
+
+    config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
+
+    def env_maker(config):
+        env = gym.make(config['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
+                       terminal_configs=terminal_configs, host='localhost', port=config['port'],
+                       seed=cfg.seed, no_rendering=False, **config['env_configs'])
+        env = EnvWrapper(env, **wrapper_kargs)
+        return env
+    
+    if if_dummy:
+        if cfg.dummy or len(server_manager.env_configs) == 1:
+            env = DummyVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
+        elif len(server_manager.env_configs) > 1:
+            env = SubprocVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
+        return env
+    else:
+        return env_maker(server_manager.env_configs[0])
 
 class RlBirdviewWrapper(gym.Wrapper):
     def __init__(self, env, input_states=[], acc_as_action=False):
@@ -27,6 +71,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._input_states = input_states
         self._acc_as_action = acc_as_action
         self._render_dict = {}
+        self.pid_info = {}
 
         state_spaces = []
         if 'speed' in self._input_states:
@@ -50,7 +95,7 @@ class RlBirdviewWrapper(gym.Wrapper):
 
         env.observation_space = gym.spaces.Dict(
             {'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
-             'image': env.observation_space[self._ev_id]['birdview']['masks']})
+             'image':  gym.spaces.Box(low=0, high=255, shape=(128, 128, 3), dtype=np.uint8)})# env.observation_space[self._ev_id]['birdview']['masks']})
 
         if self._acc_as_action:
             # act: acc(throttle/brake), steer
@@ -58,10 +103,12 @@ class RlBirdviewWrapper(gym.Wrapper):
         else:
             # act: throttle, steer, brake
             env.action_space = gym.spaces.Box(low=np.array([0, -1, 0]), high=np.array([1, 1, 1]), dtype=np.float32)
-
+        timestamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        self.id = f"{timestamp}"
         super(RlBirdviewWrapper, self).__init__(env)
 
         self.eval_mode = False
+        
 
     def reset(self):
         self.env.set_task_idx(np.random.choice(self.env.num_tasks))
@@ -92,22 +139,48 @@ class RlBirdviewWrapper(gym.Wrapper):
             'start_wall_time': snap_shot.timestamp.platform_timestamp,
             'start_simulation_time': snap_shot.timestamp.elapsed_seconds
         }
-
+        self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
         obs = self.process_obs(obs_ma[self._ev_id], self._input_states)
+        obs = self.update_obs(obs, is_first=True, done = False, info = {'step_penalty':0})
 
         self._render_dict['prev_obs'] = obs
         self._render_dict['prev_im_render'] = obs_ma[self._ev_id]['birdview']['rendered']
+        timestamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        self.id = f"{timestamp}"
+        return obs
+
+    def get_pid_info(self):
+        return self.pid_info
+    
+    @staticmethod
+    def update_pid_info(obs):
+        pid_info = {}
+        ev_heading = obs['route']['ev_heading']
+        ev_heading = np.array([np.cos(ev_heading),np.sin(ev_heading)],dtype=np.float32)
+        pid_info['waypoint'] =  obs['route']['route_points'][-3]
+        pid_info['ev_pos'] =  obs['route']['ev_pos']
+        pid_info['ev_heading'] = ev_heading
+        pid_info['forward_speed'] =  obs['speed']['forward_speed'][0]
+        return pid_info
+
+    @staticmethod
+    def update_obs(obs, is_first, done, info):
+        obs["is_first"] = is_first
+        obs["is_last"] = bool(done)
+        obs["collision"] = info['step_penalty']
+        obs["is_terminal"] = bool(done)
         return obs
 
     def step(self, action):
-        action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}
+        action_ma = {self._ev_id: self.process_act(action['action'], self._acc_as_action)}
 
         obs_ma, reward_ma, done_ma, info_ma = self.env.step(action_ma)
-
+        self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
         obs = self.process_obs(obs_ma[self._ev_id], self._input_states)
         reward = reward_ma[self._ev_id]
         done = done_ma[self._ev_id]
         info = info_ma[self._ev_id]
+        obs = self.update_obs(obs, is_first=False, done = done, info = info)
 
         self._render_dict = {
             'timestamp': self.env.timestamp,
@@ -159,7 +232,6 @@ class RlBirdviewWrapper(gym.Wrapper):
 
     @staticmethod
     def process_obs(obs, input_states, train=True):
-
         state_list = []
         if 'speed' in input_states:
             state_list.append(obs['speed']['speed_xy'])
@@ -179,15 +251,15 @@ class RlBirdviewWrapper(gym.Wrapper):
 
         state = np.concatenate(state_list)
 
-        birdview = obs['birdview']['masks']
+        # birdview = np.transpose(obs['birdview']['masks'], (1, 2, 0)).astype(np.uint8)
+        birdview = obs['birdview']['rendered']
 
         if not train:
             birdview = np.expand_dims(birdview, 0)
             state = np.expand_dims(state, 0)
-
         obs_dict = {
             'state': state.astype(np.float32),
-            'image': birdview
+            'image': birdview,
         }
         return obs_dict
 
