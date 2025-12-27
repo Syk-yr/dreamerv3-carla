@@ -12,7 +12,7 @@ import numpy as np
 import hydra
 
 
-def check_h5_maps(env_configs, obs_configs, carla_sh_path):
+def check_h5_maps(env_configs, obs_configs, carla_sh_path=None):
     pixels_per_meter = None
     for agent_id, obs_cfg in obs_configs.items():
         for k,v in obs_cfg.items():

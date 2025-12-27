@@ -139,3 +139,5 @@ outputs/*
 train_data/*
 train_data_2/*
 draw_pictures/*
+outputs_dreamer/*
+train_data_3/*

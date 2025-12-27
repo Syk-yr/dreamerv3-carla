@@ -64,7 +64,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.eval_mode = False
 
     def reset(self):
-        self.env.set_task_idx(np.random.choice(self.env.num_tasks))
+        self.env.env.set_task_idx(np.random.choice(self.env.env.num_tasks))
         if self.eval_mode:
             self.env._task['num_zombie_vehicles'] = eval_num_zombie_vehicles[self.env._carla_map]
             self.env._task['num_zombie_walkers'] = eval_num_zombie_walkers[self.env._carla_map]
@@ -73,12 +73,14 @@ class RlBirdviewWrapper(gym.Wrapper):
         else:
             for ev_id in self.env.ev_handler._terminal_configs:
                 self.env.ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = False
+            for ev_id in self.env.ev_handler._terminal_configs:
+                self.env.ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = False
 
-        obs_ma = self.env.reset()
+        obs_ma = self.env.env.reset()
         action_ma = {self._ev_id: carla.VehicleControl(manual_gear_shift=True, gear=1)}
-        obs_ma, _, _, _ = self.env.step(action_ma)
+        obs_ma, _, _, _ = self.env.env.step(action_ma)
         action_ma = {self._ev_id: carla.VehicleControl(manual_gear_shift=False)}
-        obs_ma, _, _, _ = self.env.step(action_ma)
+        obs_ma, _, _, _ = self.env.env.step(action_ma)
 
         snap_shot = self.env.world.get_snapshot()
         self.env._timestamp = {
@@ -102,7 +104,7 @@ class RlBirdviewWrapper(gym.Wrapper):
     def step(self, action):
         action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}
 
-        obs_ma, reward_ma, done_ma, info_ma = self.env.step(action_ma)
+        obs_ma, reward_ma, done_ma, info_ma = self.env.env.step(action_ma)
 
         obs = self.process_obs(obs_ma[self._ev_id], self._input_states)
         reward = reward_ma[self._ev_id]
@@ -110,7 +112,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         info = info_ma[self._ev_id]
 
         self._render_dict = {
-            'timestamp': self.env.timestamp,
+            'timestamp': self.env.env.timestamp,
             'obs': self._render_dict['prev_obs'],
             'prev_obs': obs,
             'im_render': self._render_dict['prev_im_render'],

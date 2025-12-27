@@ -1,5 +1,5 @@
 defaults:
-  - test_suites: lb_data
+  - train_envs: lb_data
   - obs_configs: birdview
   - _self_
 

@@ -1,0 +1,34 @@
+defaults:
+  - agent: dreamer
+  - train_envs: lb_data
+  - agent/dreamer/obs_configs: birdview
+  - _self_
+actors:
+  hero:
+    agent: dreamer
+    reward:
+      entry_point: reward.valeo_action_v2:ValeoAction
+      kwargs: {}
+    terminal:
+      entry_point: terminal.valeo_no_det_px_v2:ValeoNoDetPx
+      kwargs: {}
+
+      
+ev_id: hero
+carla_sh_path: /home/syk/CARLA_0.9.15/CarlaUE4.sh
+total_timesteps: 1e8
+seed: 3407
+kill_running: true
+dummy: false
+curriculum: false
+no_rendering: false
+remove_final_steps: true
+resume: true
+log_video: false
+log_level: INFO
+env_idx: 0
+port: 30000
+
+
+
+

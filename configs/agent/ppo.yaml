@@ -2,9 +2,9 @@
 ppo:
   entry_point: agents.rl_birdview.rl_birdview_agent:RlBirdviewAgent
   wb_run_path: null # iccv21-roach/trained-models/10pscpih
-  wb_ckpt_step: null #9179136
+  wb_ckpt_step: null # 9179136
   env_wrapper:
-    entry_point: agents.rl_birdview.utils.rl_birdview_wrapper:RlBirdviewWrapper
+    entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
     kwargs:
       input_states: [control, vel_xy]
       acc_as_action: True

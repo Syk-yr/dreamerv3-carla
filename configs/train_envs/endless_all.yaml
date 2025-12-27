@@ -1,4 +1,4 @@
-# @package _group_
+# # @package _group_
 # - env_id: Endless-v0
 #   env_configs:
 #     carla_map: Town01
@@ -16,17 +16,17 @@
 - env_id: Endless-v0
   env_configs:
     carla_map: Town03
-    num_zombie_vehicles: [60, 120]
-    num_zombie_walkers: [0, 1]
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
     weather_group: dynamic_1.0
   gpu: [0]
-- env_id: Endless-v0
-  env_configs:
-    carla_map: Town03
-    num_zombie_vehicles: [60, 120]
-    num_zombie_walkers: [0, 1]
-    weather_group: dynamic_1.0
-  gpu: [0]
+# - env_id: Endless-v0
+#   env_configs:
+#     carla_map: Town03
+#     num_zombie_vehicles: [60, 100]
+#     num_zombie_walkers: [1, 2]
+#     weather_group: dynamic_1.0
+#   gpu: [0]
 # - env_id: Endless-v0
 #   env_configs:
 #     carla_map: Town04

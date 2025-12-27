@@ -32,6 +32,20 @@
       "program": "${workspaceFolder}/dreamer_test.py",
       "console": "integratedTerminal"
     },
+    {
+      "name": "dreamer_v2",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/dreamer_v2.py",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "train_roach",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/roach/train_rl.py",
+      "console": "integratedTerminal"
+    },
 
   ]
 }

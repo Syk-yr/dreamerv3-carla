@@ -5,7 +5,17 @@ import wandb
 from stable_baselines3.common.callbacks import BaseCallback
 from gym.wrappers.monitoring.video_recorder import ImageEncoder
 from omegaconf import OmegaConf
-
+import cv2
+COLORS = [
+    [46, 52, 54],
+    [136, 138, 133],
+    [255, 0, 255],
+    [0, 255, 255],
+    [0, 0, 255],
+    [255, 0, 0],
+    [255, 255, 0],
+    [255, 255, 255]
+]
 
 class WandbCallback(BaseCallback):
     def __init__(self, cfg, vec_env):
@@ -27,7 +37,7 @@ class WandbCallback(BaseCallback):
 
         self.vec_env = vec_env
 
-        self._eval_step = int(1e5)
+        self._eval_step = int(30000)
         self._buffer_step = int(1e5)
 
     def _init_callback(self):
@@ -66,8 +76,8 @@ class WandbCallback(BaseCallback):
             eval_video_path = (self._video_path / f'eval_{self.model.num_timesteps}.mp4').as_posix()
             avg_ep_stat, ep_events = self.evaluate_policy(self.vec_env, self.model.policy, eval_video_path)
             # log to wandb
-            wandb.log({f'video/{self.model.num_timesteps}': wandb.Video(eval_video_path)},
-                      step=self.model.num_timesteps)
+            # wandb.log({f'video/{self.model.num_timesteps}': wandb.Video(eval_video_path)},
+            #           step=self.model.num_timesteps)
             wandb.log(avg_ep_stat, step=self.model.num_timesteps)
             # save events
             # eval_json_path = (video_path / f'event_{self.model.num_timesteps}.json').as_posix()
@@ -76,7 +86,7 @@ class WandbCallback(BaseCallback):
             # wandb.save(eval_json_path)
 
             ckpt_path = (self._ckpt_dir / f'ckpt_{self.model.num_timesteps}.pth').as_posix()
-            self.model.save(ckpt_path)
+            self.model.save(f'./{ckpt_path}')
             wandb.save(f'./{ckpt_path}')
         self.n_epoch += 1
 
@@ -163,7 +173,14 @@ class WandbCallback(BaseCallback):
                 env.set_attr('action_mu', mu[i], indices=i)
                 env.set_attr('action_sigma', sigma[i], indices=i)
 
+            render_dict = {}
+            # render_dict['action_value'] = actions
+            # render_dict['action_log_probs'] = log_probs
+            # render_dict['action_mu'] = mu
+            # render_dict['action_sigma'] = sigma
+            # render_dict['im_render'] = obs['birdview']
             list_render.append(env.render(mode='rgb_array'))
+            # list_render.append(env.get_attr('hero')['birdview']['rendered'])
 
             n_step += 1
             env_done |= done
@@ -173,11 +190,11 @@ class WandbCallback(BaseCallback):
                 ep_events[f'venv_{i}'].append(info[i]['episode_event'])
                 n_timeout += int(info[i]['timeout'])
 
-        # conda install x264=='1!152.20180717' ffmpeg=4.0.2 -c conda-forge
-        encoder = ImageEncoder(video_path, list_render[0].shape, 30, 30)
-        for im in list_render:
-            encoder.capture_frame(im)
-        encoder.close()
+        # # conda install x264=='1!152.20180717' ffmpeg=4.0.2 -c conda-forge
+        # encoder = ImageEncoder(video_path, list_render[0].shape, 30, 30)
+        # for im in list_render:
+        #     encoder.capture_frame(im)
+        # encoder.close()
 
         avg_ep_stat = WandbCallback.get_avg_ep_stat(ep_stat_buffer, prefix='eval/')
         avg_ep_stat['eval/eval_timeout'] = n_timeout

@@ -14,10 +14,10 @@ train_rl () {
 # To resume a crashed run, set `agent.ppo.wb_run_path` to the w&b run path
 
 
-# NO NEED TO MODIFY THE FOLLOWING
-# actiate conda env
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate carla
+# # NO NEED TO MODIFY THE FOLLOWING
+# # actiate conda env
+# source ~/miniconda3/etc/profile.d/conda.sh
+# conda activate carla
 
 # resume benchmark in case carla is crashed.
 RED=$'\e[0;31m'

@@ -10,7 +10,7 @@ import cv2
 from .core.zombie_vehicle.zombie_vehicle_handler import ZombieVehicleHandler
 from .core.obs_manager.obs_manager_handler import ObsManagerHandler
 from .core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleHandler
-# from .core.task_actor.scenario_actor.scenario_actor_handler import ScenarioActorHandler
+from .core.task_actor.scenario_actor.scenario_actor_handler import ScenarioActorHandler
 from .utils.traffic_light import TrafficLightHandler
 # from .utils.dynamic_weather import WeatherHandler
 from envs.carla_gym.utils.constants import CARLA_FPS
@@ -37,7 +37,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self._ev_handler = EgoVehicleHandler(self._client, reward_configs, terminal_configs)
         # self._zw_handler = ZombieWalkerHandler(self._client)
         self._zv_handler = ZombieVehicleHandler(self._client, tm_port=self._tm.get_port())
-        # self._sa_handler = ScenarioActorHandler(self._client)
+        self._sa_handler = ScenarioActorHandler(self._client)
         # self._wt_handler = WeatherHandler(self._world)
 
         # observation spaces
@@ -63,6 +63,14 @@ class CarlaMultiAgentEnv(gym.Env):
         self.last_steer = 0.0
         self.last_acc = 0.0
         self.soft_steer = 0.5
+    
+    @property
+    def ev_handler(self):
+        return self._ev_handler
+    
+    @property
+    def world(self):
+        return self._world
 
     def set_task_idx(self, task_idx):
         self._task_idx = task_idx
@@ -104,8 +112,8 @@ class CarlaMultiAgentEnv(gym.Env):
         ev_spawn_locations = self._ev_handler.reset(self._task['ego_vehicles'])
         logger.debug("_ev_handler reset done!!")
 
-        # self._sa_handler.reset(self._task['scenario_actors'], self._ev_handler.ego_vehicles)
-        # logger.debug("_sa_handler reset done!!")
+        self._sa_handler.reset(self._task['scenario_actors'], self._ev_handler.ego_vehicles)
+        logger.debug("_sa_handler reset done!!")
 
         # self._zw_handler.reset(self._task['num_zombie_walkers'], ev_spawn_locations)
         # logger.debug("_zw_handler reset done!!")
@@ -215,7 +223,7 @@ class CarlaMultiAgentEnv(gym.Env):
 
     def step(self, control_dict):
         self._ev_handler.apply_control(control_dict)
-        # self._sa_handler.tick()
+        self._sa_handler.tick()
         # tick world
         self._world.tick()
 
@@ -314,7 +322,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self._tm = None
 
     def clean(self):
-        # self._sa_handler.clean()
+        self._sa_handler.clean()
         # self._zw_handler.clean()
         self._zv_handler.clean()
         self._om_handler.clean()
