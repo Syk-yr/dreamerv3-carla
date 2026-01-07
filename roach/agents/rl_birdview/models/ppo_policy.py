@@ -5,7 +5,7 @@ import torch as th
 import torch.nn as nn
 import numpy as np
 
-from carla_gym.utils.config_utils import load_entry_point
+from envs.carla_gym.utils.config_utils import load_entry_point
 
 # Allow gym.spaces.dict.Dict for PyTorch 2.6+ weights_only loading
 th.serialization.add_safe_globals([gym.spaces.dict.Dict])
@@ -32,7 +32,7 @@ class PpoPolicy(nn.Module):
         self.distribution_kwargs = distribution_kwargs
 
         if th.cuda.is_available():
-            self.device = 'cuda:1'
+            self.device = 'cuda'
         else:
             self.device = 'cpu'
 
@@ -105,13 +105,13 @@ class PpoPolicy(nn.Module):
 
         self.optimizer = self.optimizer_class(self.parameters(), **self.optimizer_kwargs)
 
-    def _get_features(self, birdview: th.Tensor, state: th.Tensor) -> th.Tensor:
+    def _get_features(self, image: th.Tensor, state: th.Tensor) -> th.Tensor:
         """
         :param birdview: th.Tensor (num_envs, frame_stack*channel, height, width)
         :param state: th.Tensor (num_envs, state_dim)
         """
-        birdview = birdview.float() / 255.0
-        features = self.features_extractor(birdview, state)
+        image = image.float() / 255.0
+        features = self.features_extractor(image, state)
         return features
 
     def _get_action_dist_from_features(self, features: th.Tensor):

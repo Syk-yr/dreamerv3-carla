@@ -16,7 +16,7 @@ class XtMaCNN(nn.Module):
         super().__init__()
         self.features_dim = features_dim
 
-        n_input_channels = observation_space['birdview'].shape[0]
+        n_input_channels = observation_space['image'].shape[0]
 
         self.cnn = nn.Sequential(
             nn.Conv2d(n_input_channels, 8, kernel_size=5, stride=2),
@@ -35,7 +35,7 @@ class XtMaCNN(nn.Module):
         )
         # Compute shape by doing one forward pass
         with th.no_grad():
-            n_flatten = self.cnn(th.as_tensor(observation_space['birdview'].sample()[None]).float()).shape[1]
+            n_flatten = self.cnn(th.as_tensor(observation_space['image'].sample()[None]).float()).shape[1]
 
         self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
                                     nn.Linear(512, features_dim), nn.ReLU())
@@ -75,7 +75,7 @@ class ImpalaCNN(nn.Module):
         self.final_relu = final_relu
 
         # image encoder
-        curshape = observation_space['birdview'].shape
+        curshape = observation_space['image'].shape
         s = 1 / np.sqrt(len(chans))  # per stack scale
         self.stacks = nn.ModuleList()
         for outchan in chans:

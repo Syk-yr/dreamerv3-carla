@@ -54,7 +54,7 @@ class PPO():
         self._last_obs = None
         self._last_dones = None
         self.ep_stat_buffer = None
-        self.policy.device = 'cuda:1'
+        self.policy.device = 'cuda'
         self.buffer = PpoBuffer(self.n_steps, self.env.observation_space, self.env.action_space,
                                 gamma=self.gamma, gae_lambda=self.gae_lambda, n_envs=self.env.num_envs)
         self.policy = self.policy.to(self.policy.device)

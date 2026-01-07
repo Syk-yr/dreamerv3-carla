@@ -56,10 +56,11 @@ def analyze_episode_statistics(json_file_path):
     for ep in episodes:
         completed = ep.get('route_completed_in_km', 0)
         total = ep.get('route_length_in_km', 0)
-        if total > 0:
+        collison = ep.get('collisions_vehicle', 0)
+        if total > 0 and collison:
             completion_rates.append(completed / total * 100)
         else:
-            completion_rates.append(0)
+            completion_rates.append(100)
     
     avg_completion_rate = np.mean(completion_rates)
     
@@ -234,11 +235,56 @@ def save_summary_to_file(json_file_path, output_file_path="analysis_summary.txt"
                 f.write(f"{key}: {value:.4f}\n")
             else:
                 f.write(f"{key}: {value}\n")
+import pathlib
+import collections
+def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
+    directory = pathlib.Path(directory).expanduser()
+    episodes = collections.OrderedDict()
+    idx = 0
+    afrs = []
+    stds = []
+    max_afrs = []
+    collison = 0
+    for filename in sorted(directory.glob("*.npz")):
+        try:
+            with filename.open("rb") as f:
+                episode = np.load(f, allow_pickle=allow_pickle)
+                episode = {k: episode[k] for k in episode.keys()}
+        except Exception as e:
+            print(f"Could not load episode: {e}")
+            continue
+        # episodes[str(filename)] = episode
+        idx += 1
+        if num_episodes is not None and idx >= num_episodes:
+            break
+        # action=episode['actions']
+        action=episode['action']
+        collison += episode['collision_episode']
+        cur_action = 0.0
+        new_action = []
+        for a in action:
+            a[1] = cur_action * 0.5 + a[1] * 0.5 / 4
+            new_action.append(a)
+            cur_action = a[1]
+        action = np.array(new_action)
+        af_1 = np.abs(action[1:,0]-action[:-1,0])
+        af_2 = np.abs(action[1:,1]-action[:-1,1])
+        afrs.append([np.mean(af_1),np.mean(af_2)])
+        max_afrs.append([np.max(af_1),np.max(af_2)])
+        stds.append([np.std(action[:,0]),np.std(action[:,1])])
+
+    print(np.mean(afrs,axis=0))
+    print(np.mean(max_afrs,axis=0))
+    print(np.mean(stds,axis=0))
+    print(collison)
+    return episodes
+
 
 # 使用示例
 if __name__ == "__main__":
     # 替换为你的JSON文件路径
-    json_file_path = "/home/yk/syk/dreamerv3-carla/roach/outputs/ep_stat_buffer_ROACH.json"
+    json_file_path = "/home/syk/workspace/dreamerv3-torch/roach/output/eval/ep_stat_buffer_0.json"
+    load_all_episodes('/home/syk/workspace/dreamerv3-torch/train_data_2/clh_33/eval_eps')
     
     try:
         # 执行分析

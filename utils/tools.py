@@ -51,6 +51,21 @@ def tensorstats(tensor, prefix=None):
         metrics = {f"{prefix}_{k}": v for k, v in metrics.items()}
     return metrics
 
+def tensorstats2(tensor, prefix=None):
+    metrics = {
+        "mean_1": to_np(torch.mean(tensor[...,0])),
+        "std_1": to_np(torch.std(tensor[...,0])),
+        "min_1": to_np(torch.min(tensor[...,0])),
+        "max_1": to_np(torch.max(tensor[...,0])),
+        "mean_2": to_np(torch.mean(tensor[...,1])),
+        "std_2": to_np(torch.std(tensor[...,1])),
+        "min_2": to_np(torch.min(tensor[...,1])),
+        "max_2": to_np(torch.max(tensor[...,1])),
+    }
+    if prefix:
+        metrics = {f"{prefix}_{k}": v for k, v in metrics.items()}
+    return metrics
+
 
 def args_type(default):
     def parse_string(x):

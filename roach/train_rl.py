@@ -17,8 +17,7 @@ os.environ["WANDB_API_KEY"] = "f22885acdf8b4743bc02c9c6a2eb1e1ea8c19e0d"
 # if str(envs_path) not in sys.path:
 #     sys.path.insert(0, str(envs_path))
 from envs.gym_carla_rlbirdview import create_env
-from roach.carla_gym.utils import config_utils
-from roach.utils import server_utils
+from envs.carla_gym.utils import config_utils
 
 log = logging.getLogger(__name__)
 

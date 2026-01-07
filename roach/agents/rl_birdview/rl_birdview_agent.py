@@ -17,26 +17,26 @@ class RlBirdviewAgent():
     def setup(self, path_to_conf_file):
         cfg = OmegaConf.load(path_to_conf_file)
 
-        # # load checkpoint from wandb
-        # if cfg.wb_run_path is not None:
-        #     api = wandb.Api()
-        #     run = api.run(cfg.wb_run_path)
-        #     all_ckpts = [f for f in run.files() if 'ckpt' in f.name]
+        # load checkpoint from wandb
+        if cfg.wb_run_path is not None:
+            api = wandb.Api()
+            run = api.run(cfg.wb_run_path)
+            all_ckpts = [f for f in run.files() if 'ckpt' in f.name]
 
-        #     if cfg.wb_ckpt_step is None:
-        #         f = max(all_ckpts, key=lambda x: int(x.name.split('_')[1].split('.')[0]))
-        #         self._logger.info(f'Resume checkpoint latest {f.name}')
-        #     else:
-        #         wb_ckpt_step = int(cfg.wb_ckpt_step)
-        #         f = min(all_ckpts, key=lambda x: abs(int(x.name.split('_')[1].split('.')[0]) - wb_ckpt_step))
-        #         self._logger.info(f'Resume checkpoint closest to step {wb_ckpt_step}: {f.name}')
+            if cfg.wb_ckpt_step is None:
+                f = max(all_ckpts, key=lambda x: int(x.name.split('_')[1].split('.')[0]))
+                self._logger.info(f'Resume checkpoint latest {f.name}')
+            else:
+                wb_ckpt_step = int(cfg.wb_ckpt_step)
+                f = min(all_ckpts, key=lambda x: abs(int(x.name.split('_')[1].split('.')[0]) - wb_ckpt_step))
+                self._logger.info(f'Resume checkpoint closest to step {wb_ckpt_step}: {f.name}')
 
-        #     f.download(replace=True)
-        #     run.file('config_agent.yaml').download(replace=True)
-        #     cfg = OmegaConf.load('config_agent.yaml')
-        #     self._ckpt = f.name
-        # else:
-        self._ckpt = None
+            f.download(replace=True)
+            run.file('config_agent.yaml').download(replace=True)
+            cfg = OmegaConf.load('config_agent.yaml')
+            self._ckpt = f.name
+        else:
+            self._ckpt = None
 
         cfg = OmegaConf.to_container(cfg)
 
@@ -59,34 +59,34 @@ class RlBirdviewAgent():
     def run_step(self, input_data, timestamp):
         input_data = copy.deepcopy(input_data)
 
-        policy_input = self._wrapper_class.process_obs(input_data, self._wrapper_kwargs['input_states'], train=False)
+        # policy_input = self._wrapper_class.process_obs(input_data, self._wrapper_kwargs['input_states'], train=False)
 
         actions, values, log_probs, mu, sigma, features = self._policy.forward(
-            policy_input, deterministic=True, clip_action=True)
-        control = self._wrapper_class.process_act(actions, self._wrapper_kwargs['acc_as_action'], train=False)
-        self.supervision_dict = {
-            'action': np.array([control.throttle, control.steer, control.brake], dtype=np.float32),
-            'value': values[0],
-            'action_mu': mu[0],
-            'action_sigma': sigma[0],
-            'features': features[0],
-            'speed': input_data['speed']['forward_speed']
-        }
-        self.supervision_dict = copy.deepcopy(self.supervision_dict)
+            input_data, deterministic=True, clip_action=True)
+        # control = self._wrapper_class.process_act(actions, self._wrapper_kwargs['acc_as_action'], train=False)
+        # self.supervision_dict = {
+        #     'action': np.array([control.throttle, control.steer, control.brake], dtype=np.float32),
+        #     'value': values[0],
+        #     'action_mu': mu[0],
+        #     'action_sigma': sigma[0],
+        #     'features': features[0],
+        #     # 'speed': input_data['state']['']# input_data['speed']['forward_speed']
+        # }
+        # self.supervision_dict = copy.deepcopy(self.supervision_dict)
 
-        self._render_dict = {
-            'timestamp': timestamp,
-            'obs': policy_input,
-            'im_render': input_data['birdview']['rendered'],
-            'action': actions,
-            'action_value': values[0],
-            'action_log_probs': log_probs[0],
-            'action_mu': mu[0],
-            'action_sigma': sigma[0]
-        }
-        self._render_dict = copy.deepcopy(self._render_dict)
+        # self._render_dict = {
+        #     'timestamp': timestamp,
+        #     'obs': input_data,
+        #     'im_render': input_data['birdview']['rendered'],
+        #     'action': actions,
+        #     'action_value': values[0],
+        #     'action_log_probs': log_probs[0],
+        #     'action_mu': mu[0],
+        #     'action_sigma': sigma[0]
+        # }
+        # self._render_dict = copy.deepcopy(self._render_dict)
 
-        return control
+        return actions
 
     def reset(self, log_file_path):
         # logger
