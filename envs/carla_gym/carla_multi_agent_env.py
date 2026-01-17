@@ -191,6 +191,11 @@ class CarlaMultiAgentEnv(gym.Env):
                                             proximity_threshold=9.2,
                                             up_angle_th=10,
                                             if_return_obs=True)
+        # hazard_vehicle = lbc_hazard_vehicle(obs_vehicle, 
+        #                                     sv_yaw_throshold=30, 
+        #                                     proximity_threshold=15,
+        #                                     up_angle_th=30,
+        #                                     if_return_obs=True)
         # 计算自车前方车辆与自己的ttc（time to collision）
         if hazard_vehicle is not None:
             ev_transform = self._ev_handler.ego_vehicles['hero'].vehicle.get_transform()
@@ -214,8 +219,12 @@ class CarlaMultiAgentEnv(gym.Env):
             # 只考虑前方直线：将相对位置和相对速度投影到自车前进方向
             ev_speed_proj = max(0,ev_speed_long-sv_vel[0])
             delta_dis = max(0.001,sv_loc[0]-extent[0] - ev_extent.x)
-            return ev_speed_proj / delta_dis
-        return 0
+            hazard_vehicle.update({'ev_speed_long':ev_speed_long})
+            hazard_vehicle.update({'delta_dis':delta_dis})
+            hazard_vehicle.update({'ev_speed_proj':ev_speed_proj})
+            hazard_vehicle.update({'sv_vel':sv_vel[0]})
+            return ev_speed_proj / delta_dis,hazard_vehicle
+        return 0,{}
         
     def save_img(self,obs):
         img = obs['hero']['birdview']['rendered']

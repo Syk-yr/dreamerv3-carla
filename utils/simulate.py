@@ -67,6 +67,10 @@ def simulate(
             action = np.array(action)
         assert len(action) == len(envs)
         # step envs
+        # if k < 45:
+        #     action[0]['action'][0] = 0
+        #     k += 1
+        action,other_vehicle = envs[0].ttc(action)
         results = [e.step(a) for e, a in zip(envs, action)]
         results = [r() for r in results]
         obs, reward, done = zip(*[p[:3] for p in results])
@@ -95,6 +99,9 @@ def simulate(
             if is_eval and d:
                 cache[envs[0].id]['done_info'] = info
             cache[envs[0].id]['collision_episode'] = [info['collision'] is not None]
+            if 'other_vehicle' not in cache[envs[0].id]:
+                cache[envs[0].id]['other_vehicle'] = []
+            cache[envs[0].id]['other_vehicle'].append(other_vehicle)
 
         if done.any():
             indices = [index for index, d in enumerate(done) if d]

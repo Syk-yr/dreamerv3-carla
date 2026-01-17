@@ -100,7 +100,7 @@ def sample_episodes(episodes, length, seed=0):
             episode = np_random.choice(list(episodes.values()), p=p)
             total = len(next(iter(episode.values())))
             # make sure at least one transition included
-            if total < 2:
+            if total < 16:
                 continue
             if not ret:
                 index = int(np_random.randint(0, total - 1))

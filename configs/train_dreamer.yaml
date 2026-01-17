@@ -7,11 +7,17 @@ actors:
   hero:
     agent: dreamer
     reward:
-      entry_point: reward.valeo_action_v2:ValeoAction
+      entry_point: reward.valeo_action:ValeoAction
       kwargs: {}
     terminal:
-      entry_point: terminal.valeo_no_det_px_v2:ValeoNoDetPx
-      kwargs: {}
+      entry_point: terminal.valeo:Valeo
+      kwargs: 
+        is_timeout: true
+        max_step: 500
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: false
+        no_run_stop: false
 
       
 ev_id: hero
@@ -27,7 +33,7 @@ resume: true
 log_video: false
 log_level: INFO
 env_idx: 0
-port: 30000
+port: 20000
 
 
 

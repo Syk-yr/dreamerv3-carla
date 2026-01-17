@@ -1,8 +1,10 @@
 # @package _group_
 ppo:
   entry_point: agents.rl_birdview.rl_birdview_agent:RlBirdviewAgent
-  wb_run_path: null # iccv21-roach/trained-models/10pscpih
-  wb_ckpt_step: null # 9179136
+  # wb_run_path: null # iccv21-roach/trained-models/10pscpih
+  # wb_ckpt_step: null # 9179136
+  wb_run_path: 1095551615-jilin-university/train_rl/y1l6oyno
+  wb_ckpt_step: 2174976
   env_wrapper:
     entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
     kwargs:

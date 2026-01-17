@@ -217,7 +217,7 @@ class WorldModel(nn.Module):
     def preprocess(self, obs):
         obs = {
             k: torch.tensor(v, device=self._config.device, dtype=torch.float32)
-            for k, v in obs.items()
+            for k, v in obs.items() if k != 'other_vehicle'
         }
         obs["image"] = obs["image"] / 255.0
         # obs["image"] = (obs["image"] - self.image_mean) / self.image_std
@@ -243,6 +243,9 @@ class WorldModel(nn.Module):
         recon = self.heads["decoder"](self.dynamics.get_feat(states))["image"].mode()[
             :6
         ]
+        collision = self.heads["collision"](self.dynamics.get_feat(states)).mode()[
+            :6
+        ]
         reward_post = self.heads["reward"](self.dynamics.get_feat(states)).mode()[:6]
         init = {k: v[:, -1] for k, v in states.items()}
         prior = self.dynamics.imagine_with_action(data["action"][:6, 5:], init)
@@ -263,3 +266,8 @@ class WorldModel(nn.Module):
 # plt.imshow(obs[0]['image'])
 # plt.axis('off')
 # plt.savefig('/home/syk/Project/dreamerv3-torch/pictures/3.svg', format='svg', bbox_inches='tight', pad_inches=0)
+# st = 310
+# end = 311
+# states, _ = self.dynamics.observe(
+#             embed[:, st:end], data["action"][:,  st:end], data["is_first"][:,   st:end]
+#         )

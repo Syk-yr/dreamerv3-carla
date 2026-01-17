@@ -29,6 +29,10 @@ class ZombieVehicleHandler(object):
 
     def _filter_spawn_points(self, ev_spawn_locations):
         all_spawn_points = self._world.get_map().get_spawn_points()
+        # waypoint_list = self._world.get_map().generate_waypoints(20.0)
+        # all_spawn_points = [wp.transform for wp in waypoint_list]
+        # for wp in all_spawn_points:
+        #     wp.location.z += 0.3
 
         def proximity_to_ev(transform,dist): return any([ev_loc.distance(transform.location) < dist
                                                     for ev_loc in ev_spawn_locations])

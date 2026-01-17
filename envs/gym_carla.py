@@ -19,7 +19,7 @@ class Carla(gym.Env):
         terminal_configs = {}
         self.is_test = cfg.get('is_test', False)
         for ev_id, ev_cfg in cfg['actors'].items():
-            obs_configs[ev_id] = cfg['obs_configs']
+            obs_configs[ev_id] = cfg.agent.dreamer.obs_configs
             self._ev_id = ev_id
 
             # get obs_configs from agent
@@ -27,9 +27,9 @@ class Carla(gym.Env):
             terminal_configs[ev_id] = OmegaConf.to_container(ev_cfg.terminal)
 
         # check h5 birdview maps have been generated
-        config_utils.check_h5_maps(cfg.test_suites, obs_configs, cfg.carla_sh_path)
+        config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
         # make env
-        env_setup = OmegaConf.to_container(cfg.test_suites[cfg.env_idx])
+        env_setup = OmegaConf.to_container(cfg.train_envs[cfg.env_idx])
         self._env = gym.make(env_setup['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
                     terminal_configs=terminal_configs, host=cfg.host, port=cfg.port,
                     seed=cfg.seed, no_rendering=cfg.no_rendering, **env_setup['env_configs'])
@@ -37,6 +37,8 @@ class Carla(gym.Env):
         self.forward_speed = 0
         self.post_ev_pos = None
         self.distence = 0
+        self.pre_ttc = 0
+        self.idx = 0
 
     
     @staticmethod
@@ -118,13 +120,13 @@ class Carla(gym.Env):
         return {'obs_state': state,'image': birdview}
 
     def ttc(self,action):
-        ttc_1 = self._env.get_ttc_1()
-        if ttc_1 > 0.2:
-            import math
-            alpha = 2.0
-            acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
-            action[0]['action'][0] = min(action[0]['action'][0], acc_brake)
-        return action
+        ttc_1,other_vehicle = self._env.get_ttc_1()
+        # if ttc_1 > 0.2:
+        #     import math
+        #     alpha = 2.0
+        #     acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
+        #     action[0]['action'][0] = min(action[0]['action'][0], acc_brake)
+        return action,other_vehicle
     def step(self, action):
         ev_action = self._env.process_act(action)
         ev_action = {self._ev_id: ev_action}

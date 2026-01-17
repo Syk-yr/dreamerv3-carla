@@ -1,6 +1,6 @@
 defaults:
   - train_envs: lb_data
-  - obs_configs: birdview
+  - agent/dreamer/obs_configs: birdview
   - _self_
 
 dataset_root: ''

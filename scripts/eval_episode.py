@@ -82,7 +82,7 @@ def main():
 
     print("Simulate agent.")
     agent = Dreamer(
-        Carla.observation_space,
+        Carla.observation_space(),
         Carla.action_space,
         config,
         None,
@@ -93,7 +93,7 @@ def main():
         checkpoint = torch.load(logdir / config.pt_name)
         agent.load_state_dict(checkpoint["agent_state_dict"],strict=False)
 
-    episode = load_episode('/home/syk/Project/dreamerv3-torch/train_data_2/colloision_horizion_lips_3/20251115T204600-e33270c3363b45699a0d005f910d0b57-501.npz')
+    episode = load_episode('/home/syk/workspace/dreamerv3-torch/train_data_2/clh_33/eval_4/20260110T222905-602.npz')
     
     video_pred = agent._wm.video_pred(expend_dim(episode))
 

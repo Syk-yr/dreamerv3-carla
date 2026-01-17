@@ -6,7 +6,7 @@ birdview:
   history_idx: [-16, -11, -6, -1]
   scale_bbox: true
   scale_mask_col: 1.0
-  masks: fasle
+  masks: False
 speed:
   module: actor_state.speed
 control:

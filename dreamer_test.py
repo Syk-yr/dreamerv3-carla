@@ -21,7 +21,8 @@ from utils.simulate import simulate
 import torch
 import hydra
 from ruamel.yaml import YAML
-
+from envs.gym_carla_rlbirdview import create_env
+from agent.rule_agent import RuleAgent
 to_np = lambda x: x.detach().cpu().numpy()
 
 
@@ -72,7 +73,7 @@ def get_config():
     config = parser.parse_args(remaining)
     return config
 
-@hydra.main(config_path='envs/carla_gym/configs', config_name='start_carla')
+@hydra.main(config_path='configs', config_name='start_carla')
 def main(carla_cfg):
     config = get_config()
     set_seed_everywhere(config.seed)
@@ -114,7 +115,7 @@ def main(carla_cfg):
     print("Simulate agent.")
     eval_dataset = make_eval_dataset(eval_eps)
     agent = Dreamer(
-        eval_envs[0].observation_space,
+        eval_envs[0].observation_space(),
         eval_envs[0].action_space,
         config,
         logger,
@@ -128,6 +129,7 @@ def main(carla_cfg):
         agent._wm.freeze_wm(config.video_pred_log)
         agent._should_pretrain._once = False
     config.eval_episode_num = 500
+    rule_agent = RuleAgent(eval_envs[0], acts, config)
     # make sure eval will be executed once after config.steps
     logger.write()
     if config.eval_episode_num > 0:
@@ -136,6 +138,7 @@ def main(carla_cfg):
         for _ in range(config.eval_episode_num):
             simulate(
                 eval_policy,
+                # rule_agent.agent,
                 eval_envs,
                 eval_eps,
                 config.evaldir,

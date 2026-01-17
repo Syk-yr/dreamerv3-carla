@@ -245,6 +245,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
     stds = []
     max_afrs = []
     collison = 0
+    rout_completion_rates = []
     for filename in sorted(directory.glob("*.npz")):
         try:
             with filename.open("rb") as f:
@@ -272,6 +273,14 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         afrs.append([np.mean(af_1),np.mean(af_2)])
         max_afrs.append([np.max(af_1),np.max(af_2)])
         stds.append([np.std(action[:,0]),np.std(action[:,1])])
+        done_info = episode['done_info'].item()
+        rout_info = done_info['route_completion']
+        if episode['collision_episode']:
+            rout_completion_rates.append(rout_info['route_completed_in_m'] / rout_info['route_length_in_m'] * 100)
+        else:
+            rout_completion_rates.append(100)
+    avg_completion_rate = np.mean(rout_completion_rates)
+    print("平均完成率: {:.2f}%".format(avg_completion_rate))
 
     print(np.mean(afrs,axis=0))
     print(np.mean(max_afrs,axis=0))
@@ -284,7 +293,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
 if __name__ == "__main__":
     # 替换为你的JSON文件路径
     json_file_path = "/home/syk/workspace/dreamerv3-torch/roach/output/eval/ep_stat_buffer_0.json"
-    load_all_episodes('/home/syk/workspace/dreamerv3-torch/train_data_2/clh_33/eval_eps')
+    load_all_episodes('/home/syk/workspace/dreamerv3-torch/train_data_2/horizon_3_2/eval_eps')
     
     try:
         # 执行分析

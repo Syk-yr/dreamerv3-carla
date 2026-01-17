@@ -3,16 +3,23 @@ defaults:
   - agent/ppo/policy: xtma_beta
   - agent/ppo/training: ppo
   - agent/ppo/obs_configs: birdview
-  - train_envs: lb_data
+  - train_envs: endless_all
 actors:
   hero:
     agent: ppo
     reward:
-      entry_point: reward.valeo_action_v2:ValeoAction
+      entry_point: reward.valeo_action:ValeoAction
       kwargs: {}
     terminal:
-      entry_point: terminal.valeo_no_det_px_v2:ValeoNoDetPx
-      kwargs: {}
+      entry_point: terminal.valeo:Valeo
+      kwargs: 
+        is_timeout: true
+        max_step: 500
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: false
+        no_run_stop: false
+      
 env_wrapper:
     entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
     kwargs:

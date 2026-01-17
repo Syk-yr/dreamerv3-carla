@@ -127,17 +127,17 @@ def main(carla_cfg):
         logger.step += prefill * config.action_repeat
         print(f"Logger: ({logger.step} steps).")
 
-        # state = simulate(
-        #     random_agent.random_agent,
-        #     train_envs,
-        #     train_eps,
-        #     config.traindir,
-        #     logger,
-        #     limit=config.dataset_size,
-        #     steps=prefill,
-        # )
-        # logger.step += prefill * config.action_repeat
-        # print(f"Logger: ({logger.step} steps).")
+        state = simulate(
+            random_agent.random_agent,
+            train_envs,
+            train_eps,
+            config.traindir,
+            logger,
+            limit=config.dataset_size,
+            steps=prefill,
+        )
+        logger.step += prefill * config.action_repeat
+        print(f"Logger: ({logger.step} steps).")
 
     print("Simulate agent.")
     train_dataset = make_dataset(train_eps, config)

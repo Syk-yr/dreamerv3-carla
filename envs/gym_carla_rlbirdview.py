@@ -74,6 +74,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._acc_as_action = acc_as_action
         self._render_dict = {}
         self.pid_info = {}
+        self.last_steer = 0
 
         state_spaces = []
         if 'speed' in self._input_states:
@@ -119,6 +120,7 @@ class RlBirdviewWrapper(gym.Wrapper):
 
     def reset(self):
         self.env.set_task_idx(np.random.choice(self.env.num_tasks))
+        self.last_steer = 0
         if self.eval_mode:
             self.env._task['num_zombie_vehicles'] = eval_num_zombie_vehicles[self.env._carla_map]
             self.env._task['num_zombie_walkers'] = eval_num_zombie_walkers[self.env._carla_map]
@@ -181,6 +183,9 @@ class RlBirdviewWrapper(gym.Wrapper):
     def step(self, action):
         if isinstance(action, dict):
             action = action['action']
+        # action,other_vehicle = self.ttc(action)
+        # action[1] = 0.5 * action[1] / 4 + 0.5 * self.last_steer
+        # self.last_steer = action[1]
         action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}
 
         obs_ma, reward_ma, done_ma, info_ma = self.env.step(action_ma)
@@ -212,6 +217,15 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._render_dict['action_mu'] = self.action_mu
         self._render_dict['action_sigma'] = self.action_sigma
         return self.im_render(self._render_dict)
+
+    def ttc(self,action):
+        ttc_1,other_vehicle = self.env.get_ttc_1()
+        # if ttc_1 > 0.2:
+        #     import math
+        #     alpha = 2.0
+        #     acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
+        #     action[0] = min(action[0], acc_brake)
+        return action,other_vehicle
 
     @staticmethod
     def im_render(render_dict):

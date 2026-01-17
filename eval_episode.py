@@ -8,7 +8,7 @@ import numpy as np
 directorys = ['collision_lipts_3']
 for directory in directorys:
     path = "/home/syk/Project/dreamerv3-torch/train_data_2/" + directory + "/eval_eps"
-    eval_eps = load_all_episodes(path, num_episodes=1000, allow_pickle=True)
+    eval_eps = load_all_episodes(path, num_episodes=500, allow_pickle=True)
     all_actions = []
     unsuccess = 0
     all = 0

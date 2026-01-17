@@ -2,7 +2,7 @@ import torch
 import numpy as np
 from utils.count import Every, Once, Until
 from model.world_model import WorldModel
-from model.image_behavior import ImagBehavior
+from model.image_behavior_2 import ImagBehavior
 import os
 from torch import nn
 from model.exploration import Plan2Explore, Random

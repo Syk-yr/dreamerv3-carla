@@ -19,7 +19,7 @@ from networks.init_weight import recursively_load_optim_state_dict, recursively_
 from utils.tools import set_seed_everywhere,enable_deterministic_run, args_type
 from utils.simulate import simulate
 import random
-
+from envs.gym_carla_rlbirdview import create_env
 import torch
 import hydra
 from ruamel.yaml import YAML
@@ -74,7 +74,7 @@ def get_config():
     config = parser.parse_args(remaining)
     return config
 
-@hydra.main(config_path='envs/carla_gym/configs', config_name='start_carla')
+@hydra.main(config_path='configs', config_name='start_carla')
 def main(carla_cfg):
     config = get_config()
     set_seed_everywhere(config.seed)
@@ -155,7 +155,7 @@ def main(carla_cfg):
     train_dataset = make_dataset(train_eps, config)
     eval_dataset = make_dataset(eval_eps, config)
     agent = Dreamer(
-        train_envs[0].observation_space,
+        train_envs[0].observation_space(),
         train_envs[0].action_space,
         config,
         logger,

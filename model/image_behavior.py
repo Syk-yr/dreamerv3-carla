@@ -8,7 +8,7 @@ from networks.lipsnet_mean_mlp import Actor_MEAN_MLP
 from networks.lipsnet_mlp import Actor_MLP
 from networks.optimizer import Optimizer
 from networks.init_weight import RequiresGrad
-from utils.tools import tensorstats
+from utils.tools import tensorstats,tensorstats2
 from utils.lambda_fn import lambda_return
 from utils.lambda_fn import static_scan
 import numpy as np
@@ -152,6 +152,43 @@ class ImagBehavior(nn.Module):
                         if val > threshold:
                             idx = max(i,2)
                             break
+                    # # 1. 计算原始熵 [20, 1024]
+                    # dist = self._world_model.dynamics.get_dist(imag_state)
+                    # state_ent = dist.entropy()
+                    # if state_ent.ndim > 2: 
+                    #     state_ent = state_ent.sum(dim=-1)
+
+                    # # 2. 解决“忽大忽小”问题：单调化处理
+                    # # 逻辑：推演的不确定性应当被视为单调递增的风险。
+                    # # 如果中间某一步变小了，我们忽略它，保持之前的最大风险值。
+                    # # state_ent_mono shape: [20, 1024]
+                    # state_ent_mono = torch.cummax(state_ent, dim=0)[0] 
+
+                    # # 3. 计算相对熵增 (严格按照论文 t0 基准)
+                    # # 注意：这里的 state_ent[0] 是后验熵
+                    # base_ent = state_ent[0].unsqueeze(0) # [1, 1024]
+                    # delta_ent = state_ent_mono - base_ent # [20, 1024]
+
+                    # # 4. 聚合 Batch 风险 (取 75% 分位数)
+                    # # horizon_risk shape: [20]
+                    # # 含义：在第 t 步，75% 的环境轨迹熵增都小于这个值
+                    # horizon_risk = torch.quantile(delta_ent, 0.90, dim=1)
+
+                    # # 5. 设置阈值 (基于你的数据分析)
+                    # # 你的数据中，t0=24, t1=47 (gap=23)。
+                    # # 如果你想在绝对熵约 55.0 时截断 (即容忍 t1 之后再增长 8.0)
+                    # # 阈值应设为: 55.0 - 24.0 = 31.0
+                    # threshold = 30  # 建议在 Config 中设为 30.0
+
+                    # # 6. 计算截断点
+                    # # 忽略前 min_steps (例如4步)，防止因为 t1 的瞬间跳变误杀
+                    # violation_mask = (horizon_risk > threshold)
+                    # violation_mask[:4] = False 
+
+                    # if violation_mask.any():
+                    #     idx = torch.where(violation_mask)[0][0].item()
+                    # else:
+                    #     idx = self._config.imag_horizon
                     imag_feat = imag_feat[:idx]
                     imag_state = {'stoch':imag_state['stoch'][:idx], \
                                   'deter':imag_state['deter'][:idx], \
@@ -219,7 +256,7 @@ class ImagBehavior(nn.Module):
                 )
             )
         else:
-            metrics.update(tensorstats(imag_action, "imag_action"))
+            metrics.update(tensorstats2(imag_action, "imag_action"))
         metrics["actor_entropy"] = to_np(torch.mean(actor_ent))
         with RequiresGrad(self):
             metrics.update(self._actor_opt(actor_loss, self.actor.parameters()))
