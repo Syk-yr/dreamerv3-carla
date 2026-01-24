@@ -21,7 +21,7 @@ actors:
 
       
 ev_id: hero
-carla_sh_path: /home/syk/CARLA_0.9.15/CarlaUE4.sh
+carla_sh_path: ~/CARLA_0.9.15/CarlaUE4.sh
 total_timesteps: 1e8
 seed: 3407
 kill_running: true

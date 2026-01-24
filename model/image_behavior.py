@@ -58,6 +58,7 @@ class ImagBehavior(nn.Module):
                 absmax=1.0,
                 outscale=config.actor["outscale"],
                 name="Actor",
+                device=config.device,
             )
         else:
             self.actor = MLP(
@@ -76,6 +77,7 @@ class ImagBehavior(nn.Module):
                 unimix_ratio=config.actor["unimix_ratio"],
                 outscale=config.actor["outscale"],
                 name="Actor",
+                device=config.device,
             )
         self.value = MLP(
             feat_size,

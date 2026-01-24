@@ -67,9 +67,6 @@ def simulate(
             action = np.array(action)
         assert len(action) == len(envs)
         # step envs
-        # if k < 45:
-        #     action[0]['action'][0] = 0
-        #     k += 1
         action,other_vehicle = envs[0].ttc(action)
         results = [e.step(a) for e, a in zip(envs, action)]
         results = [r() for r in results]

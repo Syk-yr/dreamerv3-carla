@@ -164,86 +164,91 @@ class ObsManager(ObsManagerBase):
         return stops
 
     
-    def warp_affine_large_blocks(self, data_source, M, target_size, block_size=15000):
+    def warp_affine_large_blocks(self, data_source, M, target_size, block_size=None):
         """
-        统一处理函数：
-        - 输入 data_source 可以是原始大图 (np.ndarray)，也可以是缓存好的块列表 (list)。
-        - 返回 (当前帧结果, 更新后的数据源)。
+        优化后的处理函数：
+        使用逆变换计算感兴趣区域(ROI)，只裁剪和处理必要的部分，
+        避免了对超大图像或大量分块的无效计算。
         """
-        
-        # ------------------------------------------
-        # 阶段 1: 缓存构建 (只在第一次传入大图时运行)
-        # ------------------------------------------
-        blocks_to_process = []
-        
-        if isinstance(data_source, np.ndarray):
-            # print(f"Initializing Cache: Scanning large image {data_source.shape}...")
-            height, width = data_source.shape[:2]
-            
-            for y in range(0, height, block_size):
-                for x in range(0, width, block_size):
-                    y_end = min(y + block_size, height)
-                    x_end = min(x + block_size, width)
-                    
-                    # 提取块
-                    block = data_source[y:y_end, x:x_end]
-                    
-                    # 仅保存非空块 (稀疏优化)
-                    if np.any(block):
-                        blocks_to_process.append({
-                            'img': block.astype(np.uint8).copy(), # 转为uint8加速后续处理
-                            'x': x,
-                            'y': y
-                        })
-            # print(f"Cache built. Active blocks: {len(blocks_to_process)}")
-            
-            # 将处理好的列表作为新的数据源
-            data_source = blocks_to_process
-            
-        elif isinstance(data_source, list):
-            # 如果已经是列表，直接复用
-            blocks_to_process = data_source
-        else:
-            # 防止传入 None 或其他类型
+        # 1. 如果传入的是之前缓存的列表（旧逻辑遗留），这在当前方案不需要，
+        #    但为了兼容接口，如果是列表我们假设它是错误的，直接返回全黑，
+        #    实际上你应该保证传入的是原始 numpy 数组。
+        if isinstance(data_source, list):
+            # 如果进入这里，说明 self._road 已经被之前的代码污染成了 list
+            # 建议在外部重置 self._road 或者确保不要传入 list
+            print("Error: data_source is a list, expected numpy array.")
             return np.zeros((target_size, target_size), dtype=bool), data_source
 
-        # ------------------------------------------
-        # 阶段 2: 渲染当前帧 (对块列表进行变换)
-        # ------------------------------------------
-        result_canvas = np.zeros((target_size, target_size), dtype=np.uint8)
+        height, width = data_source.shape[:2]
+
+        # 2. 计算逆变换矩阵，将目标视图坐标映射回大地图坐标
+        # M 是 2x3 矩阵，扩充为 3x3 进行求逆
+        try:
+            M_inv = np.linalg.inv(np.vstack([M, [0, 0, 1]]))[:2]
+        except np.linalg.LinAlgError:
+            return np.zeros((target_size, target_size), dtype=bool), data_source
+
+        # 3. 定义目标视图的四个角点 (0,0), (w,0), (w,h), (0,h)
+        corners_dst = np.array([
+            [0, 0],
+            [target_size, 0],
+            [target_size, target_size],
+            [0, target_size]
+        ], dtype=np.float32)
+
+        # 4. 将角点变换回大地图坐标
+        # cv.transform 需要输入维度为 (N, 1, 2)
+        corners_src = cv.transform(corners_dst.reshape(-1, 1, 2), M_inv).squeeze()
+
+        # 5. 计算大地图上的包围盒 (Bounding Box)
+        min_x = int(np.floor(corners_src[:, 0].min()))
+        max_x = int(np.ceil(corners_src[:, 0].max()))
+        min_y = int(np.floor(corners_src[:, 1].min()))
+        max_y = int(np.ceil(corners_src[:, 1].max()))
+
+        # 6. 增加一点 padding 防止边缘插值黑边
+        pad = 5
+        min_x -= pad
+        min_y -= pad
+        max_x += pad
+        max_y += pad
+
+        # 7. 边界截断，防止越界
+        min_x = max(0, min_x)
+        min_y = max(0, min_y)
+        max_x = min(width, max_x)
+        max_y = min(height, max_y)
+
+        # 如果视野完全在地图外
+        if max_x <= min_x or max_y <= min_y:
+            return np.zeros((target_size, target_size), dtype=bool), data_source
+
+        # 8. 裁剪 ROI (Numpy 切片操作非常快，内存开销小)
+        roi = data_source[min_y:max_y, min_x:max_x]
+
+        # 9. 修正变换矩阵
+        # 原理：Dst = M * Global
+        #      Dst = M * (ROI_Local + Offset)
+        #      Dst = M * ROI_Local + (M * Offset)
+        #      New_Trans = Old_Trans + M_rot * [min_x, min_y]
+        M_roi = M.copy()
+        offset_x, offset_y = min_x, min_y
         
-        for item in blocks_to_process:
-            block = item['img']
-            x_offset = item['x']
-            y_offset = item['y']
+        # 更新平移分量 (tx, ty)
+        M_roi[0, 2] += (M[0, 0] * offset_x + M[0, 1] * offset_y)
+        M_roi[1, 2] += (M[1, 0] * offset_x + M[1, 1] * offset_y)
 
-            # 计算当前块的局部变换矩阵
-            # 原理：Global_Pos = Local_Pos + Offset
-            # Dest_Pos = M * Global_Pos = M * Local_Pos + (M * Offset)
-            M_block = M.copy()
-            M_block[0, 2] += (M[0, 0] * x_offset + M[0, 1] * y_offset)
-            M_block[1, 2] += (M[1, 0] * x_offset + M[1, 1] * y_offset)
+        # 10. 执行仿射变换
+        # 使用 INTER_NEAREST 保证 mask 依然是 0 或 1 (二值化)
+        warped_roi = cv.warpAffine(
+            roi, M_roi, (target_size, target_size),
+            flags=cv.INTER_NEAREST,
+            borderMode=cv.BORDER_CONSTANT,
+            borderValue=0
+        )
 
-            try:
-                # 变换当前块
-                warped_block = cv.warpAffine(
-                    block, 
-                    M_block, 
-                    (target_size, target_size),
-                    flags=cv.INTER_NEAREST,
-                    borderMode=cv.BORDER_CONSTANT,
-                    borderValue=0
-                )
-                
-                # 使用位运算累加结果 (速度快于 logical_or)
-                if np.any(warped_block):
-                    cv.bitwise_or(result_canvas, warped_block, dst=result_canvas)
-                    
-            except Exception:
-                continue
-
-        # 返回结果 (转回 bool) 和 数据源 (保持 list 结构以供下次使用)
-        return result_canvas.astype(bool), data_source
+        # 返回结果 (转为 bool) 和 原始数据源 (保持不变，传回去方便下次调用)
+        return warped_roi.astype(bool), data_source
 
 
     def get_observation(self):
@@ -306,7 +311,10 @@ class ObsManager(ObsManagerBase):
         route_in_pixel = np.array([[self._world_to_pixel(wp.transform.location)]
                                    for wp, _ in self._parent_actor.route_plan[0:80]])
         route_warped = cv.transform(route_in_pixel, M_warp)
-        cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=16)
+        if self._pixels_per_meter == 8.0:
+            cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=20)
+        else:
+            cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=16)
         route_mask = route_mask.astype(bool)
 
         # ev_mask
@@ -397,7 +405,10 @@ class ObsManager(ObsManagerBase):
             #         color=1, thickness=6)
             pt1 = tuple(map(int, stopline_warped[0, 0]))
             pt2 = tuple(map(int, stopline_warped[1, 0]))
-            cv.line(mask, pt1, pt2, color=1, thickness=6)
+            if self._pixels_per_meter == 8.0:
+                cv.line(mask, pt1, pt2, color=1, thickness=6)
+            else:
+                cv.line(mask, pt1, pt2, color=1, thickness=10)
         return mask.astype(bool)
 
     def _get_mask_from_actor_list(self, actor_list, M_warp):
