@@ -10,13 +10,13 @@ from omegaconf import DictConfig, OmegaConf
 from DSAC.utils import server_utils
 from stable_baselines3.common.utils import set_random_seed
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
-def create_env(cfg):
-    if cfg.kill_running:
-        server_utils.kill_carla()
+def create_env(cfg,port=2000):
+    # if cfg.kill_running:
+    #     server_utils.kill_carla()
     set_random_seed(cfg.seed, using_cuda=True)
 
     # start carla servers
-    server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, configs=cfg.test_suites)
+    server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, port =port, configs=cfg.test_suites)
     server_manager.start()
 
     obs_configs = {cfg.ev_id: OmegaConf.to_container(cfg.obs_configs)}
@@ -32,7 +32,7 @@ def create_env(cfg):
     def env_maker(config):
         env = gym.make(config['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
                        terminal_configs=terminal_configs, host='localhost', port=config['port'],
-                       seed=cfg.seed, no_rendering=True, **config['env_configs'])
+                       seed=cfg.seed, no_rendering=False, **config['env_configs'])
         env = EnvWrapper(env, **wrapper_kargs)
         return env
 
@@ -40,8 +40,6 @@ def create_env(cfg):
         env = DummyVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
     else:
         env = SubprocVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
-    # from envs.gym_carla_dsac import Carla
-    # env = Carla(carla_cfg)
     return env
 
 
@@ -51,7 +49,7 @@ def create_alg(**kwargs):
     try:
         # Try importing from DSAC package first
         try:
-            module = importlib.import_module(f"DSAC_v2.{alg_file_name}")
+            module = importlib.import_module(f"DSAC.{alg_file_name}")
         except ModuleNotFoundError:
             # Fallback: try to add DSAC_v2 directory to path and import directly
             current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -77,7 +75,7 @@ def create_apprfunc(**kwargs):
     apprfunc_name = kwargs["apprfunc"]
     apprfunc_file_name = apprfunc_name.lower()
     try:
-        file = importlib.import_module('networks.' + apprfunc_file_name)
+        file = importlib.import_module('DSAC.networks.' + apprfunc_file_name)
     except NotImplementedError:
         raise NotImplementedError("This apprfunc does not exist")
 
@@ -100,7 +98,7 @@ def create_apprfunc(**kwargs):
 def create_buffer(**kwargs):
     buffer_file_name = kwargs["buffer_name"].lower()
     try:
-        module = importlib.import_module("training." + buffer_file_name)
+        module = importlib.import_module("DSAC.training." + buffer_file_name)
     except NotImplementedError:
         raise NotImplementedError("This buffer does not exist")
 

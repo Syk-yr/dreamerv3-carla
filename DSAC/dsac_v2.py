@@ -27,6 +27,7 @@ class ApproxContainer(torch.nn.Module):
         if kwargs["cnn_shared"]:
             feature_args = get_apprfunc_dict("feature", kwargs["value_func_type"], **kwargs)
             kwargs["feature_net"] = create_apprfunc(**feature_args)
+        self.feature_net = None
         # create q networks
         q_args = get_apprfunc_dict("value", kwargs["value_func_type"], **kwargs)
         self.q1: nn.Module = create_apprfunc(**q_args)
@@ -150,8 +151,10 @@ class DSAC_V2:
     def __compute_gradient(self, data: Dict, iteration: int):
         start_time = time.time()
 
-        obs = data["obs"]
-        logits = self.networks.policy(obs)
+        # obs = data["obs"]
+        image = data["image"]
+        state = data["state"]
+        logits = self.networks.policy(image=image, state=state)
         logits_mean, logits_std = torch.chunk(logits, chunks=2, dim=-1)
         policy_mean = torch.tanh(logits_mean).mean().item()
         policy_std = logits_std.mean().item()
@@ -205,8 +208,8 @@ class DSAC_V2:
 
         return tb_info
 
-    def __q_evaluate(self, obs, act, qnet):
-        StochaQ = qnet(obs, act)
+    def __q_evaluate(self, image,state, act, qnet):
+        StochaQ = qnet(image, state, act)
         mean, std = StochaQ[..., 0], StochaQ[..., -1]
         # std = log_std.exp()
         normal = Normal(torch.zeros_like(mean), torch.ones_like(std))
@@ -216,19 +219,25 @@ class DSAC_V2:
         return mean, std, q_value
 
     def __compute_loss_q(self, data: Dict):
-        obs, act, rew, obs2, done = (
-            data["obs"],
+        image,state, act, rew, image2, state2, done = (
+            data["image"],
+            data["state"],
             data["act"],
             data["rew"],
-            data["obs2"],
+            data["image2"],
+            data["state2"],
             data["done"],
         )
-        logits_2 = self.networks.policy_target(obs2)
+        if len(rew.shape) > 1:
+            rew = rew.squeeze(-1)
+        if len(done.shape) > 1:
+            done = done.squeeze(-1)
+        logits_2 = self.networks.policy_target(image = image2, state = state2)
         act2_dist = self.networks.create_action_distributions(logits_2)
         act2, log_prob_act2 = act2_dist.rsample()
 
-        q1, q1_std, _ = self.__q_evaluate(obs, act, self.networks.q1)
-        q2, q2_std, _ = self.__q_evaluate(obs, act, self.networks.q2)
+        q1, q1_std, _ = self.__q_evaluate(image, state, act, self.networks.q1)
+        q2, q2_std, _ = self.__q_evaluate(image, state, act, self.networks.q2)
 
         if self.mean_std1 == -1.0:
             self.mean_std1 = torch.mean(q1_std.detach())
@@ -243,11 +252,11 @@ class DSAC_V2:
 
 
         q1_next, _, q1_next_sample = self.__q_evaluate(
-            obs2, act2, self.networks.q1_target
+            image2, state2, act2, self.networks.q1_target
         )
         
         q2_next, _, q2_next_sample = self.__q_evaluate(
-            obs2, act2, self.networks.q2_target
+            image2, state2, act2, self.networks.q2_target
         )
         q_next = torch.min(q1_next, q2_next)
         q_next_sample = torch.where(q1_next < q2_next, q1_next_sample, q2_next_sample)
@@ -302,9 +311,9 @@ class DSAC_V2:
         return target_q.detach(), target_q_bound.detach()
 
     def __compute_loss_policy(self, data: Dict):
-        obs, new_act, new_log_prob = data["obs"], data["new_act"], data["new_log_prob"]
-        q1, _, _ = self.__q_evaluate(obs, new_act, self.networks.q1)
-        q2, _, _ = self.__q_evaluate(obs, new_act, self.networks.q2)
+        new_act, new_log_prob = data["new_act"], data["new_log_prob"]
+        q1, _, _ = self.__q_evaluate(data['image'], data['state'], new_act, self.networks.q1)
+        q2, _, _ = self.__q_evaluate(data['image'], data['state'], new_act, self.networks.q2)
         loss_policy = (self.__get_alpha() * new_log_prob - torch.min(q1,q2)).mean()
         entropy = -new_log_prob.detach().mean()
         return loss_policy, entropy

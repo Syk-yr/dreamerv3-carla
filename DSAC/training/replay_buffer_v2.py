@@ -20,86 +20,117 @@ class ReplayBufferV2:
 
     def __init__(self, index=0, **kwargs):
         set_seed(kwargs["trainer"], kwargs["seed"], index + 100)
+        self.max_size = kwargs["buffer_max_size"]
         self.obsv_dim = kwargs["obsv_dim"]
         self.act_dim = kwargs["action_dim"]
-        self.max_size = kwargs["buffer_max_size"]
-        # Use lists instead of pre-allocated arrays to save memory
-        # Only allocate memory as data is added
-        self.buf = {
-            "obs": [None] * self.max_size,
-            "obs2": [None] * self.max_size,
-            "act": [None] * self.max_size,
-            "rew": [None] * self.max_size,
-            "done": [None] * self.max_size,
-            "logp": [None] * self.max_size,
-        }
-        self.additional_info = kwargs["additional_info"]
-        for k in self.additional_info.keys():
-            self.buf[k] = [None] * self.max_size
-            self.buf["next_" + k] = [None] * self.max_size
+        self.device = torch.device('cuda:1') # 建议作为参数传入，不要硬编码
+
+        # === 核心配置 ===
+        self.block_size = 4096  # 每个块的大小
+        self.blocks = []        # 存储块的列表
         self.ptr, self.size = 0, 0
+        
+        # 预计算形状
+        self.obs_shape = self.obsv_dim if isinstance(self.obsv_dim, tuple) else (self.obsv_dim,)
+        self.additional_info = kwargs["additional_info"]
 
-    def __len__(self):
-        return self.size
+    def _create_new_block(self):
+        """创建一个紧凑的 Numpy 内存块"""
+        block = {
+            # 关键：图像使用 uint8 存储，节省 4倍 内存
+            "image": np.zeros((self.block_size, 15,192,192), dtype=np.uint8),
+            "state": np.zeros((self.block_size, 6), dtype=np.float32),
+            "act": np.zeros((self.block_size, self.act_dim), dtype=np.float32),
+            "rew": np.zeros((self.block_size, 1), dtype=np.float32),
+            "done": np.zeros((self.block_size, 1), dtype=np.float32),
+        }
 
-    def __get_RAM__(self):
-        # Estimate memory usage based on actual stored data
-        if self.size == 0:
-            return 0
-        # Calculate approximate memory for stored samples
-        total_bytes = 0
-        for k, v in self.buf.items():
-            if v[0] is not None:
-                if isinstance(v[0], np.ndarray):
-                    total_bytes += v[0].nbytes * self.size
-                else:
-                    total_bytes += sys.getsizeof(v[0]) * self.size
-        return total_bytes / (1024 * 1024)  # Return in MB
-
-    def store(
-        self,
-        obs: np.ndarray,
-        info: dict,
-        act: np.ndarray,
-        rew: float,
-        next_obs: np.ndarray,
-        done: bool,
-        logp: np.ndarray,
-        next_info: dict,
-    ):
-        # Store copies to avoid reference issues
-        self.buf["obs"][self.ptr] = obs.copy() if isinstance(obs, np.ndarray) else obs
-        self.buf["obs2"][self.ptr] = next_obs.copy() if isinstance(next_obs, np.ndarray) else next_obs
-        self.buf["act"][self.ptr] = act.copy() if isinstance(act, np.ndarray) else act
-        self.buf["rew"][self.ptr] = rew
-        self.buf["done"][self.ptr] = done
-        self.buf["logp"][self.ptr] = logp.copy() if isinstance(logp, np.ndarray) else logp
-        for k in self.additional_info.keys():
-            val = info.get(k)
-            if val is not None:
-                self.buf[k][self.ptr] = val.copy() if isinstance(val, np.ndarray) else val
-            val_next = next_info.get(k)
-            if val_next is not None:
-                self.buf["next_" + k][self.ptr] = val_next.copy() if isinstance(val_next, np.ndarray) else val_next
-        self.ptr = (self.ptr + 1) % self.max_size
-        self.size = min(self.size + 1, self.max_size)
-
+        for k in self.additional_info:
+            block[k] = np.zeros((self.block_size, 1), dtype=np.float32)
+        return block
     def add_batch(self, samples: list):
         for sample in samples:
             self.store(*sample)
 
-    def sample_batch(self, batch_size: int):
-        idxs = np.random.randint(0, self.size, size=batch_size)
+    def store(self, image, state, info, act, rew, done, next_info):
+        # 计算落入哪个块
+        block_idx = self.ptr // self.block_size
+        inner_idx = self.ptr % self.block_size
+
+        if block_idx >= len(self.blocks):
+            self.blocks.append(self._create_new_block())
+
+        b = self.blocks[block_idx]
+        
+        # Numpy 索引赋值极快
+        b["image"][inner_idx] = image # 自动转 uint8
+        b["state"][inner_idx] = state
+        b["act"][inner_idx] = act
+        b["rew"][inner_idx] = rew
+        b["done"][inner_idx] = done
+    
+        self.ptr = (self.ptr + 1) % self.max_size
+        self.size = min(self.size + 1, self.max_size)
+
+    def sample_batch(self, batch_size):
+        # 生成全局索引
+        idxs = np.random.randint(0, self.size - 1, size=batch_size) # 注意这里是 size-1，防止 next_idxs 越界
+        
+        # 计算块索引和内部索引
+        block_idxs = idxs // self.block_size
+        inner_idxs = idxs % self.block_size
+        
         batch = {}
-        for k, v_list in self.buf.items():
-            # Extract samples from list
-            samples = [v_list[i] for i in idxs]
-            # Convert to numpy array efficiently
-            if all(isinstance(s, np.ndarray) for s in samples):
-                # Stack numpy arrays along first dimension
-                batch[k] = np.stack(samples, axis=0)
+        # 将 image 单独拿出来处理，其他标量保持 float32
+        # 注意：不再在这里转 float()
+        
+        # === 1. 处理当前时刻数据 ===
+        # 预分配 numpy 内存
+        data_map = {
+            "image": np.empty((batch_size, 15, 192, 192), dtype=np.uint8), # 保持 uint8
+            "state": np.empty((batch_size, 6), dtype=np.float32),
+            "act":   np.empty((batch_size, self.act_dim), dtype=np.float32),
+            "rew":   np.empty((batch_size, 1), dtype=np.float32),
+            "done":  np.empty((batch_size, 1), dtype=np.float32)
+        }
+        
+        # 填充数据 (Python 循环依然是瓶颈，但暂时为了逻辑清晰保留)
+        # 如果 block_size 较大，建议按 block 批量处理以加速，但目前先解决 OOM
+        for i, (b_id, i_id) in enumerate(zip(block_idxs, inner_idxs)):
+            # 这里直接读取 block，速度很快
+            block = self.blocks[b_id]
+            data_map["image"][i] = block["image"][i_id]
+            data_map["state"][i] = block["state"][i_id]
+            data_map["act"][i]   = block["act"][i_id]
+            data_map["rew"][i]   = block["rew"][i_id]
+            data_map["done"][i]  = block["done"][i_id]
+
+        # 转 Tensor 并移至 GPU
+        for k, v in data_map.items():
+            # 关键修改：直接 .to(device)，如果是 uint8 就让它是 uint8，不要 .float()
+            # non_blocking=True 可以稍微加速 CPU->GPU 传输
+            batch[k] = torch.from_numpy(v).to(self.device, non_blocking=True)
+
+        # === 2. 处理下一时刻数据 (Next State) ===
+        next_idxs = (idxs + 1) % self.max_size # 修正为 max_size 防止回环索引错误
+        next_block_idxs = next_idxs // self.block_size
+        next_inner_idxs = next_idxs % self.block_size
+        
+        next_image = np.empty((batch_size, 15, 192, 192), dtype=np.uint8)
+        next_state = np.empty((batch_size, 6), dtype=np.float32)
+        
+        for i, (b_id, i_id) in enumerate(zip(next_block_idxs, next_inner_idxs)):
+            # 防止刚好还在扩容中（极少数边界情况），做个保护
+            if b_id < len(self.blocks):
+                next_image[i] = self.blocks[b_id]["image"][i_id]
+                next_state[i] = self.blocks[b_id]["state"][i_id]
             else:
-                # For scalar values or mixed types, convert to numpy array
-                batch[k] = np.array(samples, dtype=np.float32)
-        # Convert to torch tensors
-        return {k: torch.as_tensor(v, dtype=torch.float32) for k, v in batch.items()}
+                # 这种情况通常发生在刚开始训练且 size 很小时，或者 idxs 选取有问题
+                # 简单处理：复制当前状态作为 fallback
+                next_image[i] = data_map["image"][i]
+                next_state[i] = data_map["state"][i]
+
+        batch["image2"] = torch.from_numpy(next_image).to(self.device, non_blocking=True) # 保持 uint8
+        batch["state2"] = torch.from_numpy(next_state).to(self.device, non_blocking=True)
+        
+        return batch

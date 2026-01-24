@@ -25,7 +25,7 @@ import warnings
 import torch.nn as nn
 from DSAC.utils.common_utils import get_activation_func
 from DSAC.utils.act_distribution_cls import Action_Distribution
-
+import numpy as np
 
 def CNN(kernel_sizes, channels, strides, activation, input_channel):
     """Implementation of CNN.
@@ -61,6 +61,61 @@ def MLP(sizes, activation, output_activation=nn.Identity):
         layers += [nn.Linear(sizes[j], sizes[j + 1]), act()]
     return nn.Sequential(*layers)
 
+class Feature(nn.Module):
+    def __init__(self):
+        super(Feature, self).__init__()
+        self.no_state = True
+        self.cnn = nn.Sequential(
+                nn.Conv2d(3, 8, kernel_size=4, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(8, 16, kernel_size=4, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(16, 32, kernel_size=3, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(32, 64, kernel_size=3, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(64, 128, kernel_size=3, stride=1),
+                nn.ReLU(),
+                nn.Conv2d(128, 256, kernel_size=3, stride=1),
+                nn.ReLU(),
+                nn.Flatten(),
+            )
+        with torch.no_grad():
+            n_flatten = 1024 # self.cnn(th.as_tensor(observation_space['birdview'].sample()[None]).float()).shape[1]
+        if not self.no_state:
+            states_neurons=[256,256]
+            self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
+                                    nn.Linear(512, 256), nn.ReLU())
+            states_neurons = [6] + states_neurons
+            self.state_linear = []
+            for i in range(len(states_neurons)-1):
+                self.state_linear.append(nn.Linear(states_neurons[i], states_neurons[i+1]))
+                self.state_linear.append(nn.ReLU())
+            self.state_linear = nn.Sequential(*self.state_linear)
+        else:
+            self.linear = nn.Sequential(nn.Linear(n_flatten, 512), nn.ReLU(),
+                                    nn.Linear(512, 256), nn.ReLU())
+
+        self.apply(self._weights_init)
+    @staticmethod
+    def _weights_init(m):
+        if isinstance(m, nn.Conv2d):
+            nn.init.xavier_uniform_(m.weight, gain=nn.init.calculate_gain('relu'))
+            nn.init.constant_(m.bias, 0.1)
+    def forward(self, image=None, state=None):
+        if isinstance(image, np.ndarray):
+            image = torch.from_numpy(image.astype("float32") / 255.0).to(self.linear[0].weight.device)
+            state = torch.from_numpy(state.astype("float32")).to(self.linear[0].weight.device)
+        if image.dtype != torch.float32:
+            image = image.float() / 255.0
+        x = self.cnn(image.permute(0,3,1,2))
+        if self.no_state:
+            feature = self.linear(x)
+            return feature
+        latent_state = self.state_linear(state)
+        x = torch.cat((x, latent_state), dim=1)
+        feature = self.linear(x)
+        return feature
 
 class DetermPolicy(nn.Module, Action_Distribution):
     """
@@ -169,7 +224,8 @@ class StochaPolicy(nn.Module, Action_Distribution):
         self.min_log_std = kwargs["min_log_std"]
         self.max_log_std = kwargs["max_log_std"]
         self.action_distribution_cls = kwargs["action_distribution_cls"]
-
+        self.conv_type = conv_type
+                
         if conv_type == "type_1":
             # CNN+MLP Parameters
             conv_kernel_sizes = [8, 4, 3]
@@ -226,13 +282,72 @@ class StochaPolicy(nn.Module, Action_Distribution):
             self.log_std = MLP(
                 policy_mlp_sizes, self.hidden_activation, self.output_activation
             )
+        elif conv_type == "type_3":
+            # CNN+MLP Parameters
+            self.cnn = nn.Sequential(
+                nn.Conv2d(obs_dim['image'][-1], 8, kernel_size=4, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(8, 16, kernel_size=4, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(16, 32, kernel_size=3, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(32, 64, kernel_size=3, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(64, 128, kernel_size=3, stride=1),
+                nn.ReLU(),
+                nn.Conv2d(128, 256, kernel_size=3, stride=1),
+                nn.ReLU(),
+                nn.Flatten(),
+            )
+            with torch.no_grad():
+                n_flatten = 1024 # self.cnn(th.as_tensor(observation_space['birdview'].sample()[None]).float()).shape[1]
+            states_neurons=[256,256]
+            self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
+                                    nn.Linear(512, 256), nn.ReLU())
 
+            states_neurons = [obs_dim['state'][0]] + states_neurons
+            self.state_linear = []
+            for i in range(len(states_neurons)-1):
+                self.state_linear.append(nn.Linear(states_neurons[i], states_neurons[i+1]))
+                self.state_linear.append(nn.ReLU())
+            self.state_linear = nn.Sequential(*self.state_linear)
+
+            self.apply(self._weights_init)
+            self.mlp = nn.Sequential(nn.Linear(256, 256), nn.ReLU(),nn.Linear(256,256),nn.ReLU())
+            self.mean = nn.Sequential(nn.Linear(256, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
+            self.log_std = nn.Sequential(nn.Linear(256, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
+        elif conv_type == "type_4":
+            self.mlp = nn.Sequential(nn.Linear(256, 256), nn.ReLU(),nn.Linear(256,256),nn.ReLU())
+            self.mean = nn.Sequential(nn.Linear(256, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
+            self.log_std = nn.Sequential(nn.Linear(256, act_dim))
         else:
             raise NotImplementedError
+    @staticmethod
+    def _weights_init(m):
+        if isinstance(m, nn.Conv2d):
+            nn.init.xavier_uniform_(m.weight, gain=nn.init.calculate_gain('relu'))
+            nn.init.constant_(m.bias, 0.1)
 
-    def forward(self, obs):
-        img = self.conv(obs)
-        feature = img.view(img.size(0), -1)
+    def forward(self, image=None, state=None, feature=None):
+        if self.conv_type == "type_4":
+            if feature is None:
+                raise ValueError("In type_4 mode, 'feature' must be provided.")
+            x = self.mlp(feature)
+            action_mean = self.mean(x)
+            action_std = torch.clamp(
+                self.log_std(x), self.min_log_std, self.max_log_std
+            ).exp()
+            return torch.cat((action_mean, action_std), dim=-1)
+        if isinstance(image, np.ndarray):
+            image = torch.from_numpy(image.astype("float32") / 255.0).to(self.linear[0].weight.device)
+            state = torch.from_numpy(state.astype("float32")).to(self.linear[0].weight.device)
+        if image.dtype != torch.float32:
+            image = image.float() / 255.0
+        x = self.cnn(image.permute(0,3,1,2))
+        latent_state = self.state_linear(state)
+        x = torch.cat((x, latent_state), dim=1)
+        feature = self.linear(x)
+        feature = self.mlp(feature)
         action_mean = self.mean(feature)
         action_std = torch.clamp(
             self.log_std(feature), self.min_log_std, self.max_log_std
@@ -395,6 +510,8 @@ class ActionValueDistri(nn.Module):
         self.hidden_activation = get_activation_func(kwargs["hidden_activation"])
         self.output_activation = get_activation_func(kwargs["output_activation"])
         self.action_distribution_cls = kwargs["action_distribution_cls"]
+        self.conv_type = conv_type
+        
         if "min_log_std" in kwargs or "max_log_std" in kwargs:
             warnings.warn("min_log_std and max_log_std are deprecated in ActionValueDistri.")
         if conv_type == "type_1":
@@ -448,12 +565,71 @@ class ActionValueDistri(nn.Module):
             self.log_std = MLP(
                 mlp_sizes, self.hidden_activation, self.output_activation
             )
+        elif conv_type == "type_3":
+            # CNN+MLP Parameters
+            self.cnn = nn.Sequential(
+                nn.Conv2d(obs_dim['image'][-1], 8, kernel_size=4, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(8, 16, kernel_size=4, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(16, 32, kernel_size=3, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(32, 64, kernel_size=3, stride=2),
+                nn.ReLU(),
+                nn.Conv2d(64, 128, kernel_size=3, stride=1),
+                nn.ReLU(),
+                nn.Conv2d(128, 256, kernel_size=3, stride=1),
+                nn.ReLU(),
+                nn.Flatten(),
+            )
+            with torch.no_grad():
+                n_flatten = 1024 # self.cnn(th.as_tensor(observation_space['birdview'].sample()[None]).float()).shape[1]
+            states_neurons=[256,256]
+            self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
+                                    nn.Linear(512, 256), nn.ReLU())
+
+            states_neurons = [obs_dim['state'][0]] + states_neurons
+            self.state_linear = []
+            for i in range(len(states_neurons)-1):
+                self.state_linear.append(nn.Linear(states_neurons[i], states_neurons[i+1]))
+                self.state_linear.append(nn.ReLU())
+            self.state_linear = nn.Sequential(*self.state_linear)
+
+            self.apply(self._weights_init)
+            self.mlp = nn.Sequential(nn.Linear(258, 256), nn.ReLU(),nn.Linear(256,256),nn.ReLU())
+            self.mean = nn.Sequential(nn.Linear(256, 1))
+            self.log_std = nn.Sequential(nn.Linear(256, 1), nn.Softplus(beta=1.0, threshold=20.0))
+        elif conv_type == "type_4":
+            self.mlp = nn.Sequential(nn.Linear(256 + act_dim, 256), nn.ReLU(),nn.Linear(256,256),nn.ReLU())
+            self.mean = nn.Sequential(nn.Linear(256, 1))
+            self.log_std = nn.Sequential(nn.Linear(256, 1))
         else:
             raise NotImplementedError
+    @staticmethod
+    def _weights_init(m):
+        if isinstance(m, nn.Conv2d):
+            nn.init.xavier_uniform_(m.weight, gain=nn.init.calculate_gain('relu'))
+            nn.init.constant_(m.bias, 0.1)
 
-    def forward(self, obs, act):
-        img = self.conv(obs)
-        feature = torch.cat([img.view(img.size(0), -1), act], -1)
+    def forward(self, image=None, state=None, act=None, feature=None):
+        if self.conv_type == "type_4" and feature is not None:
+            x = torch.cat([feature, act], -1)
+            x = self.mlp(x)
+            value_mean = self.mean(x)
+            value_std = self.log_std(x) # note: std, not log_std
+            value_std = torch.nn.functional.softplus(value_std)
+            return torch.cat((value_mean, value_std), dim=-1)
+        if isinstance(image, np.ndarray):
+            image = torch.from_numpy(image.astype("float32") / 255.0).to(self.linear[0].weight.device)
+            state = torch.from_numpy(state.astype("float32")).to(self.linear[0].weight.device)
+        if image.dtype != torch.float32:
+            image = image.float() / 255.0
+        x = self.cnn(image.permute(0,3,1,2))
+        latent_state = self.state_linear(state)
+        x = torch.cat((x, latent_state), dim=1)
+        feature = self.linear(x)
+        feature = torch.cat([feature, act], -1)
+        feature = self.mlp(feature)
         value_mean = self.mean(feature)
         value_std = self.log_std(feature) # note: std, not log_std
         value_std = torch.nn.functional.softplus(value_std)  # avoid 0

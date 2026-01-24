@@ -18,12 +18,12 @@ class OffSerialTrainer:
         self.sampler = sampler
         self.buffer = buffer
         self.per_flag = kwargs["buffer_name"] == "prioritized_replay_buffer"
-        self.evaluator = evaluator
+        self.evaluator = None # evaluator
 
         # create center network
         self.networks = self.alg.networks
         self.sampler.networks = self.networks
-        self.evaluator.networks = self.networks
+        # self.evaluator.networks = self.networks
 
         # initialize center network
         if kwargs["ini_network_dir"] is not None:
@@ -48,9 +48,9 @@ class OffSerialTrainer:
 
         # pre sampling
         while self.buffer.size < kwargs["buffer_warm_size"]:
-            samples, _ = self.sampler.sample()
+            samples, _ = self.sampler.pid_sample()
             self.buffer.add_batch(samples)
-
+        self.sampler.end_warm_sample()
         self.use_gpu = kwargs["use_gpu"]
         self.device = torch.device('cuda:1') if self.use_gpu else torch.device('cpu')
         if self.use_gpu:
@@ -64,7 +64,8 @@ class OffSerialTrainer:
         sampler_tb_dict = {}
         if self.iteration % self.sample_interval == 0:
             with ModuleOnDevice(self.networks, "cpu"):
-                sampler_samples, sampler_tb_dict = self.sampler.sample()
+                sampler_samples, sampler_tb_dict, ep_info_dict = self.sampler.sample()
+                add_scalars(ep_info_dict, self.writer, step=self.iteration)
             self.buffer.add_batch(sampler_samples)
 
         # replay
@@ -73,6 +74,9 @@ class OffSerialTrainer:
         # learning
         if self.use_gpu:
             for k, v in replay_samples.items():
+                if isinstance(v, dict):
+                    for key in v:
+                        replay_samples[k][key] = v[key].to(self.device)
                 if isinstance(v, torch.Tensor):
                     replay_samples[k] = v.to(self.device)
 
@@ -91,50 +95,50 @@ class OffSerialTrainer:
             add_scalars(sampler_tb_dict, self.writer, step=self.iteration)
 
         # evaluate
-        if self.iteration % self.eval_interval == 0:
-            with ModuleOnDevice(self.networks, "cpu"):
-                total_avg_return = self.evaluator.run_evaluation(self.iteration)
+        # if (self.iteration+1) % self.eval_interval == 0:
+            # with ModuleOnDevice(self.networks, "cpu"):
+            #     total_avg_return = self.evaluator.run_evaluation(self.iteration)
+            # self.sampler.end_warm_sample()
+            # if (
+            #     total_avg_return >= self.best_tar
+            #     and self.iteration >= self.max_iteration / 5
+            # ):
+            #     self.best_tar = total_avg_return
+            #     print("Best return = {}!".format(str(self.best_tar)))
 
-            if (
-                total_avg_return >= self.best_tar
-                and self.iteration >= self.max_iteration / 5
-            ):
-                self.best_tar = total_avg_return
-                print("Best return = {}!".format(str(self.best_tar)))
+                # for filename in os.listdir(self.save_folder + "/apprfunc/"):
+                #     if filename.endswith("_opt.pkl"):
+                #         os.remove(self.save_folder + "/apprfunc/" + filename)
 
-                for filename in os.listdir(self.save_folder + "/apprfunc/"):
-                    if filename.endswith("_opt.pkl"):
-                        os.remove(self.save_folder + "/apprfunc/" + filename)
+                # torch.save(
+                #     self.networks.state_dict(),
+                #     self.save_folder
+                #     + "/apprfunc/apprfunc_{}_opt.pkl".format(self.iteration),
+                # )
 
-                torch.save(
-                    self.networks.state_dict(),
-                    self.save_folder
-                    + "/apprfunc/apprfunc_{}_opt.pkl".format(self.iteration),
-                )
-
-            self.writer.add_scalar(
-                tb_tags["Buffer RAM of RL iteration"],
-                self.buffer.__get_RAM__(),
-                self.iteration,
-            )
-            self.writer.add_scalar(
-                tb_tags["TAR of RL iteration"], total_avg_return, self.iteration
-            )
-            self.writer.add_scalar(
-                tb_tags["TAR of replay samples"],
-                total_avg_return,
-                self.iteration * self.replay_batch_size,
-            )
-            self.writer.add_scalar(
-                tb_tags["TAR of total time"],
-                total_avg_return,
-                int(time.time() - self.start_time),
-            )
-            self.writer.add_scalar(
-                tb_tags["TAR of collected samples"],
-                total_avg_return,
-                self.sampler.get_total_sample_number(),
-            )
+            # self.writer.add_scalar(
+            #     tb_tags["Buffer RAM of RL iteration"],
+            #     self.buffer.__get_RAM__(),
+            #     self.iteration,
+            # )
+            # self.writer.add_scalar(
+            #     tb_tags["TAR of RL iteration"], total_avg_return, self.iteration
+            # )
+            # self.writer.add_scalar(
+            #     tb_tags["TAR of replay samples"],
+            #     total_avg_return,
+            #     self.iteration * self.replay_batch_size,
+            # )
+            # self.writer.add_scalar(
+            #     tb_tags["TAR of total time"],
+            #     total_avg_return,
+            #     int(time.time() - self.start_time),
+            # )
+            # self.writer.add_scalar(
+            #     tb_tags["TAR of collected samples"],
+            #     total_avg_return,
+            #     self.sampler.get_total_sample_number(),
+            # )
 
         # save
         if self.iteration % self.apprfunc_save_interval == 0:
@@ -143,7 +147,7 @@ class OffSerialTrainer:
     def train(self):
         while self.iteration < self.max_iteration:
             self.step()
-            self.iteration += 2
+            self.iteration += 1
 
         self.save_apprfunc()
         self.writer.flush()

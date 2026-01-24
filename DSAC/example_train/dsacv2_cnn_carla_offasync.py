@@ -18,22 +18,29 @@ import os
 project_root = "/home/vci/dreamerv3-carla"
 sys.path.insert(0, project_root)
 
-from DSAC.utils.initialization import create_alg,create_buffer,create_env
+from DSAC.utils.initialization import create_alg,create_buffer
 from DSAC.training.evaluator_v2 import create_evaluator
 from DSAC.training.off_sampler_v2 import create_sampler
 from DSAC.training.trainer import create_trainer
 from DSAC.utils.init_args import init_args
 from DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
+from envs.gym_carla_rlbirdview import create_env
 import hydra
-@hydra.main(config_path='../../envs/carla_gym/configs', config_name='start_carla_dsac')
+@hydra.main(config_path='../../configs', config_name='train_dreamer')
 def main(carla_cfg):
+    # tp = "type_3"
+    # # # # port = 2000
+    # alg = "DSAC_V2"
+    tp = "type_4"
+    # # port = 2005
+    alg = "DSAC_V22"
     # Parameters Setup
     parser = argparse.ArgumentParser()
 
     ################################################
     # Key Parameters for users
     parser.add_argument("--env_id", type=str, default="carla", help="id of environment")
-    parser.add_argument("--algorithm", type=str, default="DSAC_V2", help="RL algorithm")
+    parser.add_argument("--algorithm", type=str, default=alg, help="RL algorithm")
     parser.add_argument("--enable_cuda", default=True, help="Disable CUDA")
     parser.add_argument("--seed", default=12345, help="Enable CUDA")
     ################################################
@@ -58,7 +65,7 @@ def main(carla_cfg):
     # 2.1.1 MLP, CNN, RNN
     parser.add_argument('--value_hidden_activation', type=str, default='gelu')
     parser.add_argument('--value_output_activation', type=str, default='linear')
-    parser.add_argument('--value_conv_type', type=str, default='type_2')
+    parser.add_argument('--value_conv_type', type=str, default=tp)
     parser.add_argument("--value_min_log_std", type=int, default=-0.1)
     parser.add_argument("--value_max_log_std", type=int, default=5)
 
@@ -78,7 +85,7 @@ def main(carla_cfg):
     parser.add_argument('--policy_func_type', type=str, default='CNN')
     parser.add_argument('--policy_hidden_activation', type=str, default='gelu', help='')
     parser.add_argument('--policy_output_activation', type=str, default='linear', help='')
-    parser.add_argument('--policy_conv_type', type=str, default='type_2')
+    parser.add_argument('--policy_conv_type', type=str, default=tp)
     parser.add_argument("--policy_min_log_std", type=int, default=-20)
     parser.add_argument("--policy_max_log_std", type=int, default=0.5)
 
@@ -125,12 +132,12 @@ def main(carla_cfg):
 
     # 4.1. Parameters for off_serial_trainer
     parser.add_argument(
-        "--buffer_name", type=str, default="replay_buffer_v2", help="Options:replay_buffer/prioritized_replay_buffer"
+        "--buffer_name", type=str, default="replay_buffer_v3", help="Options:replay_buffer/prioritized_replay_buffer"
     )
     # Size of collected samples before training
-    parser.add_argument("--buffer_warm_size", type=int, default=1000)
+    parser.add_argument("--buffer_warm_size", type=int, default=100)
     # Max size of reply buffer
-    parser.add_argument("--buffer_max_size", type=int, default=1000000)
+    parser.add_argument("--buffer_max_size", type=int, default=100000)
     # Batch size of replay samples from buffer
     parser.add_argument("--replay_batch_size", type=int, default=512)
     # Period of sampling
@@ -163,7 +170,7 @@ def main(carla_cfg):
     # Get parameter dictionary
     args = vars(parser.parse_args())
     # env = create_env(**{**args, "vector_env_num": None})
-    env = create_env(carla_cfg)
+    env = create_env(carla_cfg,if_dummy=True)
     args = init_args(env, **args)
 
     #start_tensorboard(args["save_folder"])
@@ -174,9 +181,9 @@ def main(carla_cfg):
     # Step 3: create buffer in trainer
     buffer = create_buffer(**args)
     # Step 4: create evaluator in trainer
-    evaluator = create_evaluator(env,**args)
+    # evaluator = create_evaluator(env,**args)
     # Step 5: create trainer
-    trainer = create_trainer(alg, sampler, buffer, evaluator, **args)
+    trainer = create_trainer(alg, sampler, buffer, None, **args)
 
     ################################################
     # Start training ... ...

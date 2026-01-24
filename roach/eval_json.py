@@ -237,6 +237,7 @@ def save_summary_to_file(json_file_path, output_file_path="analysis_summary.txt"
                 f.write(f"{key}: {value}\n")
 import pathlib
 import collections
+import io
 def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
     directory = pathlib.Path(directory).expanduser()
     episodes = collections.OrderedDict()
@@ -246,6 +247,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
     max_afrs = []
     collison = 0
     rout_completion_rates = []
+    file_names = []
     for filename in sorted(directory.glob("*.npz")):
         try:
             with filename.open("rb") as f:
@@ -254,6 +256,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         except Exception as e:
             print(f"Could not load episode: {e}")
             continue
+
         # episodes[str(filename)] = episode
         idx += 1
         if num_episodes is not None and idx >= num_episodes:
@@ -261,16 +264,18 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         # action=episode['actions']
         action=episode['action']
         collison += episode['collision_episode']
-        cur_action = 0.0
-        new_action = []
-        for a in action:
-            a[1] = cur_action * 0.5 + a[1] * 0.5 / 4
-            new_action.append(a)
-            cur_action = a[1]
-        action = np.array(new_action)
+        # cur_action = 0.0
+        # new_action = []
+        # for a in action:
+        #     a[1] = cur_action * 0.5 + a[1] * 0.5 / 4
+        #     new_action.append(a)
+        #     cur_action = a[1]
+        # action = np.array(new_action)
+
         af_1 = np.abs(action[1:,0]-action[:-1,0])
         af_2 = np.abs(action[1:,1]-action[:-1,1])
         afrs.append([np.mean(af_1),np.mean(af_2)])
+        file_names.append(str(filename))
         max_afrs.append([np.max(af_1),np.max(af_2)])
         stds.append([np.std(action[:,0]),np.std(action[:,1])])
         done_info = episode['done_info'].item()
@@ -280,8 +285,13 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         else:
             rout_completion_rates.append(100)
     avg_completion_rate = np.mean(rout_completion_rates)
+    file_af1 = list(zip(file_names, [afr[1] for afr in afrs]))
+    # largest_10 = sorted(file_af1, key=lambda x: x[1], reverse=True)[:40]
+    smallest_10 = sorted(file_af1, key=lambda x: x[1])[:40]
+    # print(largest_10)
+    print("-----    -----")
+    print(smallest_10)
     print("平均完成率: {:.2f}%".format(avg_completion_rate))
-
     print(np.mean(afrs,axis=0))
     print(np.mean(max_afrs,axis=0))
     print(np.mean(stds,axis=0))
@@ -292,20 +302,23 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
 # 使用示例
 if __name__ == "__main__":
     # 替换为你的JSON文件路径
-    json_file_path = "/home/syk/workspace/dreamerv3-torch/roach/output/eval/ep_stat_buffer_0.json"
-    load_all_episodes('/home/syk/workspace/dreamerv3-torch/train_data_2/horizon_3_2/eval_eps')
+    # json_file_path = "/home/syk/workspace/dreamerv3-torch/roach/output/eval/ep_stat_buffer_0.json"
+    # load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_5/eval_eps')
+    # load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_10/eval_eps')
+    # load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_15_2/eval_eps')
+    load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_20/eval_eps')
     
-    try:
-        # 执行分析
-        analyze_episode_statistics(json_file_path)
+    # try:
+    #     # 执行分析
+    #     analyze_episode_statistics(json_file_path)
         
-        # 保存摘要到文件
-        save_summary_to_file(json_file_path, "episode_analysis_summary.txt")
-        print(f"\n摘要已保存到: episode_analysis_summary.txt")
+    #     # 保存摘要到文件
+    #     save_summary_to_file(json_file_path, "episode_analysis_summary.txt")
+    #     print(f"\n摘要已保存到: episode_analysis_summary.txt")
         
-    except FileNotFoundError:
-        print(f"错误: 找不到文件 {json_file_path}")
-    except json.JSONDecodeError:
-        print(f"错误: {json_file_path} 不是有效的JSON文件")
-    except Exception as e:
-        print(f"分析过程中出错: {e}")
+    # except FileNotFoundError:
+    #     print(f"错误: 找不到文件 {json_file_path}")
+    # except json.JSONDecodeError:
+    #     print(f"错误: {json_file_path} 不是有效的JSON文件")
+    # except Exception as e:
+    #     print(f"分析过程中出错: {e}")
