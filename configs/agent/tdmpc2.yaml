@@ -1,0 +1,8 @@
+# @package _group_
+tdmpc2:
+  obs_configs: birdview
+  env_wrapper:
+      entry_point: envs.gym_carla_tdmpc:RlBirdviewWrapper
+      kwargs:
+        input_states: [control, vel_xy]
+        acc_as_action: True

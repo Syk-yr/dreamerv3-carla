@@ -282,3 +282,22 @@ class RuleAgent:
         logprob = self.random_actor.log_prob(action)
         # action[0][1] *= 8
         return {"action": action, "logprob": logprob}, None
+
+
+class RuleAgentv2:
+    def __init__(self, env):
+        self.rule = PIDController()
+        self.env = env
+        self.random_actor = torchd.independent.Independent(
+            torchd.uniform.Uniform(
+                torch.Tensor([-1,-1]).repeat(1, 1),
+                torch.Tensor([1,1]).repeat(1, 1),
+            ),
+            1,
+        )
+
+    def agent(self,):
+        action = torch.tensor(self.rule.get_control(self.env), dtype=torch.float32).reshape(1, -1)
+        logprob = self.random_actor.log_prob(action)
+        action[0,1] *= 8
+        return action.cpu().detach().numpy(),logprob.cpu().detach().numpy()

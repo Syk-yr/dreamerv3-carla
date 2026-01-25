@@ -34,7 +34,7 @@ class CarlaServerManager():
         else:
             for cfg in configs:
                 for gpu in cfg['gpu']:
-                    single_env_cfg = OmegaConf.to_container(cfg)
+                    single_env_cfg = OmegaConf.to_container(cfg) if isinstance(cfg, OmegaConf) else cfg.copy()
                     single_env_cfg['gpu'] = gpu
                     single_env_cfg['port'] = port
                     self.env_configs.append(single_env_cfg)

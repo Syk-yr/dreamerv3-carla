@@ -45,6 +45,7 @@ class ShiftAug(nn.Module):
 
 	def forward(self, x):
 		x = x.float()
+		x = x.permute(0, 3, 1, 2)  # to NCHW
 		n, _, h, w = x.size()
 		assert h == w
 		x = F.pad(x, self.padding, 'replicate')
@@ -138,13 +139,13 @@ def conv(in_shape, num_channels, act=None):
 	Basic convolutional encoder for TD-MPC2 with raw image observations.
 	4 layers of convolution with ReLU activations, followed by a linear layer.
 	"""
-	assert in_shape[-1] == 64 # assumes rgb observations to be 64x64
+	assert in_shape[-1] == 128 # assumes image observations to be 128x128
 	layers = [
 		ShiftAug(), PixelPreprocess(),
 		nn.Conv2d(in_shape[0], num_channels, 7, stride=2), nn.ReLU(inplace=False),
-		nn.Conv2d(num_channels, num_channels, 5, stride=2), nn.ReLU(inplace=False),
-		nn.Conv2d(num_channels, num_channels, 3, stride=2), nn.ReLU(inplace=False),
-		nn.Conv2d(num_channels, num_channels, 3, stride=1), nn.Flatten()]
+		nn.Conv2d(num_channels, num_channels*2, 7, stride=2), nn.ReLU(inplace=False),
+		nn.Conv2d(num_channels*2, num_channels*4, 5, stride=2), nn.ReLU(inplace=False),
+		nn.Conv2d(num_channels*4, num_channels*4, 5, stride=2), nn.Flatten()]
 	if act:
 		layers.append(act)
 	return nn.Sequential(*layers)
@@ -157,7 +158,7 @@ def enc(cfg, out={}):
 	for k in cfg.obs_shape.keys():
 		if k == 'state':
 			out[k] = mlp(cfg.obs_shape[k][0] + cfg.task_dim, max(cfg.num_enc_layers-1, 1)*[cfg.enc_dim], cfg.latent_dim, act=SimNorm(cfg))
-		elif k == 'rgb':
+		elif k == 'image':
 			out[k] = conv(cfg.obs_shape[k], cfg.num_channels, act=SimNorm(cfg))
 		else:
 			raise NotImplementedError(f"Encoder for observation type {k} not implemented.")

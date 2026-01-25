@@ -1,4 +1,9 @@
 import os
+import sys
+project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+# Add it to sys.path
+sys.path.append(project_root)
 os.environ['MUJOCO_GL'] = os.getenv("MUJOCO_GL", 'egl')
 os.environ['LAZY_LEGACY_OP'] = '0'
 os.environ['TORCHDYNAMO_INLINE_INBUILT_NN_MODULES'] = "1"
@@ -14,7 +19,7 @@ from common.parser import parse_cfg
 from common.seed import set_seed
 from common.buffer import Buffer
 # from envs import make_env
-from envs.
+from envs.gym_carla_tdmpc import create_env
 from tdmpc2 import TDMPC2
 from trainer.offline_trainer import OfflineTrainer
 from trainer.online_trainer import OnlineTrainer
@@ -24,7 +29,7 @@ torch.backends.cudnn.benchmark = True
 torch.set_float32_matmul_precision('high')
 
 
-@hydra.main(config_name='config', config_path='.')
+@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_tdmpc2')
 def train(cfg: dict):
 	"""
 	Script for training single-task / multi-task TD-MPC2 agents.
@@ -49,12 +54,14 @@ def train(cfg: dict):
 	cfg = parse_cfg(cfg)
 	set_seed(cfg.seed)
 	print(colored('Work dir:', 'yellow', attrs=['bold']), cfg.work_dir)
-	
+
 	trainer_cls = OfflineTrainer if cfg.multitask else OnlineTrainer
+	tdmpc = TDMPC2(cfg)
+	env = create_env(cfg)
 	trainer = trainer_cls(
 		cfg=cfg,
-		env=,
-		agent=TDMPC2(cfg),
+		env=env,
+		agent=tdmpc,
 		buffer=Buffer(cfg),
 		logger=Logger(cfg),
 	)

@@ -6,7 +6,7 @@ MODEL_SIZE = { # parameters (M)
 		  'num_q': 2},
 	5:   {'enc_dim': 256,
 		  'mlp_dim': 512,
-		  'latent_dim': 512,
+		  'latent_dim': 2048,
 		  'num_enc_layers': 2},
 	19:  {'enc_dim': 1024,
 		  'mlp_dim': 1024,

@@ -18,7 +18,7 @@ class ZombieVehicleHandler(object):
         self._tm_port = tm_port
 
     def reset(self, num_zombie_vehicles, ev_spawn_locations):
-        if type(num_zombie_vehicles) is list:
+        if len(num_zombie_vehicles) == 2:
             n_spawn = np.random.randint(num_zombie_vehicles[0], num_zombie_vehicles[1])
         else:
             n_spawn = num_zombie_vehicles

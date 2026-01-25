@@ -174,6 +174,7 @@ class EgoVehicleHandler(object):
                 info_dict[ev_id]['episode_event'] = self.info_buffers[ev_id]
                 info_dict[ev_id]['episode_event']['timeout'] = info['timeout']
                 info_dict[ev_id]['episode_event']['route_completion'] = info['route_completion']
+                info_dict[ev_id]['success'] = terminal_debug['success']
 
                 total_length = float(info['route_completion']['route_length_in_m']) / 1000
                 completed_length = float(info['route_completion']['route_completed_in_m']) / 1000
@@ -239,7 +240,8 @@ class EgoVehicleHandler(object):
                     'stop_passed': n_encounter_stop-n_stop_infraction,
                     'encounter_stop': n_encounter_stop,
                     'route_dev': len(self.info_buffers[ev_id]['route_dev']) / completed_length,
-                    'vehicle_blocked': len(self.info_buffers[ev_id]['vehicle_blocked']) / completed_length
+                    'vehicle_blocked': len(self.info_buffers[ev_id]['vehicle_blocked']) / completed_length,
+                    'success':float(terminal_debug['success']),
                 }
 
         done_dict['__all__'] = all(done for obs_id, done in done_dict.items())

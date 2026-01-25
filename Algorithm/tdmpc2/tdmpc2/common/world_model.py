@@ -17,6 +17,7 @@ class WorldModel(nn.Module):
 	def __init__(self, cfg):
 		super().__init__()
 		self.cfg = cfg
+		self.device = cfg.device
 		if cfg.multitask:
 			self._task_emb = nn.Embedding(len(cfg.tasks), cfg.task_dim, max_norm=1)
 			self.register_buffer("_action_masks", torch.zeros(len(cfg.tasks), cfg.action_dim))
@@ -107,9 +108,14 @@ class WorldModel(nn.Module):
 		"""
 		if self.cfg.multitask:
 			obs = self.task_emb(obs, task)
-		if self.cfg.obs == 'rgb' and obs.ndim == 5:
-			return torch.stack([self._encoder[self.cfg.obs](o) for o in obs])
-		return self._encoder[self.cfg.obs](obs)
+		if self.cfg.obs == 'image':
+			obs = torch.tensor(obs['image'] / 255.0,device=self.device, dtype=torch.float32)
+			if len(obs.shape) == 3:
+				return self._encoder[self.cfg.obs](obs.unsqueeze(0))
+			elif len(obs.shape) == 5:
+				return torch.stack([self._encoder[self.cfg.obs](o) for o in obs])
+			elif len(obs.shape) == 4:
+				return self._encoder[self.cfg.obs](obs)
 
 	def next(self, z, a, task):
 		"""
