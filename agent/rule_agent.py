@@ -285,7 +285,7 @@ class RuleAgent:
 
 
 class RuleAgentv2:
-    def __init__(self, env):
+    def __init__(self, env, discrete=False):
         self.rule = PIDController()
         self.env = env
         self.random_actor = torchd.independent.Independent(
@@ -295,9 +295,42 @@ class RuleAgentv2:
             ),
             1,
         )
+        self.discrete = discrete
+        self.discrete_steer = np.array([-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2])
+        self.discrete_acc = np.array([-1, -0.5, 0.0, 0.5, 1.0])
+        self.n_steer = len(self.discrete_steer) # 9
+        self.n_acc = len(self.discrete_acc)     # 5
 
     def agent(self,):
         action = torch.tensor(self.rule.get_control(self.env), dtype=torch.float32).reshape(1, -1)
         logprob = self.random_actor.log_prob(action)
-        action[0,1] *= 8
+        if self.discrete:
+            action = self.continuous_to_discrete(action)
+            return np.array([action],dtype=np.int32), logprob.cpu().detach().numpy()
+        # action[0,1] *= 8
         return action.cpu().detach().numpy(),logprob.cpu().detach().numpy()
+    
+    def continuous_to_discrete(self, continuous_act):
+        """
+        将连续动作 [acc, steer] 转换为离散索引。
+        原理：寻找列表中与当前值差距最小的那个值的索引。
+        """
+        # 确保输入是 numpy 数组
+        if isinstance(continuous_act, torch.Tensor):
+            continuous_act = continuous_act.cpu().detach().numpy().flatten()
+        
+        acc_val = continuous_act[0]
+        steer_val = continuous_act[1]
+
+        # 1. 找到 acc 在 discrete_acc 中最近的索引
+        # np.abs(array - value).argmin() 返回差值绝对值最小的索引
+        acc_idx = (np.abs(self.discrete_acc - acc_val)).argmin()
+
+        # 2. 找到 steer 在 discrete_steer 中最近的索引
+        steer_idx = (np.abs(self.discrete_steer - steer_val)).argmin()
+
+        # 3. 组合索引 (逆向公式: index = acc_idx * n_steer + steer_idx)
+        action_index = acc_idx * self.n_steer + steer_idx
+        
+        return int(action_index)
+    

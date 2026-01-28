@@ -20,12 +20,13 @@ eval_num_zombie_walkers = {
     'Town05': 120,
     'Town06': 80
 }
-from utils import server_utils
+from envs.carla_gym.utils import server_utils
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from stable_baselines3.common.utils import set_random_seed
 from omegaconf import DictConfig, OmegaConf
 from envs.carla_gym.utils import config_utils
 import datetime
+import torch
 
 def create_env(cfg, if_dummy=False):
     # if cfg.kill_running:
@@ -160,6 +161,9 @@ class RlBirdviewWrapper(gym.Wrapper):
 
     def get_pid_info(self):
         return self.pid_info
+    
+    def rand_act(self):
+        return torch.from_numpy(self.action_space.sample().astype(np.float32))
     
     @staticmethod
     def update_pid_info(obs):

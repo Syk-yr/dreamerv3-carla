@@ -46,6 +46,31 @@
       "program": "${workspaceFolder}/roach/train_rl.py",
       "console": "integratedTerminal"
     },
+    {
+      "name": "train",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/Algorithm/diamond/src/main.py",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "train_boom",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/Algorithm/Boom/boom/train.py",
+      "console": "integratedTerminal",
+      // "justMyCode": false,
+      "env": {
+          "CUDA_VISIBLE_DEVICES": "0"
+      },
+      "args": [
+          // "--ego_cfg", "uniad.yaml",
+          // "--cbv_cfg", "rift_pluto.yaml",
+          // "--mode", "eval",
+          // "-rep", "1",
+          // "--render"
+      ]
+    },
 
   ]
 }
