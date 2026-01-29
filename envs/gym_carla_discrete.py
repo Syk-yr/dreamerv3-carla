@@ -71,7 +71,7 @@ discrete_steer = [-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2]
 discrete_acc = [-1, -0.5, 0.0, 0.5, 1.0]
 
 class RlBirdviewWrapper(gym.Wrapper):
-    def __init__(self, env, input_states=[], acc_as_action=False, discrete=False):
+    def __init__(self, env, input_states=[], acc_as_action=False, discrete=False,only_image=False):
         assert len(env.obs_configs) == 1
         self._ev_id = list(env.obs_configs.keys())[0]
         self._masks = env.obs_configs[self._ev_id]['birdview']['masks']
@@ -81,6 +81,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.pid_info = {}
         self.last_steer = 0
         self.discrete = discrete
+        self.only_image = only_image
         
 
         state_spaces = []
@@ -107,10 +108,12 @@ class RlBirdviewWrapper(gym.Wrapper):
             image_obs = env.observation_space[self._ev_id]['birdview']['masks']
         else:
             image_obs = env.observation_space[self._ev_id]['birdview']['rendered']
-
-        env.observation_space = gym.spaces.Dict({
-            # 'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
-             'image':  image_obs})# env.observation_space[self._ev_id]['birdview']['masks']})
+        if self.only_image:
+            env.observation_space = gym.spaces.Dict({'image': image_obs})
+        else:
+            env.observation_space = gym.spaces.Dict({
+                'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
+                'image':  image_obs})
         
 
         if self._acc_as_action:
@@ -162,7 +165,7 @@ class RlBirdviewWrapper(gym.Wrapper):
             'start_simulation_time': snap_shot.timestamp.elapsed_seconds
         }
         self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
-        obs = self.process_obs(obs_ma[self._ev_id], self._input_states, masks=self._masks)
+        obs = self.process_obs(obs_ma[self._ev_id], self._input_states, masks=self._masks,only_image=self.only_image)
         obs = self.update_obs(obs, is_first=True, done = False, info = {'step_penalty':0})
 
         self._render_dict['prev_obs'] = obs
@@ -208,7 +211,7 @@ class RlBirdviewWrapper(gym.Wrapper):
 
         obs_ma, reward_ma, done_ma, info_ma = self.env.step(action_ma)
         self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
-        obs = self.process_obs(obs_ma[self._ev_id], self._input_states, masks=self._masks)
+        obs = self.process_obs(obs_ma[self._ev_id], self._input_states, masks=self._masks,only_image=self.only_image)
         reward = reward_ma[self._ev_id]
         done = done_ma[self._ev_id]
         info = info_ma[self._ev_id]
@@ -273,7 +276,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         return im
 
     @staticmethod
-    def process_obs(obs, input_states, train=True, masks=True):
+    def process_obs(obs, input_states, train=True, masks=True,only_image=True):
         state_list = []
         if 'speed' in input_states:
             state_list.append(obs['speed']['speed_xy'])
@@ -300,10 +303,14 @@ class RlBirdviewWrapper(gym.Wrapper):
         if not train:
             birdview = np.expand_dims(birdview, 0)
             state = np.expand_dims(state, 0)
-        obs_dict = {
-            # 'state': state.astype(np.float32),
-            'image': birdview,
-        }
+        
+        if only_image:
+            obs_dict = {'image': birdview,}
+        else:
+            obs_dict = {
+                'state': state.astype(np.float32),
+                'image': birdview,
+            }
         return obs_dict
 
     @staticmethod

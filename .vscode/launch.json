@@ -54,6 +54,13 @@
       "console": "integratedTerminal"
     },
     {
+      "name": "train_storm",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/Algorithm/STORM/train.py",
+      "console": "integratedTerminal"
+    },
+    {
       "name": "train_boom",
       "type": "debugpy",
       "request": "launch",

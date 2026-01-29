@@ -1,0 +1,38 @@
+birdview:
+  module: birdview.chauffeurnet
+  width_in_pixels: 208
+  pixels_ev_to_bottom: 52
+  pixels_per_meter: 8.0
+  history_idx: [-16, -11, -6, -1]
+  scale_bbox: true
+  scale_mask_col: 1.0
+  masks: False
+speed:
+  module: actor_state.speed
+control:
+  module: actor_state.control
+velocity:
+  module: actor_state.velocity
+route:
+  module: actor_state.route
+  route_steps: 10
+# gnss:
+#   module: navigation.gnss
+# central_rgb:
+#   module: camera.rgb
+#   fov: 100
+#   width: 128
+#   height: 128
+#   location: [-1.5, 0.0, 2.0]
+#   rotation: [0.0, 0.0, 0.0]
+# route_plan:
+#   module: navigation.waypoint_plan
+#   steps: 10
+# birdview_label:
+#   module: birdview.chauffeurnet_label
+#   width_in_pixels: 128
+#   pixels_ev_to_bottom: 32
+#   pixels_per_meter: 5.0
+#   history_idx: [-16, -11, -6, -1]
+#   scale_bbox: true
+#   scale_mask_col: 1.0

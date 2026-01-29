@@ -1,0 +1,75 @@
+Task: "JointTrainAgent"
+defaults:
+  - agent: storm
+  - train_envs: lb_data
+  - agent/storm/obs_configs: birdview
+  - _self_
+actors:
+  hero:
+    agent: storm
+    reward:
+      entry_point: reward.valeo_action:ValeoAction
+      kwargs: {}
+    terminal:
+      entry_point: terminal.valeo:Valeo
+      kwargs: 
+        is_timeout: true
+        max_step: 500
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: false
+        no_run_stop: false
+
+      
+ev_id: hero
+carla_sh_path: ~/CARLA_0.9.15/CarlaUE4.sh
+total_timesteps: 1e8
+seed: 3407
+kill_running: true
+dummy: false
+curriculum: false
+no_rendering: false
+remove_final_steps: true
+resume: true
+log_video: false
+log_level: INFO
+env_idx: 0
+port: 50000
+env_name: storm_carla
+
+BasicSettings:
+  Seed: 0
+  ImageSize: ${agent.storm.obs_configs.birdview.width_in_pixels}
+  ReplayBufferOnGPU: false
+
+JointTrainAgent:
+  SampleMaxSteps: 160000
+  BufferMaxLength: 200000
+  BufferWarmUp: 3000
+  NumEnvs: 1
+  BatchSize: 16
+  DemonstrationBatchSize: 4
+  BatchLength: 64
+  ImagineBatchSize: 64
+  ImagineDemonstrationBatchSize: 0
+  ImagineContextLength: 8
+  ImagineBatchLength: 16
+  TrainDynamicsEverySteps: 2
+  TrainAgentEverySteps: 2
+  UseDemonstration: False
+  SaveEverySteps: 5000
+
+Models:
+  WorldModel:
+    InChannels: 3
+    TransformerMaxLength: 64
+    TransformerHiddenDim: 512
+    TransformerNumLayers: 2
+    TransformerNumHeads: 8
+
+  Agent:
+    NumLayers: 2
+    HiddenDim: 512
+    Gamma: 0.985
+    Lambda: 0.95
+    EntropyCoef: 3E-4

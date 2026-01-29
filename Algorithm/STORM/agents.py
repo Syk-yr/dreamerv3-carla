@@ -40,7 +40,7 @@ class ActorCriticAgent(nn.Module):
         self.gamma = gamma
         self.lambd = lambd
         self.entropy_coef = entropy_coef
-        self.use_amp = True
+        self.use_amp = False
         self.tensor_dtype = torch.bfloat16 if self.use_amp else torch.float32
 
         self.symlog_twohot_loss = SymLogTwoHotLoss(255, -20, 20)

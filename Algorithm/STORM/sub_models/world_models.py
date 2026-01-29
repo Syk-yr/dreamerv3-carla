@@ -28,7 +28,7 @@ class EncoderBN(nn.Module):
                 bias=False
             )
         )
-        feature_width = 64//2
+        feature_width = 128//2
         channels = stem_channels
         backbone.append(nn.BatchNorm2d(stem_channels))
         backbone.append(nn.ReLU(inplace=True))
@@ -221,7 +221,7 @@ class WorldModel(nn.Module):
         self.final_feature_width = 4
         self.stoch_dim = 32
         self.stoch_flattened_dim = self.stoch_dim*self.stoch_dim
-        self.use_amp = True
+        self.use_amp = False
         self.tensor_dtype = torch.bfloat16 if self.use_amp else torch.float32
         self.imagine_batch_size = -1
         self.imagine_batch_length = -1
@@ -290,7 +290,8 @@ class WorldModel(nn.Module):
 
     def predict_next(self, last_flattened_sample, action, log_video=True):
         with torch.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=self.use_amp):
-            dist_feat = self.storm_transformer.forward_with_kv_cache(last_flattened_sample, action)
+            # dist_feat = self.storm_transformer.forward_with_kv_cache(last_flattened_sample, action)
+            dist_feat = self.storm_transformer.forward_prefill(last_flattened_sample, action)
             prior_logits = self.dist_head.forward_prior(dist_feat)
 
             # decoding
@@ -338,22 +339,27 @@ class WorldModel(nn.Module):
             self.reward_hat_buffer = torch.zeros(scalar_size, dtype=dtype, device="cuda")
             self.termination_hat_buffer = torch.zeros(scalar_size, dtype=dtype, device="cuda")
 
-    def imagine_data(self, agent: agents.ActorCriticAgent, sample_obs, sample_action,
+    def imagine_data(self, agent: agents.ActorCriticAgent, sample_obs, sample_action,flattened_sample,
                      imagine_batch_size, imagine_batch_length, log_video, logger):
         self.init_imagine_buffer(imagine_batch_size, imagine_batch_length, dtype=self.tensor_dtype)
         obs_hat_list = []
 
         self.storm_transformer.reset_kv_cache_list(imagine_batch_size, dtype=self.tensor_dtype)
         # context
-        context_latent = self.encode_obs(sample_obs)
-        for i in range(sample_obs.shape[1]):  # context_length is sample_obs.shape[1]
-            last_obs_hat, last_reward_hat, last_termination_hat, last_latent, last_dist_feat = self.predict_next(
-                context_latent[:, i:i+1],
-                sample_action[:, i:i+1],
+        context_latent = self.encode_obs(sample_obs) if flattened_sample is None else flattened_sample
+        # for i in range(sample_obs.shape[1]):  # context_length is sample_obs.shape[1]
+        #     last_obs_hat, last_reward_hat, last_termination_hat, last_latent, last_dist_feat = self.predict_next(
+        #         context_latent[:, i:i+1],
+        #         sample_action[:, i:i+1],
+        #         log_video=log_video
+        #     )
+        last_obs_hat, last_reward_hat, last_termination_hat, last_latent, last_dist_feat = self.predict_next(
+                context_latent,
+                sample_action,
                 log_video=log_video
             )
-        self.latent_buffer[:, 0:1] = last_latent
-        self.hidden_buffer[:, 0:1] = last_dist_feat
+        self.latent_buffer[:, 0:1] = last_latent[:,-1:]
+        self.hidden_buffer[:, 0:1] = last_dist_feat[:,-1:]
 
         # imagine
         for i in range(imagine_batch_length):
@@ -423,3 +429,4 @@ class WorldModel(nn.Module):
             logger.log("WorldModel/representation_loss", representation_loss.item())
             logger.log("WorldModel/representation_real_kl_div", representation_real_kl_div.item())
             logger.log("WorldModel/total_loss", total_loss.item())
+        return flattened_sample
