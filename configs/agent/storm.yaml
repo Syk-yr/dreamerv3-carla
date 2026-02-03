@@ -6,5 +6,5 @@ storm:
       kwargs:
         input_states: [control, vel_xy]
         acc_as_action: True
-        discrete: True
+        discrete: False
         only_image: True

@@ -136,9 +136,9 @@ class Valeo(object):
         if done and not c_success:
             terminal_reward = -1.0
         if c_collision  or c_lat_dist or c_lat_angle: # c_run_rl or c_run_stop
-            terminal_reward -= (max(ev_speed,0.5) * np.sum([c_collision , c_lat_dist, c_lat_angle]))* 10
+            terminal_reward -= (max(ev_speed,0.5) * np.sum([c_collision , c_lat_dist, c_lat_angle]))* 30
         elif c_success:
-            terminal_reward += c_success * 10
+            terminal_reward += c_success * 30
 
         # terminal guide
         exploration_suggest = {

@@ -26,8 +26,14 @@ from stable_baselines3.common.utils import set_random_seed
 from omegaconf import DictConfig, OmegaConf
 from envs.carla_gym.utils import config_utils
 import datetime
-import torch
-import gymnasium
+
+def ttc(ttc_1, acc):
+    if ttc_1 > 0.2:
+        import math
+        alpha = 2.0
+        acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
+        acc = min(acc, acc_brake)
+    return acc
 
 def create_env(cfg, if_dummy=False):
     # if cfg.kill_running:
@@ -82,6 +88,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.last_steer = 0
         self.discrete = discrete
         self.only_image = only_image
+        self.use_ttc = True
         
 
         state_spaces = []
@@ -200,14 +207,15 @@ class RlBirdviewWrapper(gym.Wrapper):
         return obs
 
     def step(self, action):
+        ttc_1,other_vehicle = self.env.get_ttc_1() if self.use_ttc else (None, None)
         if isinstance(action, dict):
             action = action['action']
         # action,other_vehicle = self.ttc(action)
-        # action[1] = 0.5 * action[1] / 4 + 0.5 * self.last_steer
-        # self.last_steer = action[1]
+        action[1] = 0.5 * action[1] / 4 + 0.5 * self.last_steer
+        self.last_steer = action[1]
         if self.discrete:
             action = self.process_discrete(action)
-        action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}
+        action_ma = {self._ev_id: self.process_act(action, self._acc_as_action, ttc_1=ttc_1)}
 
         obs_ma, reward_ma, done_ma, info_ma = self.env.step(action_ma)
         self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
@@ -240,14 +248,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._render_dict['action_sigma'] = self.action_sigma
         return self.im_render(self._render_dict)
 
-    def ttc(self,action):
-        ttc_1,other_vehicle = self.env.get_ttc_1()
-        # if ttc_1 > 0.2:
-        #     import math
-        #     alpha = 2.0
-        #     acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
-        #     action[0] = min(action[0], acc_brake)
-        return action,other_vehicle
+
 
     @staticmethod
     def im_render(render_dict):
@@ -314,11 +315,12 @@ class RlBirdviewWrapper(gym.Wrapper):
         return obs_dict
 
     @staticmethod
-    def process_act(action, acc_as_action, train=True):
+    def process_act(action, acc_as_action, train=True, ttc_1=None):
         if not train:
             action = action[0]
         if acc_as_action:
             acc, steer = action.astype(np.float32)
+            acc = ttc(ttc_1, acc) if ttc_1 is not None else acc
             if acc >= 0.0:
                 throttle = acc
                 brake = 0.0

@@ -50,9 +50,9 @@ class ValeoAction(object):
         r_action = 0.0
         # 动作奖励：惩罚转向变化过大，鼓励平稳驾驶
         if abs(action[-1] - self._last_action[-1]) > 0.01:
-            r_action = -1.667*abs(action[-1] - self._last_action[-1])
+            r_action = -5*abs(action[-1] - self._last_action[-1])
         if abs(action[0] - self._last_action[0]) > 0.01:
-            r_action = -abs(action[0] - self._last_action[0])/3.0
+            r_action = -abs(action[0] - self._last_action[0])
             
         self._last_action = action
 
@@ -99,7 +99,7 @@ class ValeoAction(object):
         # 取所有期望速度的最小值作为最终期望速度
         desired_speed = min(self._maxium_speed, desired_spd_veh, desired_spd_ped, desired_spd_rl, desired_spd_stop)
         if ev_speed_long < 0.1 and desired_speed > 5.0 and hazard_vehicle_loc is None:
-            r_speed = -3
+            r_speed = -9
         else:
             # compute the wpt line direction
             yaw_radius = np.deg2rad(wp_transform.rotation.yaw)
@@ -118,9 +118,9 @@ class ValeoAction(object):
             # compute the speed reward
             speed_parallel = np.dot(vel_vec, waypoint_direction)
             speed_perpendicular = np.abs(np.dot(vel_vec, perp_direction))
-            r_speed = 0.167 * (desired_speed - np.abs(speed_parallel - desired_speed) - 2 * min(speed_perpendicular, 0.5))
+            r_speed = 0.5 * (desired_speed - np.abs(speed_parallel - desired_speed) - 2 * min(speed_perpendicular, 0.5))
         if ev_speed_long > (self._maxium_speed -0.6):
-            r_speed -= (ev_speed_long - (self._maxium_speed -0.6))
+            r_speed -= 3*(ev_speed_long - (self._maxium_speed -0.6))
 
         # # 速度奖励：鼓励实际速度接近期望速度
         # if ev_speed_long > desired_speed:
@@ -137,7 +137,7 @@ class ValeoAction(object):
         wp_unit_forward = wp_transform.rotation.get_forward_vector()
         np_wp_unit_right = np.array([-wp_unit_forward.y, wp_unit_forward.x], dtype=np.float32)
         lateral_distance = np.abs(np.dot(np_wp_unit_right, np_d_vec))      
-        r_position = -(lateral_distance - 0.1) if lateral_distance > 0.1 else 0.0
+        r_position = -3*(lateral_distance - 0.1) if lateral_distance > 0.1 else 0.0
         # loc = wp_transform.location
         # loc.z += 2.0
         # ev_loc = ev_head_transform.location
@@ -149,10 +149,10 @@ class ValeoAction(object):
         angle_difference = np.deg2rad(np.abs(trans_utils.cast_angle(
             ev_transform.rotation.yaw - wp_transform.rotation.yaw)))
         # r_rotation = -1.0 * (angle_difference / np.pi)
-        r_rotation = -(angle_difference - 0.1) if angle_difference > 0.1 else 0.0
+        r_rotation = -3*(angle_difference - 0.1) if angle_difference > 0.1 else 0.0
 
         
-        r_driving = ego_info['route_completion']['distance_traveled']
+        r_driving = ego_info['route_completion']['distance_traveled']*3
         # 总奖励 = 速度奖励 + 位置奖励 + 朝向奖励 + 终止奖励 + 动作奖励
         reward = r_speed + r_position + r_rotation + terminal_reward + r_action + r_driving
 

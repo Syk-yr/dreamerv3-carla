@@ -8,9 +8,10 @@ from sub_models.attention_blocks import PositionalEncoding1D, AttentionBlock, At
 
 
 class StochasticTransformer(nn.Module):
-    def __init__(self, stoch_dim, action_dim, feat_dim, num_layers, num_heads, max_length, dropout):
+    def __init__(self, stoch_dim, action_dim, feat_dim, num_layers, num_heads, max_length, dropout,if_dis=True):
         super().__init__()
         self.action_dim = action_dim
+        self.if_dis = if_dis
 
         # mix image_embedding and action
         self.stem = nn.Sequential(
@@ -29,7 +30,8 @@ class StochasticTransformer(nn.Module):
         self.head = nn.Linear(feat_dim, stoch_dim)
 
     def forward(self, samples, action, mask):
-        action = F.one_hot(action.long(), self.action_dim).float()
+        if self.if_dis:
+            action = F.one_hot(action.long(), self.action_dim).float()
         feats = self.stem(torch.cat([samples, action], dim=-1))
         feats = self.position_encoding(feats)
         feats = self.layer_norm(feats)
@@ -42,10 +44,11 @@ class StochasticTransformer(nn.Module):
 
 
 class StochasticTransformerKVCache(nn.Module):
-    def __init__(self, stoch_dim, action_dim, feat_dim, num_layers, num_heads, max_length, dropout):
+    def __init__(self, stoch_dim, action_dim, feat_dim, num_layers, num_heads, max_length, dropout,if_dis=True):
         super().__init__()
         self.action_dim = action_dim
         self.feat_dim = feat_dim
+        self.if_dis = if_dis
 
         # mix image_embedding and action
         self.stem = nn.Sequential(
@@ -65,7 +68,8 @@ class StochasticTransformerKVCache(nn.Module):
         '''
         Normal forward pass
         '''
-        action = F.one_hot(action.long(), self.action_dim).float()
+        if self.if_dis:
+            action = F.one_hot(action.long(), self.action_dim).float()
         feats = self.stem(torch.cat([samples, action], dim=-1))
         feats = self.position_encoding(feats)
         feats = self.layer_norm(feats)
@@ -89,8 +93,8 @@ class StochasticTransformerKVCache(nn.Module):
         '''
         assert samples.shape[1] == 1
         mask = get_vector_mask(self.kv_cache_list[0].shape[1]+1, samples.device)
-
-        action = F.one_hot(action.long(), self.action_dim).float()
+        if self.if_dis:
+            action = F.one_hot(action.long(), self.action_dim).float()
         feats = self.stem(torch.cat([samples, action], dim=-1))
         feats = self.position_encoding.forward_with_position(feats, position=self.kv_cache_list[0].shape[1])
         feats = self.layer_norm(feats)
@@ -117,7 +121,8 @@ class StochasticTransformerKVCache(nn.Module):
         mask = get_subsequent_mask_with_batch_length(seq_len, samples.device)
 
         # 2. Embedding 处理
-        action = F.one_hot(action.long(), self.action_dim).float()
+        if self.if_dis:
+            action = F.one_hot(action.long(), self.action_dim).float()
         # 拼接 latent 和 action
         feats = self.stem(torch.cat([samples, action], dim=-1))
         

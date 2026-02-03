@@ -3,10 +3,9 @@ import os
 import numpy as np
 import random
 from tensorboardX import SummaryWriter
-from einops import repeat
-from contextlib import contextmanager
-import time
-import yacs
+import io
+import collections
+import pathlib
 from yacs.config import CfgNode as CN
 
 
@@ -21,6 +20,140 @@ def seed_np_torch(seed=20010105):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
+    directory = pathlib.Path(directory).expanduser()
+    episodes = collections.OrderedDict()
+    idx = 0
+    for filename in sorted(directory.glob("*.npz")):
+        try:
+            with filename.open("rb") as f:
+                episode = np.load(f, allow_pickle=allow_pickle)
+                episode = {k: episode[k] for k in episode.keys()}
+        except Exception as e:
+            print(f"Could not load episode: {e}")
+            continue
+        episodes[str(filename)] = episode
+        idx += 1
+        if num_episodes is not None and idx >= num_episodes:
+            break
+    return episodes
+
+def save_episodes(directory, episodes, is_eval=False):
+    directory = pathlib.Path(directory).expanduser()
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, episode in episodes.items():
+        length = len(episode["reward"])
+        filename = directory / f"{filename}-{length}.npz"
+        with io.BytesIO() as f1:
+            np.savez_compressed(f1, **episode)
+            f1.seek(0)
+            with filename.open("wb") as f2:
+                f2.write(f1.read())
+        if is_eval:
+            # 保存 episode['image'] 为 mp4 视频
+            import cv2
+            images = episode.get("image")
+            if images is not None and len(images) > 0:
+                # 假设图像格式为 (T, H, W, C) 或 (T, H, W)
+                imgs = np.array(images)
+                if imgs.ndim == 4:
+                    h, w = imgs.shape[1], imgs.shape[2]
+                elif imgs.ndim == 3:
+                    h, w = imgs.shape[1], imgs.shape[2]
+                    imgs = imgs[..., None]
+                else:
+                    raise ValueError("episode['image'] shape not supported: %s" % (imgs.shape,))
+
+                # 如果像素值是0~1则做归一化
+                if imgs.max() <= 1.1:
+                    imgs = (imgs * 255).astype(np.uint8)
+                else:
+                    imgs = imgs.astype(np.uint8)
+                # 若为灰度，转为BGR
+                if imgs.shape[-1] == 1:
+                    imgs = np.repeat(imgs, 3, axis=-1)
+                # Choose fps (e.g., 20)
+                fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+                out_path = directory / f"{filename.stem}.mp4"
+                video = cv2.VideoWriter(str(out_path), fourcc, 30, (w, h))
+                for frame in imgs:
+                    video.write(frame[..., ::-1])  # cv2 uses BGR
+                video.release()
+    return True
+
+def add_to_cache(cache, id, transition):
+    if id not in cache:
+        cache[id] = dict()
+        for key, val in transition.items():
+            cache[id][key] = [convert(val)]
+    else:
+        for key, val in transition.items():
+            if key not in cache[id]:
+                # fill missing data(action, etc.) at second time
+                cache[id][key] = [(convert(val) if not isinstance(val,dict) else val)]
+            else:
+                cache[id][key].append(convert(val) if not isinstance(val,dict) else val)
+
+def save_step(results,cache):
+    env_id = 0
+    o, r, d, info, a = results
+    for env_id in range(len(a)):
+        obs = {'image':o[env_id]}
+        transition = obs.copy()
+        transition["action"] = a[env_id]
+        transition["reward"] = r[env_id]
+        transition["done"] = d[env_id]
+        if d[env_id]:
+            transition["info"] = info[env_id]
+        add_to_cache(cache, env_id, transition)
+
+
+def load_episodes(directory, limit=None, reverse=True):
+    directory = pathlib.Path(directory).expanduser()
+    episodes = collections.OrderedDict()
+    total = 0
+    if reverse:
+        for filename in reversed(sorted(directory.glob("*.npz"))):
+            try:
+                with filename.open("rb") as f:
+                    episode = np.load(f)
+                    episode = {k: episode[k] for k in episode.keys()}
+            except Exception as e:
+                print(f"Could not load episode: {e}")
+                continue
+            # extract only filename without extension
+            episodes[str(os.path.splitext(os.path.basename(filename))[0])] = episode
+            total += len(episode["reward"]) - 1
+            if limit and total >= limit:
+                break
+    else:
+        for filename in sorted(directory.glob("*.npz")):
+            try:
+                with filename.open("rb") as f:
+                    episode = np.load(f)
+                    episode = {k: episode[k] for k in episode.keys()}
+            except Exception as e:
+                print(f"Could not load episode: {e}")
+                continue
+            episodes[str(filename)] = episode
+            total += len(episode["reward"]) - 1
+            if limit and total >= limit:
+                break
+    return episodes
+    
+def convert(value, precision=32):
+    value = np.array(value)
+    if np.issubdtype(value.dtype, np.floating):
+        dtype = {16: np.float16, 32: np.float32, 64: np.float64}[precision]
+    elif np.issubdtype(value.dtype, np.signedinteger):
+        dtype = {16: np.int16, 32: np.int32, 64: np.int64}[precision]
+    elif np.issubdtype(value.dtype, np.uint8):
+        dtype = np.uint8
+    elif np.issubdtype(value.dtype, bool):
+        dtype = bool
+    else:
+        raise NotImplementedError(value.dtype)
+    return value.astype(dtype)
 
 class Logger():
     def __init__(self, path) -> None:

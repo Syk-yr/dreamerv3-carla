@@ -1,29 +1,13 @@
-import gymnasium
-import argparse
-from tensorboardX import SummaryWriter
 import cv2
 import numpy as np
-from einops import rearrange
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from collections import deque
-from tqdm import tqdm
-import copy
-import colorama
-import random
-import json
-import shutil
-import pickle
-import os
-
-from utils import seed_np_torch, Logger, load_config
-from replay_buffer import ReplayBuffer
-import env_wrapper
+import hydra
+from envs.gym_carla_discrete import create_env
+from utils import seed_np_torch,load_episodes,save_step,save_episodes
 import agents
-from sub_models.functions_losses import symexp
-from sub_models.world_models import WorldModel, MSELoss
-
+from sub_models.world_models import WorldModel
+import hydra
+from omegaconf import DictConfig
 
 def process_visualize(img):
     img = img.astype('uint8')
@@ -32,125 +16,98 @@ def process_visualize(img):
     return img
 
 
-def build_single_env(env_name, image_size):
-    env = gymnasium.make(env_name, full_action_space=False, render_mode="rgb_array", frameskip=1)
-    env = env_wrapper.MaxLast2FrameSkipWrapper(env, skip=4)
-    env = gymnasium.wrappers.ResizeObservation(env, shape=image_size)
-    return env
-
-
-def build_vec_env(env_name, image_size, num_envs):
-    # lambda pitfall refs to: https://python.plainenglish.io/python-pitfalls-with-variable-capture-dcfc113f39b7
-    def lambda_generator(env_name, image_size):
-        return lambda: build_single_env(env_name, image_size)
-    env_fns = []
-    env_fns = [lambda_generator(env_name, image_size) for i in range(num_envs)]
-    vec_env = gymnasium.vector.AsyncVectorEnv(env_fns=env_fns)
-    return vec_env
-
-
-def eval_episodes(num_episode, env_name, max_steps, num_envs, image_size,
+def eval_episodes(env, num_episode,save_path,
                   world_model: WorldModel, agent: agents.ActorCriticAgent):
     world_model.eval()
     agent.eval()
-    vec_env = build_vec_env(env_name, image_size, num_envs=num_envs)
-    print("Current env: " + colorama.Fore.YELLOW + f"{env_name}" + colorama.Style.RESET_ALL)
+    num_envs = env.num_envs
     sum_reward = np.zeros(num_envs)
-    current_obs, current_info = vec_env.reset()
-    context_obs = deque(maxlen=16)
-    context_action = deque(maxlen=16)
-
-    final_rewards = []
-    # for total_steps in tqdm(range(max_steps//num_envs)):
+    current_obs = env.reset()
+    current_obs = current_obs['image']
+    _, h, w, c = current_obs.shape
+    context_len = 16
+    obs_buffer = torch.zeros((num_envs, context_len, c, h, w), device='cuda') # 假设 shape
+    action_buffer = torch.zeros((num_envs, context_len, env.action_space.shape[-1]), device='cuda')
+    img = (torch.Tensor(current_obs).cuda() / 255.0).permute(0, 3, 1, 2)
+    for i in range(context_len):
+        obs_buffer[:, i] = img
+    episode = 0
+    steps = np.zeros(num_envs)
+    cache = load_episodes(save_path, limit=1)
     while True:
         # sample part >>>
         with torch.no_grad():
-            if len(context_action) == 0:
-                action = vec_env.action_space.sample()
-            else:
-                context_latent = world_model.encode_obs(torch.cat(list(context_obs), dim=1))
-                model_context_action = np.stack(list(context_action), axis=1)
-                model_context_action = torch.Tensor(model_context_action).cuda()
-                prior_flattened_sample, last_dist_feat = world_model.calc_last_dist_feat(context_latent, model_context_action)
+                context_latent = world_model.encode_obs(obs_buffer) # [B, 16, D]
+                prior_flattened_sample, last_dist_feat = world_model.calc_last_dist_feat(
+                    context_latent, action_buffer
+                )
                 action = agent.sample_as_env_action(
                     torch.cat([prior_flattened_sample, last_dist_feat], dim=-1),
                     greedy=False
                 )
-
-        context_obs.append(rearrange(torch.Tensor(current_obs).cuda(), "B H W C -> B 1 C H W")/255)
-        context_action.append(action)
-
-        obs, reward, done, truncated, info = vec_env.step(action)
-        # cv2.imshow("current_obs", process_visualize(obs[0]))
-        # cv2.waitKey(10)
-
-        done_flag = np.logical_or(done, truncated)
-        if done_flag.any():
-            for i in range(num_envs):
-                if done_flag[i]:
-                    final_rewards.append(sum_reward[i])
-                    sum_reward[i] = 0
-                    if len(final_rewards) == num_episode:
-                        print("Mean reward: " + colorama.Fore.YELLOW + f"{np.mean(final_rewards)}" + colorama.Style.RESET_ALL)
-                        return np.mean(final_rewards)
-
-        # update current_obs, current_info and sum_reward
+        next_obs, reward, done, info = env.step(action)
+        save_step((current_obs,reward, done, info, action),cache)
+        obs_buffer = torch.roll(obs_buffer, shifts=-1, dims=1)
+        action_buffer = torch.roll(action_buffer, shifts=-1, dims=1)
+        next_obs_tensor = (torch.Tensor(next_obs['image']).cuda() / 255.0).permute(0, 3, 1, 2)
+        obs_buffer[:, -1] = next_obs_tensor
+        action_buffer[:, -1] = torch.Tensor(action).cuda() # 假设 action 是 numpy
+        steps += 1 
         sum_reward += reward
-        current_obs = obs
-        current_info = info
+        current_obs = next_obs['image']
+        if done.any():
+            for env_id in range(num_envs):
+                if done[env_id]:
+                    episode += 1
+                    save_episodes(save_path, {episode: cache[env_id]})
+                    if episode == num_episode:
+                        return
+                    obs_buffer[env_id] = next_obs_tensor[env_id].unsqueeze(0).repeat(context_len, 1, 1, 1)
+                    action_buffer[env_id] = 0 # 动作重置为 0
+                    print(f'eps: {episode}; ep step: {steps[env_id]};  ep reward: {sum_reward[env_id]}')
+                    sum_reward[env_id] = 0
+                    steps[env_id] = 0
+                    cache[env_id] = {}
         # <<< sample part
 
 
-if __name__ == "__main__":
-    # ignore warnings
+@hydra.main(config_path='/home/syk/workspace/dreamerv3-torch/configs', config_name='train_storm.yaml')
+def main(cfg: DictConfig):
     import warnings
     warnings.filterwarnings('ignore')
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
 
-    # parse arguments
-    parser = argparse.ArgumentParser()
-    parser.add_argument("-config_path", type=str, required=True)
-    parser.add_argument("-env_name", type=str, required=True)
-    parser.add_argument("-run_name", type=str, required=True)
-    args = parser.parse_args()
-    conf = load_config(args.config_path)
-    print(colorama.Fore.RED + str(args) + colorama.Style.RESET_ALL)
-    # print(colorama.Fore.RED + str(conf) + colorama.Style.RESET_ALL)
-
     # set seed
-    seed_np_torch(seed=conf.BasicSettings.Seed)
+    seed_np_torch(seed=cfg.BasicSettings.Seed)
 
     # build and load model/agent
     import train
-    dummy_env = build_single_env(args.env_name, conf.BasicSettings.ImageSize)
-    action_dim = dummy_env.action_space.n
-    world_model = train.build_world_model(conf, action_dim)
-    agent = train.build_agent(conf, action_dim)
-    root_path = f"ckpt/{args.run_name}"
+    env = create_env(cfg,if_dummy=True)
+    if_dis = cfg.if_dis
+    if if_dis:
+        action_dim = env.action_space.n 
+    else:
+        action_dim = env.action_space.shape[-1]
+    world_model = train.build_world_model(cfg, action_dim,if_dis)
+    agent = train.build_agent(cfg, action_dim)
+    root_path = cfg.log_path +'/' + cfg.env_name
 
-    import glob
-    pathes = glob.glob(f"{root_path}/world_model_*.pth")
-    steps = [int(path.split("_")[-1].split(".")[0]) for path in pathes]
-    steps.sort()
-    steps = steps[-1:]
-    print(steps)
     results = []
-    for step in tqdm(steps):
-        world_model.load_state_dict(torch.load(f"{root_path}/world_model_{step}.pth"))
-        agent.load_state_dict(torch.load(f"{root_path}/agent_{step}.pth"))
-        # # eval
-        episode_avg_return = eval_episodes(
-            num_episode=20,
-            env_name=args.env_name,
-            num_envs=5,
-            max_steps=conf.JointTrainAgent.SampleMaxSteps,
-            image_size=conf.BasicSettings.ImageSize,
-            world_model=world_model,
-            agent=agent
-        )
-        results.append([step, episode_avg_return])
-    with open(f"eval_result/{args.run_name}.csv", "w") as fout:
-        fout.write("step, episode_avg_return\n")
-        for step, episode_avg_return in results:
-            fout.write(f"{step},{episode_avg_return}\n")
+    
+    world_model.load_state_dict(torch.load(f"{root_path}/ckpt/world_model_{cfg.model_step}.pth"))
+    agent.load_state_dict(torch.load(f"{root_path}/ckpt/agent_{cfg.model_step}.pth"))
+    # # eval
+    eval_episodes(
+        env=env,
+        num_episode=500,
+        save_path = f"{root_path}/eval",
+        world_model=world_model,
+        agent=agent
+    )
+
+
+
+if __name__ == "__main__":
+    # ignore warnings
+    main()

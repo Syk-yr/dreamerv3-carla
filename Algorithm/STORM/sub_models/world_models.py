@@ -1,10 +1,9 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.distributions import OneHotCategorical, Normal
-from einops import rearrange, repeat, reduce
+from torch.distributions import OneHotCategorical
+from einops import rearrange, reduce
 from einops.layers.torch import Rearrange
-from torch.cuda.amp import autocast
 
 from sub_models.functions_losses import SymLogTwoHotLoss
 from sub_models.attention_blocks import get_subsequent_mask_with_batch_length, get_subsequent_mask
@@ -215,7 +214,7 @@ class CategoricalKLDivLossWithFreeBits(nn.Module):
 
 class WorldModel(nn.Module):
     def __init__(self, in_channels, action_dim,
-                 transformer_max_length, transformer_hidden_dim, transformer_num_layers, transformer_num_heads):
+                 transformer_max_length, transformer_hidden_dim, transformer_num_layers, transformer_num_heads,if_dis=True):
         super().__init__()
         self.transformer_hidden_dim = transformer_hidden_dim
         self.final_feature_width = 4
@@ -225,7 +224,8 @@ class WorldModel(nn.Module):
         self.tensor_dtype = torch.bfloat16 if self.use_amp else torch.float32
         self.imagine_batch_size = -1
         self.imagine_batch_length = -1
-
+        self.if_dis = if_dis
+        self.action_dim = action_dim
         self.encoder = EncoderBN(
             in_channels=in_channels,
             stem_channels=32,
@@ -238,7 +238,8 @@ class WorldModel(nn.Module):
             num_layers=transformer_num_layers,
             num_heads=transformer_num_heads,
             max_length=transformer_max_length,
-            dropout=0.1
+            dropout=0.1,
+            if_dis=if_dis,
         )
         self.dist_head = DistHead(
             image_feat_dim=self.encoder.last_channels*self.final_feature_width*self.final_feature_width,
@@ -288,25 +289,19 @@ class WorldModel(nn.Module):
             prior_flattened_sample = self.flatten_sample(prior_sample)
         return prior_flattened_sample, last_dist_feat
 
-    def predict_next(self, last_flattened_sample, action, log_video=True):
+    def predict_next_dist_feat(self, last_flattened_sample, action, log_video=True):
         with torch.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=self.use_amp):
-            # dist_feat = self.storm_transformer.forward_with_kv_cache(last_flattened_sample, action)
-            dist_feat = self.storm_transformer.forward_prefill(last_flattened_sample, action)
+            if last_flattened_sample.shape[1] == 1:
+                dist_feat = self.storm_transformer.forward_with_kv_cache(last_flattened_sample, action)
+            else:
+                dist_feat = self.storm_transformer.forward_prefill(last_flattened_sample, action)
             prior_logits = self.dist_head.forward_prior(dist_feat)
 
             # decoding
             prior_sample = self.stright_throught_gradient(prior_logits, sample_mode="random_sample")
             prior_flattened_sample = self.flatten_sample(prior_sample)
-            if log_video:
-                obs_hat = self.image_decoder(prior_flattened_sample)
-            else:
-                obs_hat = None
-            reward_hat = self.reward_decoder(dist_feat)
-            reward_hat = self.symlog_twohot_loss_func.decode(reward_hat)
-            termination_hat = self.termination_decoder(dist_feat)
-            termination_hat = termination_hat > 0
 
-        return obs_hat, reward_hat, termination_hat, prior_flattened_sample, dist_feat
+        return prior_flattened_sample, dist_feat
 
     def stright_throught_gradient(self, logits, sample_mode="random_sample"):
         dist = OneHotCategorical(logits=logits)
@@ -332,10 +327,14 @@ class WorldModel(nn.Module):
             self.imagine_batch_length = imagine_batch_length
             latent_size = (imagine_batch_size, imagine_batch_length+1, self.stoch_flattened_dim)
             hidden_size = (imagine_batch_size, imagine_batch_length+1, self.transformer_hidden_dim)
-            scalar_size = (imagine_batch_size, imagine_batch_length)
+            scalar_size = (imagine_batch_size, imagine_batch_length+1)
+            if self.if_dis:
+                action_size = (imagine_batch_size, imagine_batch_length)
+            else:
+                action_size = (imagine_batch_size, imagine_batch_length,self.action_dim)
             self.latent_buffer = torch.zeros(latent_size, dtype=dtype, device="cuda")
             self.hidden_buffer = torch.zeros(hidden_size, dtype=dtype, device="cuda")
-            self.action_buffer = torch.zeros(scalar_size, dtype=dtype, device="cuda")
+            self.action_buffer = torch.zeros(action_size, dtype=dtype, device="cuda")
             self.reward_hat_buffer = torch.zeros(scalar_size, dtype=dtype, device="cuda")
             self.termination_hat_buffer = torch.zeros(scalar_size, dtype=dtype, device="cuda")
 
@@ -347,13 +346,7 @@ class WorldModel(nn.Module):
         self.storm_transformer.reset_kv_cache_list(imagine_batch_size, dtype=self.tensor_dtype)
         # context
         context_latent = self.encode_obs(sample_obs) if flattened_sample is None else flattened_sample
-        # for i in range(sample_obs.shape[1]):  # context_length is sample_obs.shape[1]
-        #     last_obs_hat, last_reward_hat, last_termination_hat, last_latent, last_dist_feat = self.predict_next(
-        #         context_latent[:, i:i+1],
-        #         sample_action[:, i:i+1],
-        #         log_video=log_video
-        #     )
-        last_obs_hat, last_reward_hat, last_termination_hat, last_latent, last_dist_feat = self.predict_next(
+        last_latent, last_dist_feat = self.predict_next_dist_feat(
                 context_latent,
                 sample_action,
                 log_video=log_video
@@ -366,17 +359,17 @@ class WorldModel(nn.Module):
             action = agent.sample(torch.cat([self.latent_buffer[:, i:i+1], self.hidden_buffer[:, i:i+1]], dim=-1))
             self.action_buffer[:, i:i+1] = action
 
-            last_obs_hat, last_reward_hat, last_termination_hat, last_latent, last_dist_feat = self.predict_next(
+            last_latent, last_dist_feat = self.predict_next_dist_feat(
                 self.latent_buffer[:, i:i+1], self.action_buffer[:, i:i+1], log_video=log_video)
 
             self.latent_buffer[:, i+1:i+2] = last_latent
             self.hidden_buffer[:, i+1:i+2] = last_dist_feat
-            self.reward_hat_buffer[:, i:i+1] = last_reward_hat
-            self.termination_hat_buffer[:, i:i+1] = last_termination_hat
-            if log_video:
-                obs_hat_list.append(last_obs_hat[::imagine_batch_size//16])  # uniform sample vec_env
+        
 
+        last_obs_hat, self.reward_hat_buffer,self.termination_hat_buffer = self.predict_next(
+                                self.latent_buffer, self.hidden_buffer,log_video=log_video)
         if log_video:
+            obs_hat_list.append(last_obs_hat[::imagine_batch_size//16])  # uniform sample vec_env
             logger.log("Imagine/predict_video", torch.clamp(torch.cat(obs_hat_list, dim=1), 0, 1).cpu().float().detach().numpy())
 
         return torch.cat([self.latent_buffer, self.hidden_buffer], dim=-1), self.action_buffer, self.reward_hat_buffer, self.termination_hat_buffer
@@ -430,3 +423,16 @@ class WorldModel(nn.Module):
             logger.log("WorldModel/representation_real_kl_div", representation_real_kl_div.item())
             logger.log("WorldModel/total_loss", total_loss.item())
         return flattened_sample
+
+    def predict_next(self, latent_buffer, hidden_buffer, log_video=True):
+        with torch.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=self.use_amp):
+            if log_video:
+                obs_hat = self.image_decoder(latent_buffer)
+            else:
+                obs_hat = None
+            reward_hat = self.reward_decoder(hidden_buffer)
+            reward_hat = self.symlog_twohot_loss_func.decode(reward_hat)
+            termination_hat = self.termination_decoder(hidden_buffer)
+            termination_hat = (termination_hat > 0).float() 
+
+        return obs_hat, reward_hat, termination_hat

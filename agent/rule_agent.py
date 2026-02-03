@@ -302,13 +302,21 @@ class RuleAgentv2:
         self.n_acc = len(self.discrete_acc)     # 5
 
     def agent(self,):
-        action = torch.tensor(self.rule.get_control(self.env), dtype=torch.float32).reshape(1, -1)
-        logprob = self.random_actor.log_prob(action)
+        actions = []
+        logprobs = []
+        for i in range(self.env.num_envs):
+            action = torch.tensor(self.rule.get_control(self.env.envs[i]), dtype=torch.float32).reshape(1, -1)
+            logprob = self.random_actor.log_prob(action)
+            if self.discrete:
+                action = self.continuous_to_discrete(action)
+                actions.append(action.cpu().detach().numpy())
+            else:
+                action[0,1] *= 8
+                actions.append(action.cpu().detach().numpy())
+            logprobs.append(logprob.cpu().detach().numpy())
         if self.discrete:
-            action = self.continuous_to_discrete(action)
-            return np.array([action],dtype=np.int32), logprob.cpu().detach().numpy()
-        # action[0,1] *= 8
-        return action.cpu().detach().numpy(),logprob.cpu().detach().numpy()
+            return np.array(actions),np.array(logprobs)
+        return np.array(actions).reshape(self.env.num_envs,-1),np.array(logprobs)
     
     def continuous_to_discrete(self, continuous_act):
         """
