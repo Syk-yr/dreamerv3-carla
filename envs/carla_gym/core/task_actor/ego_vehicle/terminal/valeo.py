@@ -182,9 +182,20 @@ class Valeo(object):
             f'latd:{int(c_lat_dist)}, {lat_dist:.2f}/{thresh_lat_dist:.2f}',
             f"[{exploration_suggest['n_steps']} {exploration_suggest['suggest']}]"
         ]
+        end_info = {'c_blocked': c_blocked, 
+                    'c_route_deviation': c_route_deviation, 
+                    'c_collision': c_collision, 
+                    'timeout': timeout, 
+                    'c_vehicle_stuck': c_vehicle_stuck, 
+                    'c_lat_dist': c_lat_dist, 
+                    'c_lat_angle': c_lat_angle, 
+                    'c_success': c_success
+            }
         terminal_debug = {
             'exploration_suggest': exploration_suggest,
             'debug_texts': debug_texts,
-            'success': c_success or timeout
+            'success': c_success or timeout,
+            'end_info': end_info,
+
         }
         return done, timeout, terminal_reward, terminal_debug

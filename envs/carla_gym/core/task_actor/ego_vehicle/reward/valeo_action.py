@@ -154,7 +154,7 @@ class ValeoAction(object):
         
         r_driving = ego_info['route_completion']['distance_traveled']*3
         # 总奖励 = 速度奖励 + 位置奖励 + 朝向奖励 + 终止奖励 + 动作奖励
-        reward = r_speed + r_position + r_rotation + terminal_reward + r_action + r_driving
+        reward = (r_speed + r_position + r_rotation + terminal_reward + r_action + r_driving) / 3.0
 
         # 以下为调试信息
         if hazard_vehicle_loc is None:
