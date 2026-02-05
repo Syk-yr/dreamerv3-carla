@@ -133,19 +133,92 @@ def mlp(in_dim, mlp_dims, out_dim, act=None, dropout=0.):
 	mlp.append(NormedLinear(dims[-2], dims[-1], act=act) if act else nn.Linear(dims[-2], dims[-1]))
 	return nn.Sequential(*mlp)
 
+class XtMaCNN(nn.Module):
+	'''
+	Inspired by https://github.com/xtma/pytorch_car_caring
+	'''
 
-def conv(in_shape, num_channels, act=None):
+	def __init__(self, observation_space, features_dim=256, states_neurons=[256]):
+		super().__init__()
+		self.features_dim = features_dim
+
+		self.cnn = nn.Sequential(
+				nn.Conv2d(3, 16, kernel_size=7, stride=2), # 61
+				nn.ReLU(),
+				nn.Conv2d(16, 32, kernel_size=5, stride=2), # 29
+				nn.ReLU(),
+				nn.Conv2d(32, 64, kernel_size=5, stride=2), # 13
+				nn.ReLU(),
+				nn.Conv2d(64, 128, kernel_size=3, stride=2), # 6
+				nn.ReLU(),
+				nn.Conv2d(128, 256, kernel_size=3, stride=2), # 2
+				nn.ReLU(),
+				nn.Flatten(),
+			)
+		# Compute shape by doing one forward pass
+		with torch.no_grad():
+			n_flatten = 1024
+
+		self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
+									nn.Linear(512, features_dim), nn.ReLU())
+
+		states_neurons = [observation_space['state'][0]] + states_neurons
+		self.state_linear = []
+		for i in range(len(states_neurons)-1):
+			self.state_linear.append(nn.Linear(states_neurons[i], states_neurons[i+1]))
+			self.state_linear.append(nn.ReLU())
+		self.state_linear = nn.Sequential(*self.state_linear)
+
+		self.apply(self._weights_init)
+
+	@staticmethod
+	def _weights_init(m):
+		if isinstance(m, nn.Conv2d):
+			nn.init.xavier_uniform_(m.weight, gain=nn.init.calculate_gain('relu'))
+			nn.init.constant_(m.bias, 0.1)
+
+	def forward(self, obs):
+		image = obs['image'].clone()
+		state = obs['state'].clone()
+
+		if image.ndim == 3:
+			h,w,c = image.shape
+			state = state.unsqueeze(0)
+			image = image.unsqueeze(0)
+		elif image.ndim == 5:
+			l,b,h,w,c = image.shape
+			state = state.reshape(-1, state.shape[2])
+			image = image.reshape(-1, h, w, c)
+		x = self.cnn(image.permute(0,3,1,2))  # to NCHW
+		latent_state = self.state_linear(state)
+		x = torch.cat((x, latent_state), dim=1)
+		x = self.linear(x)
+		if obs['image'].ndim == 5:
+			x = x.reshape(l, b, -1)
+		return x
+
+def conv(act=None):
 	"""
 	Basic convolutional encoder for TD-MPC2 with raw image observations.
 	4 layers of convolution with ReLU activations, followed by a linear layer.
 	"""
-	assert in_shape[-1] == 128 # assumes image observations to be 128x128
+	# assert in_shape[-1] == 128 # assumes image observations to be 128x128
 	layers = [
-		ShiftAug(), PixelPreprocess(),
-		nn.Conv2d(in_shape[0], num_channels, 7, stride=2), nn.ReLU(inplace=False),
-		nn.Conv2d(num_channels, num_channels*2, 7, stride=2), nn.ReLU(inplace=False),
-		nn.Conv2d(num_channels*2, num_channels*4, 5, stride=2), nn.ReLU(inplace=False),
-		nn.Conv2d(num_channels*4, num_channels*4, 5, stride=2), nn.Flatten()]
+		# ShiftAug(), 
+		PixelPreprocess(),
+		nn.Conv2d(3, 16, kernel_size=7, stride=2), # 61
+		nn.ReLU(),
+		nn.Conv2d(16, 32, kernel_size=5, stride=2), # 29
+		nn.ReLU(),
+		nn.Conv2d(32, 64, kernel_size=5, stride=2), # 13
+		nn.ReLU(),
+		nn.Conv2d(64, 128, kernel_size=3, stride=2), # 6
+		nn.ReLU(),
+		nn.Conv2d(128, 256, kernel_size=3, stride=2), # 2
+		nn.ReLU(), nn.Flatten(),
+		nn.Linear(1024, 512), nn.ReLU(),
+		nn.Linear(512, 512), nn.ReLU(),
+		]
 	if act:
 		layers.append(act)
 	return nn.Sequential(*layers)
@@ -155,14 +228,18 @@ def enc(cfg, out={}):
 	"""
 	Returns a dictionary of encoders for each observation in the dict.
 	"""
-	for k in cfg.obs_shape.keys():
-		if k == 'state':
-			out[k] = mlp(cfg.obs_shape[k][0] + cfg.task_dim, max(cfg.num_enc_layers-1, 1)*[cfg.enc_dim], cfg.latent_dim, act=SimNorm(cfg))
-		elif k == 'image':
-			out[k] = conv(cfg.obs_shape[k], cfg.num_channels, act=SimNorm(cfg))
-		else:
-			raise NotImplementedError(f"Encoder for observation type {k} not implemented.")
-	return nn.ModuleDict(out)
+	if len(cfg.obs_shape.keys()) > 1 and 'image' in cfg.obs_shape.keys():
+		return XtMaCNN(cfg.obs_shape, features_dim=cfg.latent_dim, states_neurons=[256,256])
+	else:
+		for k in cfg.obs_shape.keys():
+			if k == 'state':
+				out[k] = mlp(cfg.obs_shape[k][0] + cfg.task_dim, max(cfg.num_enc_layers-1, 1)*[cfg.enc_dim], cfg.latent_dim, act=SimNorm(cfg))
+			elif k == 'image':
+				out[k] = conv()
+			else:
+				raise NotImplementedError(f"Encoder for observation type {k} not implemented.")
+		return nn.ModuleDict(out)
+	
 
 
 def api_model_conversion(target_state_dict, source_state_dict):

@@ -25,7 +25,7 @@ carla_sh_path: ~/CARLA_0.9.15/CarlaUE4.sh
 total_timesteps: 1e8
 seed: 3407
 kill_running: true
-dummy: false
+dummy: true
 curriculum: false
 no_rendering: false
 remove_final_steps: true

@@ -19,17 +19,17 @@ class XtMaCNN(nn.Module):
         n_input_channels = observation_space['image'].shape[0]
 
         self.cnn = nn.Sequential(
-            nn.Conv2d(n_input_channels, 8, kernel_size=5, stride=2),
+            nn.Conv2d(n_input_channels, 8, kernel_size=5, stride=2), # 94
             nn.ReLU(),
-            nn.Conv2d(8, 16, kernel_size=5, stride=2),
+            nn.Conv2d(8, 16, kernel_size=5, stride=2), # 45
             nn.ReLU(),
-            nn.Conv2d(16, 32, kernel_size=5, stride=2),
+            nn.Conv2d(16, 32, kernel_size=5, stride=2), # 21
             nn.ReLU(),
-            nn.Conv2d(32, 64, kernel_size=3, stride=2),
+            nn.Conv2d(32, 64, kernel_size=3, stride=2), # 10
             nn.ReLU(),
-            nn.Conv2d(64, 128, kernel_size=3, stride=2),
+            nn.Conv2d(64, 128, kernel_size=3, stride=2), # 4
             nn.ReLU(),
-            nn.Conv2d(128, 256, kernel_size=3, stride=1),
+            nn.Conv2d(128, 256, kernel_size=3, stride=1), # 2
             nn.ReLU(),
             nn.Flatten(),
         )

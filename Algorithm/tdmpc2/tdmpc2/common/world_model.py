@@ -108,15 +108,27 @@ class WorldModel(nn.Module):
 		"""
 		if self.cfg.multitask:
 			obs = self.task_emb(obs, task)
-		if self.cfg.obs == 'image':
-			obs = torch.tensor(obs['image'] / 255.0,device=self.device, dtype=torch.float32)
-			if len(obs.shape) == 3:
-				return self._encoder[self.cfg.obs](obs.unsqueeze(0))
-			elif len(obs.shape) == 5:
-				return torch.stack([self._encoder[self.cfg.obs](o) for o in obs])
-			elif len(obs.shape) == 4:
-				return self._encoder[self.cfg.obs](obs)
-
+		if len(self.cfg.obs_shape.keys()) > 1 and 'image' in self.cfg.obs_shape.keys():
+			for k in self.cfg.obs_shape.keys():
+				if k == 'image':
+					obs[k] = torch.tensor(obs[k] / 255.0, device=self.device, dtype=torch.float32)
+				else:
+					obs[k] = torch.tensor(obs[k], device=self.device, dtype=torch.float32)
+			return self._encoder(obs)
+		elif 'image' in obs:
+			x = torch.as_tensor(obs['image'], device=self.device, dtype=torch.float32)
+			input_shape = x.shape
+			ndim = x.ndim
+			if ndim == 3:  # Single image: (H, W, C)
+				x = x.unsqueeze(0)  # -> (1, H, W, C)
+			elif ndim == 5:  # Sequence batch: (L, B, H, W, C)
+				x = x.flatten(0, 1)
+			x = x.permute(0, 3, 1, 2)
+			features = self._encoder['image'](x)
+			if ndim == 5:
+				features = features.view(input_shape[0], input_shape[1], -1)
+			return features
+		
 	def next(self, z, a, task):
 		"""
 		Predicts the next latent state given the current latent state and action.

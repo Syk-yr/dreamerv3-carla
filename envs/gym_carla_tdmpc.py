@@ -30,8 +30,8 @@ import datetime
 
 def create_env(cfg, if_dummy=False):
     cfg = OmegaConf.create(cfg)
-    if cfg.kill_running:
-        server_utils.kill_carla()
+    # if cfg.kill_running:
+    #     server_utils.kill_carla()
     agent_name = cfg.actors[cfg.ev_id].agent
     OmegaConf.save(config=cfg.agent[agent_name], f='config_agent.yaml')
     cfg_agent = OmegaConf.load('config_agent.yaml')
@@ -104,7 +104,7 @@ class RlBirdviewWrapper(gym.Wrapper):
             image_obs = env.observation_space[self._ev_id]['birdview']['rendered']
 
         env.observation_space = gym.spaces.Dict({
-            # {'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
+            'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
              'image':  image_obs
             })# env.observation_space[self._ev_id]['birdview']['masks']})
 
@@ -280,15 +280,15 @@ class RlBirdviewWrapper(gym.Wrapper):
 
         state = np.concatenate(state_list)
         if masks:
-            birdview = obs['birdview']['masks']
+            birdview = obs['birdview']['masks'].astype(np.uint8)
         else:
-            birdview = obs['birdview']['rendered']
+            birdview = obs['birdview']['rendered'].astype(np.uint8)
 
         if not train:
             birdview = np.expand_dims(birdview, 0)
             state = np.expand_dims(state, 0)
         obs_dict = {
-            # 'state': state.astype(np.float32),
+            'state': state.astype(np.float32),
             'image': birdview,
         }
         return obs_dict

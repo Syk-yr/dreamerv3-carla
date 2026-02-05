@@ -56,8 +56,9 @@ def train(cfg: dict):
 	print(colored('Work dir:', 'yellow', attrs=['bold']), cfg.work_dir)
 
 	trainer_cls = OfflineTrainer if cfg.multitask else OnlineTrainer
-	tdmpc = TDMPC2(cfg)
+	
 	env = create_env(cfg)
+	tdmpc = TDMPC2(cfg)
 	trainer = trainer_cls(
 		cfg=cfg,
 		env=env,

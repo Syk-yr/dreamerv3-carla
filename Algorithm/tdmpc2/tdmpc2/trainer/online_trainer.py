@@ -111,7 +111,7 @@ class OnlineTrainer(Trainer):
 		while self._step <= 3000:
 			train_metrics = self.run_episode(train_metrics)
 
-		num_updates = 600
+		num_updates = 100
 		print("Pretraining agent on seed data...")
 		for _ in range(num_updates):
 			_train_metrics = self.agent.update(self.buffer)

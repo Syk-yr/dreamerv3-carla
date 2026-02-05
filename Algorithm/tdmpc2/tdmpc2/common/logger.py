@@ -7,8 +7,6 @@ import numpy as np
 import pandas as pd
 from termcolor import colored
 
-from common import TASK_SET
-
 
 CONSOLE_FORMAT = [
 	("iteration", "I", "int"),
@@ -201,15 +199,15 @@ class Logger:
 			if '+' not in k:
 				continue
 			task = k.split('+')[1]
-			if task in TASK_SET['mt30'] and k.startswith('episode_reward'): # DMControl
-				dmcontrol_reward.append(v)
-				print(colored(f'  {task:<22}\tR: {v:.01f}', 'yellow'))
-			elif task in TASK_SET['mt80'] and task not in TASK_SET['mt30']: # Meta-World
-				if k.startswith('episode_reward'):
-					metaworld_reward.append(v)
-				elif k.startswith('episode_success'):
-					metaworld_success.append(v)
-					print(colored(f'  {task:<22}\tS: {v:.02f}', 'yellow'))
+			# if task in TASK_SET['mt30'] and k.startswith('episode_reward'): # DMControl
+			# 	dmcontrol_reward.append(v)
+			# 	print(colored(f'  {task:<22}\tR: {v:.01f}', 'yellow'))
+			# elif task in TASK_SET['mt80'] and task not in TASK_SET['mt30']: # Meta-World
+			# 	if k.startswith('episode_reward'):
+			# 		metaworld_reward.append(v)
+			# 	elif k.startswith('episode_success'):
+			# 		metaworld_success.append(v)
+			# 		print(colored(f'  {task:<22}\tS: {v:.02f}', 'yellow'))
 		dmcontrol_reward = np.nanmean(dmcontrol_reward)
 		d['episode_reward+avg_dmcontrol'] = dmcontrol_reward
 		print(colored(f'  {"dmcontrol":<22}\tR: {dmcontrol_reward:.01f}', 'yellow', attrs=['bold']))
