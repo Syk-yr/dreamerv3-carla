@@ -13,21 +13,21 @@ import argparse
 import json
 import sys
 import os
-
+from omegaconf import DictConfig
 # 添加项目根目录到Python路径
 project_root = "/home/vci/dreamerv3-carla"
 sys.path.insert(0, project_root)
 
-from DSAC.utils.initialization import create_alg,create_buffer
-from DSAC.training.evaluator_v2 import create_evaluator
-from DSAC.training.off_sampler_v2 import create_sampler
-from DSAC.training.trainer import create_trainer
-from DSAC.utils.init_args import init_args
-from DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
+from Algorithm.DSAC.utils.initialization import create_alg,create_buffer
+from Algorithm.DSAC.training.evaluator_v2 import create_evaluator
+from Algorithm.DSAC.training.off_sampler_v2 import create_sampler
+from Algorithm.DSAC.training.trainer import create_trainer
+from Algorithm.DSAC.utils.init_args import init_args
+from Algorithm.DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
 from envs.gym_carla_rlbirdview import create_env
 import hydra
-@hydra.main(config_path='../../configs', config_name='train_dreamer')
-def main(carla_cfg):
+@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_dreamer')
+def main(carla_cfg:DictConfig):
     # tp = "type_3"
     # # # # port = 2000
     # alg = "DSAC_V2"
@@ -139,15 +139,16 @@ def main(carla_cfg):
     # Max size of reply buffer
     parser.add_argument("--buffer_max_size", type=int, default=100000)
     # Batch size of replay samples from buffer
-    parser.add_argument("--replay_batch_size", type=int, default=512)
+    parser.add_argument("--replay_batch_size", type=int, default=1024)
     # Period of sampling
-    parser.add_argument("--sample_interval", type=int, default=64)
+    parser.add_argument("--sample_interval", type=int, default=1)
 
     ################################################
     # 5. Parameters for sampler
     parser.add_argument("--sampler_name", type=str, default="off_sampler", help="Options: on_sampler/off_sampler")
     # Batch size of sampler for buffer store
-    parser.add_argument("--sample_batch_size", type=int, default=128)
+    parser.add_argument("--sample_batch_size", type=int, default=2)
+    parser.add_argument("--batch_size_per_sampler", type=int, default=3000)
     # Add noise to action for better exploration
     parser.add_argument("--noise_params", type=dict, default=None)
 

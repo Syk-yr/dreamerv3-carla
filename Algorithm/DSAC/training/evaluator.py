@@ -1,8 +1,8 @@
 import numpy as np
 import torch
 
-from DSAC.utils.initialization import create_env
-from DSAC.utils.common_utils import set_seed
+from Algorithm.DSAC.utils.initialization import create_env
+from Algorithm.DSAC.utils.common_utils import set_seed
 
 import os
 import datetime

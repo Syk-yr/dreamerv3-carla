@@ -9,9 +9,9 @@ from torch.distributions import Normal
 from torch.optim import Adam
 
 from typing import Dict
-from DSAC.utils.tensorboard_setup import tb_tags
-from DSAC.utils.initialization import create_apprfunc
-from DSAC.utils.common_utils import get_apprfunc_dict
+from Algorithm.DSAC.utils.tensorboard_setup import tb_tags
+from Algorithm.DSAC.utils.initialization import create_apprfunc
+from Algorithm.DSAC.utils.common_utils import get_apprfunc_dict
 
 
 

@@ -24,13 +24,6 @@ def init_args(env, **args):
     else:
         args["use_gpu"] = False
 
-    args["batch_size_per_sampler"] = args["sample_batch_size"]
-
-    # observation dimension
-    # if len(env.observation_space.shape) == 1:
-    #     args["obsv_dim"] = env.observation_space.shape[0]
-    # else:
-    #     args["obsv_dim"] = env.observation_space.shape
     args["obsv_dim"] ={'image':env.observation_space['image'].shape,'state':env.observation_space['state'].shape}
     # Convert from HWC (height, width, channels) to CHW (channels, height, width) for CNN
     if (

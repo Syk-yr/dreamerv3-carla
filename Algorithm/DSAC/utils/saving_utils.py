@@ -3,6 +3,10 @@ import numpy as np
 import h5py
 import logging
 import cv2
+import pathlib
+import collections
+import os
+import io
 import copy
 
 log = logging.getLogger(__name__)
@@ -205,3 +209,89 @@ class DataWriter():
             hf = None
         self._data_list.clear()
         return valid
+
+def convert(value, precision=32):
+    value = np.array(value)
+    if np.issubdtype(value.dtype, np.floating):
+        dtype = {16: np.float16, 32: np.float32, 64: np.float64}[precision]
+    elif np.issubdtype(value.dtype, np.signedinteger):
+        dtype = {16: np.int16, 32: np.int32, 64: np.int64}[precision]
+    elif np.issubdtype(value.dtype, np.uint8):
+        dtype = np.uint8
+    elif np.issubdtype(value.dtype, bool):
+        dtype = bool
+    else:
+        raise NotImplementedError(value.dtype)
+    return value.astype(dtype)
+
+def add_to_cache(cache, id, transition):
+    if id not in cache:
+        cache[id] = dict()
+        for key, val in transition.items():
+            cache[id][key] = [val if isinstance(val, dict) else convert(val)]
+    else:
+        for key, val in transition.items():
+            if key not in cache[id]:
+                # fill missing data(action, etc.) at second time
+                cache[id][key] = [val if isinstance(val, dict) else convert(val)]
+            else:
+                cache[id][key].append(convert(val))
+
+def load_episodes(directory, limit=None, reverse=True):
+    directory = pathlib.Path(directory).expanduser()
+    episodes = collections.OrderedDict()
+    total = 0
+    if reverse:
+        for filename in reversed(sorted(directory.glob("*.npz"))):
+            try:
+                with filename.open("rb") as f:
+                    episode = np.load(f)
+                    episode = {k: episode[k] for k in episode.keys()}
+            except Exception as e:
+                print(f"Could not load episode: {e}")
+                continue
+            # extract only filename without extension
+            episodes[str(os.path.splitext(os.path.basename(filename))[0])] = episode
+            total += len(episode["reward"]) - 1
+            if limit and total >= limit:
+                break
+    else:
+        for filename in sorted(directory.glob("*.npz")):
+            try:
+                with filename.open("rb") as f:
+                    episode = np.load(f)
+                    episode = {k: episode[k] for k in episode.keys()}
+            except Exception as e:
+                print(f"Could not load episode: {e}")
+                continue
+            episodes[str(filename)] = episode
+            total += len(episode["reward"]) - 1
+            if limit and total >= limit:
+                break
+    return episodes
+
+def save_episodes(directory, episodes):
+    directory = pathlib.Path(directory).expanduser()
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, episode in episodes.items():
+        length = len(episode["reward"])
+        filename = directory / f"{filename}-{length}.npz"
+        with io.BytesIO() as f1:
+            np.savez_compressed(f1, **episode)
+            f1.seek(0)
+            with filename.open("wb") as f2:
+                f2.write(f1.read())
+    return True
+
+def save_step(results,cache):
+    env_id = 0
+    o, r, d, info, a = results
+    for env_id in range(len(a)):
+        obs = {'image':o['image'][env_id],'state':o['state'][env_id]}
+        transition = obs.copy()
+        transition["actions"] = a[env_id]
+        transition["reward"] = r[env_id]
+        transition["done"] = d[env_id]
+        if d[env_id]:
+            transition["done_info"] = info[env_id]
+        add_to_cache(cache, env_id, transition)

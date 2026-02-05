@@ -2,12 +2,12 @@ import argparse
 import os
 #import numpy as np
 
-from DSAC.utils.initialization import create_alg,create_buffer,create_env
-from DSAC.training.evaluator import create_evaluator
-from DSAC.training.off_sampler import create_sampler
-from DSAC.training.trainer import create_trainer
-from DSAC.utils.init_args import init_args
-from DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
+from Algorithm.DSAC.utils.initialization import create_alg,create_buffer,create_env
+from Algorithm.DSAC.training.evaluator import create_evaluator
+from Algorithm.DSAC.training.off_sampler import create_sampler
+from Algorithm.DSAC.training.trainer import create_trainer
+from Algorithm.DSAC.utils.init_args import init_args
+from Algorithm.DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
 import hydra
 
 os.environ["OMP_NUM_THREADS"] = "4"

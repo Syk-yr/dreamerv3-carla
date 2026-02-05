@@ -1,7 +1,7 @@
 import numpy as np
 import sys
 import torch
-from DSAC.utils.common_utils import set_seed
+from Algorithm.DSAC.utils.common_utils import set_seed
 
 __all__ = ["ReplayBufferV3"]
 
@@ -29,12 +29,12 @@ class ReplayBufferV3:
             "image2": np.zeros(
                 (self.max_size, 128,128,3), dtype=np.uint8
             ),
-            # "state": np.zeros(
-            #     (self.max_size, 6), dtype=np.float32
-            # ),
-            # "state2": np.zeros(
-            #     (self.max_size, 6), dtype=np.float32
-            # ),
+            "state": np.zeros(
+                (self.max_size, 6), dtype=np.float32
+            ),
+            "state2": np.zeros(
+                (self.max_size, 6), dtype=np.float32
+            ),
             "act": np.zeros(
                 combined_shape(self.max_size, self.act_dim), dtype=np.float32
             ),
@@ -64,9 +64,9 @@ class ReplayBufferV3:
     def store(
         self,
         image: np.ndarray,
-        # state: np.ndarray,
+        state: np.ndarray,
         next_image: np.ndarray,
-        # next_state: np.ndarray,
+        next_state: np.ndarray,
         # info: dict,
         act: np.ndarray,
         rew: float,
@@ -75,9 +75,9 @@ class ReplayBufferV3:
         # next_info: dict,
     ):
         self.buf["image"][self.ptr] = image
-        # self.buf["state"][self.ptr] = state
+        self.buf["state"][self.ptr] = state
         self.buf["image2"][self.ptr] = next_image
-        # self.buf["state2"][self.ptr] = next_state
+        self.buf["state2"][self.ptr] = next_state
         self.buf["act"][self.ptr] = act
         self.buf["rew"][self.ptr] = rew
         self.buf["done"][self.ptr] = done

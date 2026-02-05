@@ -7,8 +7,8 @@ import numpy as np
 import warnings
 import torch
 import torch.nn as nn
-from DSAC.utils.common_utils import get_activation_func
-from DSAC.utils.act_distribution_cls import Action_Distribution
+from Algorithm.DSAC.utils.common_utils import get_activation_func
+from Algorithm.DSAC.utils.act_distribution_cls import Action_Distribution
 
 
 # Define MLP function

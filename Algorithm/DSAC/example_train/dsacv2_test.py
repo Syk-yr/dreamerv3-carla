@@ -18,15 +18,15 @@ import os
 project_root = "/home/vci/dreamerv3-carla"
 sys.path.insert(0, project_root)
 
-from DSAC.utils.initialization import create_alg,create_buffer
-from DSAC.training.evaluator_v2 import create_evaluator
-from DSAC.training.off_sampler_v2 import create_sampler
-from DSAC.training.trainer import create_trainer
-from DSAC.utils.init_args import init_args
-from DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
+from Algorithm.DSAC.utils.initialization import create_alg,create_buffer
+from Algorithm.DSAC.training.evaluator_v2 import create_evaluator
+from Algorithm.DSAC.training.off_sampler_v2 import create_sampler
+from Algorithm.DSAC.training.trainer import create_trainer
+from Algorithm.DSAC.utils.init_args import init_args
+from Algorithm.DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
 from envs.gym_carla_rlbirdview import create_env
 import hydra
-@hydra.main(config_path='../../configs', config_name='train_dreamer')
+@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_dreamer')
 def main(carla_cfg):
     # tp = "type_3"
     # # # # port = 2000
@@ -127,7 +127,7 @@ def main(carla_cfg):
     parser.add_argument(
         "--ini_network_dir",
         type=str,
-        default="/home/vci/dreamerv3-carla/DSAC/results/DSAC_V22_carla/260107-012206/apprfunc/apprfunc_75000.pkl",
+        default="/home/vci/dreamerv3-carla/Algorithm/DSAC/results/dsac_v22/apprfunc/apprfunc_170000.pkl",
     )
 
     # 4.1. Parameters for off_serial_trainer
@@ -160,7 +160,7 @@ def main(carla_cfg):
 
     ################################################
     # 7. Data savings
-    parser.add_argument("--save_folder", type=str, default=None)
+    parser.add_argument("--save_folder", type=str, default="/home/vci/dreamerv3-carla/Algorithm/DSAC/results/dsac_v22")
     # Save value/policy every N updates
     parser.add_argument("--apprfunc_save_interval", type=int, default=5000)
     # Save key info every N updates

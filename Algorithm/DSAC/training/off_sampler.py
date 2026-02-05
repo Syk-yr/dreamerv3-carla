@@ -3,10 +3,10 @@ import time
 import numpy as np
 import torch
 
-from DSAC.utils.initialization import create_env
-from DSAC.utils.common_utils import set_seed
-from DSAC.utils.explore_noise import GaussNoise, EpsilonGreedy
-from DSAC.utils.tensorboard_setup import tb_tags
+from Algorithm.DSAC.utils.initialization import create_env
+from Algorithm.DSAC.utils.common_utils import set_seed
+from Algorithm.DSAC.utils.explore_noise import GaussNoise, EpsilonGreedy
+from Algorithm.DSAC.utils.tensorboard_setup import tb_tags
 
 
 class OffSampler:

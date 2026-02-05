@@ -23,8 +23,8 @@ __all__ = [
 import torch
 import warnings
 import torch.nn as nn
-from DSAC.utils.common_utils import get_activation_func
-from DSAC.utils.act_distribution_cls import Action_Distribution
+from Algorithm.DSAC.utils.common_utils import get_activation_func
+from Algorithm.DSAC.utils.act_distribution_cls import Action_Distribution
 import numpy as np
 
 def CNN(kernel_sizes, channels, strides, activation, input_channel):
@@ -61,10 +61,77 @@ def MLP(sizes, activation, output_activation=nn.Identity):
         layers += [nn.Linear(sizes[j], sizes[j + 1]), act()]
     return nn.Sequential(*layers)
 
+class XtMaCNN(nn.Module):
+    '''
+    Inspired by https://github.com/xtma/pytorch_car_caring
+    '''
+
+    def __init__(self, features_dim=512, states_neurons=[256,256]):
+        super().__init__()
+        self.features_dim = features_dim
+
+        self.cnn = nn.Sequential(
+                nn.Conv2d(3, 16, kernel_size=7, stride=2), # 61
+                nn.ReLU(),
+                nn.Conv2d(16, 32, kernel_size=5, stride=2), # 29
+                nn.ReLU(),
+                nn.Conv2d(32, 64, kernel_size=5, stride=2), # 13
+                nn.ReLU(),
+                nn.Conv2d(64, 128, kernel_size=3, stride=2), # 6
+                nn.ReLU(),
+                nn.Conv2d(128, 256, kernel_size=3, stride=2), # 2
+                nn.ReLU(),
+                nn.Flatten(),
+            )
+        # Compute shape by doing one forward pass
+        with torch.no_grad():
+            n_flatten = 1024
+
+        self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
+                                    nn.Linear(512, features_dim), nn.ReLU())
+
+        states_neurons = [6] + states_neurons
+        self.state_linear = []
+        for i in range(len(states_neurons)-1):
+            self.state_linear.append(nn.Linear(states_neurons[i], states_neurons[i+1]))
+            self.state_linear.append(nn.ReLU())
+        self.state_linear = nn.Sequential(*self.state_linear)
+
+        self.apply(self._weights_init)
+
+    @staticmethod
+    def _weights_init(m):
+        if isinstance(m, nn.Conv2d):
+            nn.init.xavier_uniform_(m.weight, gain=nn.init.calculate_gain('relu'))
+            nn.init.constant_(m.bias, 0.1)
+
+    def forward(self, image, state):
+        if isinstance(state, np.ndarray):
+            image = torch.from_numpy(image.astype("float32") / 255.0).to(self.linear[0].weight.device)
+            state = torch.from_numpy(state.astype("float32")).to(self.linear[0].weight.device)
+        else:
+            image = (image.to(torch.float32) / 255.0).to(self.linear[0].weight.device)
+            state = (state).to(self.linear[0].weight.device)
+        if image.ndim == 3:
+            h,w,c = image.shape
+            state = state.unsqueeze(0)
+            image = image.unsqueeze(0)
+        elif image.ndim == 5:
+            l,b,h,w,c = image.shape
+            state = state.reshape(-1, state.shape[2])
+            image = image.reshape(-1, h, w, c)
+        x = self.cnn(image.permute(0,3,1,2))  # to NCHW
+        latent_state = self.state_linear(state)
+        x = torch.cat((x, latent_state), dim=1)
+        x = self.linear(x)
+        if image.ndim == 5:
+            x = x.reshape(l, b, -1)
+        return x
+    
 class Feature(nn.Module):
     def __init__(self):
         super(Feature, self).__init__()
-        self.no_state = True
+        self.state = False
         self.cnn = nn.Sequential(
                 nn.Conv2d(3, 8, kernel_size=4, stride=2),
                 nn.ReLU(),
@@ -82,7 +149,7 @@ class Feature(nn.Module):
             )
         with torch.no_grad():
             n_flatten = 1024 # self.cnn(th.as_tensor(observation_space['birdview'].sample()[None]).float()).shape[1]
-        if not self.no_state:
+        if self.state:
             states_neurons=[256,256]
             self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
                                     nn.Linear(512, 256), nn.ReLU())
@@ -109,7 +176,7 @@ class Feature(nn.Module):
         if image.dtype != torch.float32:
             image = image.float() / 255.0
         x = self.cnn(image.permute(0,3,1,2))
-        if self.no_state:
+        if not self.state:
             feature = self.linear(x)
             return feature
         latent_state = self.state_linear(state)
@@ -317,9 +384,10 @@ class StochaPolicy(nn.Module, Action_Distribution):
             self.mean = nn.Sequential(nn.Linear(256, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
             self.log_std = nn.Sequential(nn.Linear(256, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
         elif conv_type == "type_4":
-            self.mlp = nn.Sequential(nn.Linear(256, 256), nn.ReLU(),nn.Linear(256,256),nn.ReLU())
-            self.mean = nn.Sequential(nn.Linear(256, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
-            self.log_std = nn.Sequential(nn.Linear(256, act_dim))
+            feature_dim = 256
+            self.mlp = nn.Sequential(nn.Linear(512, feature_dim), nn.ReLU(),nn.Linear(feature_dim,feature_dim),nn.ReLU())
+            self.mean = nn.Sequential(nn.Linear(feature_dim, act_dim), nn.Softplus(beta=1.0, threshold=20.0))
+            self.log_std = nn.Sequential(nn.Linear(feature_dim, act_dim))
         else:
             raise NotImplementedError
     @staticmethod
@@ -600,9 +668,12 @@ class ActionValueDistri(nn.Module):
             self.mean = nn.Sequential(nn.Linear(256, 1))
             self.log_std = nn.Sequential(nn.Linear(256, 1), nn.Softplus(beta=1.0, threshold=20.0))
         elif conv_type == "type_4":
-            self.mlp = nn.Sequential(nn.Linear(256 + act_dim, 256), nn.ReLU(),nn.Linear(256,256),nn.ReLU())
-            self.mean = nn.Sequential(nn.Linear(256, 1))
-            self.log_std = nn.Sequential(nn.Linear(256, 1))
+            feature_dim = 256
+            self.mlp = nn.Sequential(nn.Linear(512 + act_dim, feature_dim), 
+                                     nn.ReLU(),
+                                     nn.Linear(feature_dim,feature_dim),nn.ReLU())
+            self.mean = nn.Sequential(nn.Linear(feature_dim, 1))
+            self.log_std = nn.Sequential(nn.Linear(feature_dim, 1))
         else:
             raise NotImplementedError
     @staticmethod

@@ -10,10 +10,10 @@ from torch.nn.functional import huber_loss
 from torch.optim import Adam
 
 from typing import Dict
-from DSAC.utils.tensorboard_setup import tb_tags
-from DSAC.utils.initialization import create_apprfunc
-from DSAC.utils.common_utils import get_apprfunc_dict
-from DSAC.networks.cnn import Feature
+from Algorithm.DSAC.utils.tensorboard_setup import tb_tags
+from Algorithm.DSAC.utils.initialization import create_apprfunc
+from Algorithm.DSAC.utils.common_utils import get_apprfunc_dict
+from Algorithm.DSAC.networks.cnn import Feature, XtMaCNN
 
 
 class ApproxContainer(torch.nn.Module):
@@ -29,7 +29,8 @@ class ApproxContainer(torch.nn.Module):
         # 创建共享特征网络
         if self.cnn_shared:
             # feature_args = get_apprfunc_dict("feature", kwargs["value_func_type"], **kwargs)
-            self.feature_net: nn.Module = Feature() # create_apprfunc(**feature_args)
+            # self.feature_net: nn.Module = Feature() # create_apprfunc(**feature_args)
+            self.feature_net: nn.Module = XtMaCNN()
             kwargs["feature_net"] = self.feature_net
         else:
             self.feature_net = None
@@ -169,8 +170,7 @@ class DSAC_V22:
 
         # obs = data["obs"]
         image = data["image"]
-        # state = data["state"]
-        state = None
+        state = data["state"] if 'state' in data else None
         feature = None
         if self.networks.cnn_shared:
             feature = self.networks.feature_net(image, state)
@@ -279,13 +279,11 @@ class DSAC_V22:
     def __compute_loss_q(self, data: Dict):
         image,state, act, rew, image2, state2, done = (
             data["image"],
-            # data["state"],
-            None,
+            data["state"],
             data["act"],
             data["rew"],
             data["image2"],
-            # data["state2"],
-            None,
+            data["state2"],
             data["done"],
         )
         feature = data.get("feature") # 获取当前时刻特征
@@ -299,7 +297,7 @@ class DSAC_V22:
             # 此时必须前向传播计算 next feature，因为之前没算过
             # 注意：Target Q 使用的是 target feature net 还是 shared feature net?
             # 通常 shared feature net 没有 target 网络，直接用当前网络编码 next state
-            feature2 = self.networks.feature_net(image = image2, state = state2) 
+            feature2 = self.networks.feature_net(image = image2, state = state2)
             logits_2 = self.networks.policy_target(feature = feature2)
         else:
             logits_2 = self.networks.policy_target(image = image2, state = state2)
@@ -384,8 +382,7 @@ class DSAC_V22:
         new_act, new_log_prob = data["new_act"], data["new_log_prob"]
         feature = data.get("feature")
         feature_for_q = feature.detach() if (feature is not None) else None
-        # state = data["state"]
-        state = None
+        state = data["state"] if 'state' in data else None
         q1, _, _ = self.__q_evaluate(data['image'], state, new_act, self.networks.q1, feature=feature_for_q)
         q2, _, _ = self.__q_evaluate(data['image'], state, new_act, self.networks.q2, feature=feature_for_q)
         loss_policy = (self.__get_alpha() * new_log_prob - torch.min(q1,q2)).mean()

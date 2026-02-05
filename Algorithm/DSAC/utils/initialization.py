@@ -7,7 +7,7 @@ from wrapping_env import wrapping_env
 import hydra
 from envs.carla_gym.utils import config_utils
 from omegaconf import DictConfig, OmegaConf
-from DSAC.utils import server_utils
+from Algorithm.DSAC.utils import server_utils
 from stable_baselines3.common.utils import set_random_seed
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 def create_env(cfg,port=2000):
@@ -47,9 +47,9 @@ def create_alg(**kwargs):
     alg_name = kwargs["algorithm"]
     alg_file_name = alg_name.lower()
     try:
-        # Try importing from DSAC package first
+        # Try importing from Algorithm.DSAC package first
         try:
-            module = importlib.import_module(f"DSAC.{alg_file_name}")
+            module = importlib.import_module(f"ADSAC.{alg_file_name}")
         except ModuleNotFoundError:
             # Fallback: try to add DSAC_v2 directory to path and import directly
             current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -75,7 +75,7 @@ def create_apprfunc(**kwargs):
     apprfunc_name = kwargs["apprfunc"]
     apprfunc_file_name = apprfunc_name.lower()
     try:
-        file = importlib.import_module('DSAC.networks.' + apprfunc_file_name)
+        file = importlib.import_module('Algorithm.DSAC.networks.' + apprfunc_file_name)
     except NotImplementedError:
         raise NotImplementedError("This apprfunc does not exist")
 
@@ -98,7 +98,7 @@ def create_apprfunc(**kwargs):
 def create_buffer(**kwargs):
     buffer_file_name = kwargs["buffer_name"].lower()
     try:
-        module = importlib.import_module("DSAC.training." + buffer_file_name)
+        module = importlib.import_module("Algorithm.DSAC.training." + buffer_file_name)
     except NotImplementedError:
         raise NotImplementedError("This buffer does not exist")
 
