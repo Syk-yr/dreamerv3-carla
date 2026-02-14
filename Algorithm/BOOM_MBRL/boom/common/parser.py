@@ -4,7 +4,7 @@ from pathlib import Path
 import hydra
 from omegaconf import OmegaConf
 
-from Algorithm.Boom.boom.common import MODEL_SIZE, TASK_SET
+from boom.common import MODEL_SIZE, TASK_SET
 
 
 def parse_cfg(cfg: OmegaConf) -> OmegaConf:
@@ -38,6 +38,8 @@ def parse_cfg(cfg: OmegaConf) -> OmegaConf:
     cfg.work_dir = (
         Path(hydra.utils.get_original_cwd())
         / "logs"
+        / cfg.task
+        / str(cfg.seed)
         / cfg.exp_name
     )
     cfg.task_title = cfg.task.replace("-", " ").title()

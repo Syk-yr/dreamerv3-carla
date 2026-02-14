@@ -29,12 +29,13 @@ class OnlineTrainer(Trainer):
     def eval(self):
         ep_rewards, ep_successes = [], []
         for i in range(self.cfg.eval_episodes):
-            obs, done, ep_reward, t = self.env.reset(), False, 0, 0
+            obs, done, ep_reward, t = self.env.reset()[0], False, 0, 0
             if self.cfg.save_video:
                 self.logger.video.init(self.env, enabled=(i == 0))
             while not done:
                 action, _, _ = self.agent.act(obs, t0=(t == 0), eval_mode=True)
-                obs, reward, done, info = self.env.step(action.cpu().numpy())
+                obs, reward, done, truncated, info = self.env.step(action)
+                done = done or truncated
                 ep_reward += reward
                 t += 1
                 if self.cfg.save_video:
@@ -47,10 +48,11 @@ class OnlineTrainer(Trainer):
         if self.cfg.eval_pi:
             ep_rewards_pi, ep_successes_pi = [], []
             for i in range(self.cfg.eval_episodes):
-                obs, done, ep_reward, t = self.env.reset(), False, 0, 0
+                obs, done, ep_reward, t = self.env.reset()[0], False, 0, 0
                 while not done:
                     action, _, _ = self.agent.act(obs, t0=(t == 0), eval_mode=True, use_pi=True)
-                    obs, reward, done, info = self.env.step(action.cpu().numpy())
+                    obs, reward, done, truncated, info = self.env.step(action)
+                    done = done or truncated
                     ep_reward += reward
                     t += 1
                 ep_rewards_pi.append(ep_reward)
@@ -71,16 +73,17 @@ class OnlineTrainer(Trainer):
         device = self.agent.device
 
         for _ in range(n_samples):
-            obs, done, ep_reward, t = self.env.reset(), False, 0, 0
+            obs, done, ep_reward, t = self.env.reset()[0], False, 0, 0
             while not done:
                 action, _, _ = self.agent.act(obs, t0=(t == 0), eval_mode=True, use_pi=True)
-                obs, reward, done, _ = self.env.step(action.cpu().numpy())
+                obs, reward, done, truncated, _ = self.env.step(action)
+                done = done or truncated
                 ep_reward += reward * (self.agent.discount ** t)
                 t += 1
             mc_ep_rewards.append(ep_reward)
 
         for _ in range(n_samples):
-            obs = self.env.reset()
+            obs = self.env.reset()[0]
             action, _, _ = self.agent.act(obs, t0=True, eval_mode=True, use_pi=True)
             task = None
             obs_encoded = self.agent.model.encode(obs.to(device), task)
@@ -94,7 +97,6 @@ class OnlineTrainer(Trainer):
 
     def to_td(self, obs, action=None, mu=None, std=None, reward=None):
         """Creates a TensorDict for a new episode."""
-        obs = {k:np.expand_dims(obs[k],axis=0) for k in obs} if isinstance(obs, dict) else obs.unsqueeze(0).cpu()
         obs = TensorDict(obs, batch_size=(), device="cpu") if isinstance(obs, dict) else obs.unsqueeze(0).cpu()
 
         if action is None:
@@ -111,16 +113,15 @@ class OnlineTrainer(Trainer):
             "action": action.unsqueeze(0),
             "mu": mu.unsqueeze(0),
             "std": std.unsqueeze(0),
-            "reward": torch.tensor(reward,dtype=torch.float32).unsqueeze(0),
+            "reward": reward.unsqueeze(0),
         }, batch_size=(1,))
 
     def train(self):
-        train_metrics, done, eval_next = {}, True, False
-        episode = 0
+        train_metrics, done, eval_next = {}, True, True
 
         while self._step <= self.cfg.steps:
             if self._step % self.cfg.eval_freq == 0:
-                eval_next = False
+                eval_next = True
             if done:
                 if eval_next:
                     eval_metrics = self.eval()
@@ -147,17 +148,18 @@ class OnlineTrainer(Trainer):
                     }, "results")
                     self._ep_idx = self.buffer.add(torch.cat(self._tds))
 
-                obs = self.env.reset()
-                episode += 1
+                obs = self.env.reset()[0]
                 self._tds = [self.to_td(obs)]
 
-            if episode > 15:
+            if self._step > self.cfg.seed_steps:
                 action, mu, std = self.agent.act(obs, t0=(len(self._tds) == 1))
             else:
                 # action, mu, std = self.agent.act(obs, t0=(len(self._tds) == 1))
                 action = self.env.rand_act()
                 mu, std = action.clone(), torch.full_like(action, math.exp(self.cfg.log_std_max))
-            obs, reward, done, info = self.env.step(action.cpu().numpy())
+
+            obs, reward, done, truncated, info = self.env.step(action)
+            done = done or truncated
             self._tds.append(self.to_td(obs, action, mu, std, reward))
             
             if self._step >= self.cfg.seed_steps:

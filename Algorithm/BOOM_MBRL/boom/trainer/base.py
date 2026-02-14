@@ -1,7 +1,7 @@
 class Trainer:
     """Base trainer class."""
 
-    def __init__(self, cfg, env, agent, buffer, logger=None):
+    def __init__(self, cfg, env, agent, buffer, logger):
         self.cfg = cfg
         self.env = env
         self.agent = agent

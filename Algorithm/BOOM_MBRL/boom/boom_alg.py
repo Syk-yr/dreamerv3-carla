@@ -13,7 +13,7 @@ class BOOM:
 	Current implementation supports both state and pixel observations.
 	"""
 
-	def __init__(self, env, cfg, device=None):
+	def __init__(self, cfg, device=None):
 		self.cfg = cfg
 		if device is not None:
 			self.device = device
@@ -22,7 +22,7 @@ class BOOM:
 				self.device = torch.device("cuda")
 			else:
 				self.device = torch.device("cpu")
-		self.model = WorldModel(env, cfg, self.device).to(self.device)
+		self.model = WorldModel(cfg, self.device).to(self.device)
 		self.optim = torch.optim.Adam(
 			[
 				{
@@ -108,7 +108,7 @@ class BOOM:
 		Returns:
 				torch.Tensor: Action to take in the environment.
 		"""
-		# obs = obs.to(self.device, non_blocking=True).unsqueeze(0)
+		obs = obs.to(self.device, non_blocking=True).unsqueeze(0)
 		if task is not None:
 			task = torch.tensor([task], device=self.device)
 		z = self.model.encode(obs, task)
@@ -270,7 +270,7 @@ class BOOM:
 		if self.cfg.action_dim >= 24 and self.cfg.action_dim <= 48:
 			self.lamda = 1/1000
 		else:
-			self.lamda = 1/100
+			self.lamda = 1/50
 		pi_loss = q_loss + (self.cfg.action_dim * self.lamda) * fkl_loss
 		pi_loss.backward()
 		torch.nn.utils.clip_grad_norm_(

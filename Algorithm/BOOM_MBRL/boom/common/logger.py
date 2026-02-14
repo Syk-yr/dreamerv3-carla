@@ -51,6 +51,7 @@ def print_run(cfg):
             prefix + colored(f'{k.capitalize()+":":<15}', color, attrs=attrs),
             _limstr(v),
         )
+
     observations = ", ".join([str(v) for v in cfg.obs_shape.values()])
     kvs = [
         ("task", cfg.task_title),

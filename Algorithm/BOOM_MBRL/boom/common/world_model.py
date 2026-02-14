@@ -11,7 +11,7 @@ class WorldModel(nn.Module):
     Can be used for both single-task and multi-task experiments.
     """
 
-    def __init__(self, env, cfg, device=None):
+    def __init__(self, cfg, device=None):
         super().__init__()
         self.cfg = cfg
         if cfg.multitask:
@@ -19,9 +19,7 @@ class WorldModel(nn.Module):
             self._action_masks = torch.zeros(len(cfg.tasks), cfg.action_dim)
             for i in range(len(cfg.tasks)):
                 self._action_masks[i, : cfg.action_dims[i]] = 1.0
-        obs_space = env.observation_space
-        cfg.action_dim = env.action_space.shape[0]
-        self._encoder = layers.enc(obs_space,cfg)
+        self._encoder = layers.enc(cfg)
         self._dynamics = layers.mlp(
             cfg.latent_dim + cfg.action_dim + cfg.task_dim,
             2 * [cfg.mlp_dim],
@@ -57,14 +55,14 @@ class WorldModel(nn.Module):
         self.log_std_dif = torch.tensor(cfg.log_std_max) - self.log_std_min
 
         # use torch.compile to speed up models
-        # self._encoder = torch.compile(self._encoder)
-        # self._dynamics = torch.compile(self._dynamics)
-        # self._reward = torch.compile(self._reward)
-        # self._pi = torch.compile(self._pi)
-        # self._Qs = torch.compile(self._Qs)
-        # self._target_Qs = torch.compile(self._target_Qs)
-        # self._task_emb = torch.compile(self._task_emb) if cfg.multitask else None
-        self.device = 'cuda'
+        self._encoder = torch.compile(self._encoder['state'])
+        self._dynamics = torch.compile(self._dynamics)
+        self._reward = torch.compile(self._reward)
+        self._pi = torch.compile(self._pi)
+        self._Qs = torch.compile(self._Qs)
+        self._target_Qs = torch.compile(self._target_Qs)
+        self._task_emb = torch.compile(self._task_emb) if cfg.multitask else None
+
     @property
     def total_params(self):
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
@@ -142,33 +140,9 @@ class WorldModel(nn.Module):
         """
         if self.cfg.multitask:
             obs = self.task_emb(obs, task)
-        outputs = []
-        if len(self.cfg.obs_shape.keys()) >= 2:
-            for k in self.cfg.obs_shape.keys():
-                if k == 'image':
-                    obs[k] = torch.tensor(obs[k] / 255.0, device=self.device, dtype=torch.float32)
-                else:
-                    obs[k] = torch.tensor(obs[k], device=self.device, dtype=torch.float32)
-            return self._encoder(obs)
-        else:
-            if 'image' in obs:
-                x = torch.as_tensor(obs['image'], device=self.device, dtype=torch.float32)
-                input_shape = x.shape
-                ndim = x.ndim
-                if ndim == 3:  # Single image: (H, W, C)
-                    x = x.unsqueeze(0)  # -> (1, H, W, C)
-                elif ndim == 5:  # Sequence batch: (L, B, H, W, C)
-                    x = x.flatten(0, 1)
-                x = x.permute(0, 3, 1, 2)
-                features = self._encoder['image'](x)
-                if ndim == 5:
-                    features = features.view(input_shape[0], input_shape[1], -1)
-                return features
-            if 'state' in obs:
-                inputs = torch.tensor(obs['state'],dtype=torch.float32,device=self.device).unsqueeze(0)
-                outputs.append(self._encoder.state(inputs))
-            outputs = torch.cat(outputs, -1)
-            return outputs
+        if self.cfg.obs == "rgb" and obs.ndim == 5:
+            return torch.stack([self._encoder[self.cfg.obs](o) for o in obs])
+        return self._encoder(obs)
 
     def next(self, z, a, task):
         """

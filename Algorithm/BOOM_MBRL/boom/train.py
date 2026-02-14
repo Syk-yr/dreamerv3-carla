@@ -22,13 +22,13 @@ torch.backends.cudnn.allow_tf32 = True
 import hydra
 from termcolor import colored
 
-from Algorithm.Boom.boom.common.parser import parse_cfg
-from Algorithm.Boom.boom.common.seed import set_seed
-from Algorithm.Boom.boom.common.buffer import Buffer
+from Algorithm.BOOM_MBRL.boom.common.parser import parse_cfg
+from Algorithm.BOOM_MBRL.boom.common.seed import set_seed
+from Algorithm.BOOM_MBRL.boom.common.buffer import Buffer
 from envs.gym_carla_rlbirdview import create_env
-from Algorithm.Boom.boom.boom_alg import BOOM
-from Algorithm.Boom.boom.trainer.online_trainer import OnlineTrainer
-from Algorithm.Boom.boom.common.logger import Logger
+from Algorithm.BOOM_MBRL.boom.boom_alg import BOOM
+from Algorithm.BOOM_MBRL.boom.trainer.online_trainer import OnlineTrainer
+from Algorithm.BOOM_MBRL.boom.common.logger import Logger
 
 torch.backends.cudnn.benchmark = True
 import os
@@ -44,7 +44,7 @@ def train(cfg: dict):
     print(colored("Work dir:", "yellow", attrs=["bold"]), cfg.work_dir)
 
     trainer_cls = OnlineTrainer
-    env = create_env(cfg)
+    env = create_env(cfg,if_dummy=True)
     trainer = trainer_cls(
         cfg=cfg,
         env=env,
