@@ -1,6 +1,6 @@
 defaults:
 
-  logdir: '/home/vci/dreamerv3-carla/Algorithm/HRSSM/logs'
+  logdir: '/home/syk/workspace/dreamerv3-torch/Algorithm/HRSSM/logs/carla_3'
   traindir: null
   evaldir: null
   videodir: null
@@ -14,7 +14,7 @@ defaults:
   eval_episode_num: 10
   log_every: 1e4
   reset_every: 0
-  device: 'cuda:1'
+  device: 'cuda:0'
   compile: True
   precision: 32
   debug: False

@@ -258,7 +258,7 @@ def simulate(
                 obs[index] = result
         # step agents
         obs = {k: np.stack([o[k] for o in obs]) for k in obs[0] if "log_" not in k}
-        action, agent_state = agent(obs, done, agent_state)
+        action, agent_state = agent(obs, done, agent_state,training=not is_eval)
         if isinstance(action, dict):
             action = [
                 {k: np.array(action[k][i].detach().cpu()) for k in action}
@@ -267,6 +267,7 @@ def simulate(
         else:
             action = np.array(action)
         assert len(action) == len(envs)
+        action[0]['action'][0],_ = envs[0].ttc(action[0]['action'][0]) if hasattr(envs[0], "ttc") else action[0]['action'][0]
         # step envs
         results = [e.step(a) for e, a in zip(envs, action)]
         results = [r() for r in results]
@@ -291,12 +292,14 @@ def simulate(
             transition["discount"] = info.get("discount", np.array(1 - float(d)))
             transition["success"] = info.get("success", 0.0)
             add_to_cache(cache, env.id, transition)
+            if is_eval and d:
+                cache[envs[0].id]['done_info'] = info
 
         if done.any():
             indices = [index for index, d in enumerate(done) if d]
             # logging for done episode
             for i in indices:
-                # save_episodes(directory, {envs[i].id: cache[envs[i].id]})
+                save_episodes(directory, {envs[i].id: cache[envs[i].id]})
                 length = len(cache[envs[i].id]["reward"]) - 1
                 score = float(np.array(cache[envs[i].id]["reward"]).sum())
                 success = float(np.array(cache[envs[i].id]["success"][-1]))
@@ -395,18 +398,18 @@ def convert(value, precision=32):
     return value.astype(dtype)
 
 
-# def save_episodes(directory, episodes):
-#     directory = pathlib.Path(directory).expanduser()
-#     directory.mkdir(parents=True, exist_ok=True)
-#     for filename, episode in episodes.items():
-#         length = len(episode["reward"])
-#         filename = directory / f"{filename}-{length}.npz"
-#         with io.BytesIO() as f1:
-#             np.savez_compressed(f1, **episode)
-#             f1.seek(0)
-#             with filename.open("wb") as f2:
-#                 f2.write(f1.read())
-#     return True
+def save_episodes(directory, episodes):
+    directory = pathlib.Path(directory).expanduser()
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, episode in episodes.items():
+        length = len(episode["reward"])
+        filename = directory / f"{filename}-{length}.npz"
+        with io.BytesIO() as f1:
+            np.savez_compressed(f1, **episode)
+            f1.seek(0)
+            with filename.open("wb") as f2:
+                f2.write(f1.read())
+    return True
 
 
 def from_generator(generator, batch_size):

@@ -214,7 +214,7 @@ def get_cfg():
     return parser.parse_args(remaining)
 
 
-@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_dreamer.yaml')
+@hydra.main(config_path='/home/syk/workspace/dreamerv3-torch/configs', config_name='train_dreamer.yaml')
 def main(cfg):
     config = get_cfg()
     tools.set_seed_everywhere(config.seed)
@@ -273,17 +273,17 @@ def main(cfg):
         logger.step += prefill * config.action_repeat
         print(f"Logger: ({logger.step} steps).")
 
-        # state = tools.simulate(
-        #     random_agent.random_agent,
-        #     train_envs,
-        #     train_eps,
-        #     config.traindir,
-        #     logger,
-        #     limit=config.dataset_size,
-        #     steps=prefill,
-        # )
-        # logger.step += prefill * config.action_repeat
-        # print(f"Logger: ({logger.step} steps).")
+        state = tools.simulate(
+            random_agent.random_agent,
+            train_envs,
+            train_eps,
+            config.traindir,
+            logger,
+            limit=config.dataset_size,
+            steps=prefill,
+        )
+        logger.step += prefill * config.action_repeat
+        print(f"Logger: ({logger.step} steps).")
 
     print("Simulate agent.")
     train_dataset = make_dataset(train_eps, config)
