@@ -102,8 +102,8 @@ class RlBirdviewWrapper(gym.Wrapper):
         else:
             image_obs = env.observation_space[self._ev_id]['birdview']['rendered']
 
-        env.observation_space = gym.spaces.Dict(
-            {'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
+        env.observation_space = gym.spaces.Dict({
+            # 'state': gym.spaces.Box(low=state_low, high=state_high, dtype=np.float32),
              'image':  image_obs})# env.observation_space[self._ev_id]['birdview']['masks']})
 
         if self._acc_as_action:
@@ -151,7 +151,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         }
         self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
         obs = self.process_obs(obs_ma[self._ev_id], self._input_states, masks=self._masks)
-        obs = self.update_obs(obs, is_first=True, done = False, info = {'step_penalty':0})
+        obs = self.update_obs(obs, is_first=True, done = False, info = {'step_penalty':0},reward=0)
 
         self._render_dict['prev_obs'] = obs
         self._render_dict['prev_im_render'] = obs_ma[self._ev_id]['birdview']['rendered']
@@ -177,11 +177,12 @@ class RlBirdviewWrapper(gym.Wrapper):
         return pid_info
 
     @staticmethod
-    def update_obs(obs, is_first, done, info):
+    def update_obs(obs, is_first, done, info,reward=None):
         obs["is_first"] = is_first
         obs["is_last"] = bool(done)
         obs["collision"] = info['step_penalty']
         obs["is_terminal"] = bool(done)
+        obs['reward'] = reward
         return obs
 
     def step(self, action):
@@ -198,7 +199,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         reward = reward_ma[self._ev_id]
         done = done_ma[self._ev_id]
         info = info_ma[self._ev_id]
-        obs = self.update_obs(obs, is_first=False, done = done, info = info)
+        obs = self.update_obs(obs, is_first=False, done = done, info = info,reward=reward)
 
         self._render_dict = {
             'timestamp': self.env.timestamp,
@@ -286,7 +287,7 @@ class RlBirdviewWrapper(gym.Wrapper):
             birdview = np.expand_dims(birdview, 0)
             state = np.expand_dims(state, 0)
         obs_dict = {
-            'state': state.astype(np.float32),
+            # 'state': state.astype(np.float32),
             'image': birdview,
         }
         return obs_dict
