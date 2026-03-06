@@ -1,6 +1,6 @@
 defaults:
 
-  logdir: '/home/syk/dreamerv3-carla/Algorithm/HR/logs'
+  logdir: '/home/syk/dreamerv3-carla/Algorithm/HR/logs/Smooth'
   traindir: null
   evaldir: null
   videodir: null
@@ -46,7 +46,9 @@ defaults:
   dyn_std_act: 'sigmoid2'
   dyn_min_std: 0.1
   dyn_temp_post: True
-  grad_heads: ['reward', 'cont', 'collision']
+  grad_heads: ['reward', 'cont'] # , 'collision'
+  HR: False
+  smooth: True
   units: 512
   reward_layers: 2
   cont_layers: 2
@@ -74,7 +76,7 @@ defaults:
   batch_size: 16
   batch_length: 64
   train_ratio: 512
-  pretrain: 300
+  pretrain: 3
   model_lr: 1e-4
   opt_eps: 1e-8
   grad_clip: 1000

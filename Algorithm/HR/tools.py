@@ -170,19 +170,19 @@ class FullLogger:
                 self._writer.add_scalar("scalars/" + name, value, step)
             else:
                 self._writer.add_scalar(name, value, step)
-        for name, value in self._images.items():
-            self._writer.add_image(name, value, step)
-        for name, value in self._videos.items():
-            name = name if isinstance(name, str) else name.decode("utf-8")
-            if np.issubdtype(value.dtype, np.floating):
-                value = np.clip(255 * value, 0, 255).astype(np.uint8)
-            B, T, H, W, C = value.shape
-            value = value.transpose(1, 4, 2, 0, 3).reshape((1, T, C, H, B * W))
-            self._writer.add_video(name, value, step, 16)
-            saved_video = value.transpose(0, 1, 3, 4, 2).reshape((T, H, B * W, C))
+        # for name, value in self._images.items():
+        #     self._writer.add_image(name, value, step)
+        # for name, value in self._videos.items():
+        #     name = name if isinstance(name, str) else name.decode("utf-8")
+        #     if np.issubdtype(value.dtype, np.floating):
+        #         value = np.clip(255 * value, 0, 255).astype(np.uint8)
+            # B, T, H, W, C = value.shape
+            # value = value.transpose(1, 4, 2, 0, 3).reshape((1, T, C, H, B * W))
+            # self._writer.add_video(name, value, step, 16)
+            # saved_video = value.transpose(0, 1, 3, 4, 2).reshape((T, H, B * W, C))
             
-            self._all_videos[name] = saved_video if name not in self._all_videos.keys() else np.concatenate((self._all_videos[name], saved_video))
-            imageio.mimsave(self._videodir / f"{name}.mp4", self._all_videos[name], fps=30)
+            # self._all_videos[name] = saved_video if name not in self._all_videos.keys() else np.concatenate((self._all_videos[name], saved_video))
+            # imageio.mimsave(self._videodir / f"{name}.mp4", self._all_videos[name])
             # video_path = self._videodir / f"{name}.mp4"
             # new_clip = ImageSequenceClip([image for image in saved_video], fps=16)
             # if video_path.exists():
@@ -229,6 +229,7 @@ def simulate(
     steps=0,
     episodes=0,
     state=None,
+    smooth=False,
 ):
     # initialize or unpack simulation state
     if state is None:
@@ -238,8 +239,12 @@ def simulate(
         obs = [None] * len(envs)
         agent_state = None
         reward = [0] * len(envs)
+        obses = []
+        agent_states = []
     else:
         step, episode, done, length, obs, agent_state, reward = state
+        obses = obs
+        agent_states = [] if agent_state is None else [agent_state]
     while (steps and step < steps) or (episodes and episode < episodes):
         # reset envs if necessary
         if done.any():
@@ -256,9 +261,18 @@ def simulate(
                 add_to_cache(cache, envs[index].id, t)
                 # replace obs with done by initial state
                 obs[index] = result
+            obses = obs
+            agent_states = [] if agent_state is None else [agent_state]
         # step agents
-        obs = {k: np.stack([o[k] for o in obs]) for k in obs[0] if "log_" not in k}
-        action, agent_state = agent(obs, done, agent_state)
+        if smooth:
+            obs = {k: np.stack([o[k] for o in obses]) for k in obses[0] if "log_" not in k}
+            action, agent_state = agent(obs, done, agent_states,training=not is_eval)
+            agent_states.append(agent_state)
+            agent_states = agent_states[-8:]
+        else:
+            obs = {k: np.stack([o[k] for o in obs]) for k in obs[0] if "log_" not in k}
+            action, agent_state = agent(obs, done, agent_state,training=not is_eval)
+        
         if isinstance(action, dict):
             action = [
                 {k: np.array(action[k][i].detach().cpu()) for k in action}
@@ -268,9 +282,13 @@ def simulate(
             action = np.array(action)
         assert len(action) == len(envs)
         # step envs
+        action[0]['action'],_ = envs[0].ttc(action[0]['action'])
         results = [e.step(a) for e, a in zip(envs, action)]
         results = [r() for r in results]
         obs, reward, done = zip(*[p[:3] for p in results])
+        if smooth:
+            obses.append(obs[0])
+            obses = obses[-8:]
         obs = list(obs)
         reward = list(reward)
         done = np.stack(done)
@@ -296,7 +314,7 @@ def simulate(
             indices = [index for index, d in enumerate(done) if d]
             # logging for done episode
             for i in indices:
-                # save_episodes(directory, {envs[i].id: cache[envs[i].id]})
+                save_episodes(directory, {envs[i].id: cache[envs[i].id]})
                 up_step_penalty(cache[envs[i].id])
                 length = len(cache[envs[i].id]["reward"]) - 1
                 score = float(np.array(cache[envs[i].id]["reward"]).sum())
@@ -399,18 +417,18 @@ def convert(value, precision=32):
     return value.astype(dtype)
 
 
-# def save_episodes(directory, episodes):
-#     directory = pathlib.Path(directory).expanduser()
-#     directory.mkdir(parents=True, exist_ok=True)
-#     for filename, episode in episodes.items():
-#         length = len(episode["reward"])
-#         filename = directory / f"{filename}-{length}.npz"
-#         with io.BytesIO() as f1:
-#             np.savez_compressed(f1, **episode)
-#             f1.seek(0)
-#             with filename.open("wb") as f2:
-#                 f2.write(f1.read())
-#     return True
+def save_episodes(directory, episodes):
+    directory = pathlib.Path(directory).expanduser()
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, episode in episodes.items():
+        length = len(episode["reward"])
+        filename = directory / f"{filename}-{length}.npz"
+        with io.BytesIO() as f1:
+            np.savez_compressed(f1, **episode)
+            f1.seek(0)
+            with filename.open("wb") as f2:
+                f2.write(f1.read())
+    return True
 
 
 def from_generator(generator, batch_size):

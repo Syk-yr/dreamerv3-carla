@@ -249,6 +249,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
     success = 0
     rout_completion_rates = []
     file_names = []
+    all = 0
     for filename in sorted(directory.glob("*.npz")):
         try:
             with filename.open("rb") as f:
@@ -262,11 +263,11 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         idx += 1
         if num_episodes is not None and idx >= num_episodes:
             break
-        action=episode['actions']
-        # action=episode['action']
+        # action=episode['actions']
+        action=episode['action']
         # success += episode['info'][0]['success']
-        success += episode['done_info'][0]['success']
-        # success += episode['success']
+        # success += episode['done_info'][0]['success']
+        success += episode['success'][-1]
         # collison += episode['collision_episode']
         # cur_action = 0.0
         # new_action = []
@@ -275,6 +276,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         #     new_action.append(a)
         #     cur_action = a[1]
         # action = np.array(new_action)
+        all += 1
 
         af_1 = np.abs(action[1:,0]-action[:-1,0])
         af_2 = np.abs(action[1:,1]-action[:-1,1])
@@ -282,14 +284,14 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         file_names.append(str(filename))
         max_afrs.append([np.max(af_1),np.max(af_2)])
         stds.append([np.std(action[:,0]),np.std(action[:,1])])
-        done_info = episode['done_info'].item()
-        rout_info = done_info['route_completion']
+        # done_info = episode['done_info'].item()
+        # rout_info = done_info['route_completion']
         # done_info = episode['info'].item()
         # rout_info = done_info['route_completion']
-        if not episode['done_info'][0]['success']:# episode['success']: # episode['collision_episode']:episode['info'][0]['success']:
-            rout_completion_rates.append(rout_info['route_completed_in_m'] / rout_info['route_length_in_m'] * 100)
-        else:
-            rout_completion_rates.append(100)
+        # if not episode['success']: # episode['done_info'][0]['success']:# episode['success']: # episode['collision_episode']:episode['info'][0]['success']:
+        #     rout_completion_rates.append(rout_info['route_completed_in_m'] / rout_info['route_length_in_m'] * 100)
+        # else:
+        #     rout_completion_rates.append(100)
     avg_completion_rate = np.mean(rout_completion_rates)
     file_af1 = list(zip(file_names, [afr[1] for afr in afrs]))
     # largest_10 = sorted(file_af1, key=lambda x: x[1], reverse=True)[:40]
@@ -301,7 +303,9 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
     print(np.mean(afrs,axis=0))
     print(np.mean(max_afrs,axis=0))
     print(np.mean(stds,axis=0))
+    print(success/all)
     print(success)
+    print(all)
     return episodes
 
 
@@ -312,7 +316,7 @@ if __name__ == "__main__":
     # load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_5/eval_eps')
     # load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_10/eval_eps')
     # load_all_episodes('/home/vci/dreamerv3-carla/outputs/horizon_15_2/eval_eps')
-    load_all_episodes('/home/syk/workspace/dreamerv3-torch/logs/DSAC/evaluator')
+    load_all_episodes('/home/syk/dreamerv3-carla/Algorithm/HR/logs/Smooth/train_eps')
     
     # try:
     #     # 执行分析

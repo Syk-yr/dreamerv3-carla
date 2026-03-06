@@ -230,17 +230,19 @@ class WorldModel(nn.Module):
         shapes = {k: tuple(v.shape) for k, v in obs_space.spaces.items()}
         self.encoder = networks.MultiEncoder(shapes, **config.encoder)
         self.embed_size = self.encoder.outdim
-        self.MBR = MBR(
-            encoder=self.encoder,
-            img_size=config.size[0],
-            augmentation=config.augmentation,
-            aug_prob=config.aug_prob,
-            mask_ratio=config.mask_ratio,
-            jumps=config.batch_length-1, # TODO ???
-            patch_size=config.patch_size,
-            block_size=config.block_size,
-            device=config.device
-        ).to(config.device)
+        self.MBR = None
+        if self._config.HR:
+            self.MBR = MBR(
+                encoder=self.encoder,
+                img_size=config.size[0],
+                augmentation=config.augmentation,
+                aug_prob=config.aug_prob,
+                mask_ratio=config.mask_ratio,
+                jumps=config.batch_length-1, # TODO ???
+                patch_size=config.patch_size,
+                block_size=config.block_size,
+                device=config.device
+            ).to(config.device)
         self.dynamics = networks.RSSM(
             config.dyn_stoch,
             config.dyn_deter,
@@ -304,16 +306,17 @@ class WorldModel(nn.Module):
             dist="binary",
             device=config.device,
         )
-        self.heads["collision"] = networks.MLP(
-            feat_size,
-            (),
-            config.cont_layers,
-            config.units,
-            config.act,
-            config.norm,
-            dist="mse_sigmoid",
-            device=config.device,
-        )
+        if "collision" in config.grad_heads:
+            self.heads["collision"] = networks.MLP(
+                feat_size,
+                (),
+                config.cont_layers,
+                config.units,
+                config.act,
+                config.norm,
+                dist="mse_sigmoid",
+                device=config.device,
+            )
         for name in config.grad_heads:
             assert name in self.heads, name
             
@@ -373,13 +376,13 @@ class WorldModel(nn.Module):
             similarity_matrix = torch.matmul(features_a, features_b.T)
             dis = 1-similarity_matrix
             return dis
-        
-        r_diff = torch.abs(reward.T - reward)
-        next_diff = compute_dis(pred_a, pred_b)
-        z_diff = compute_dis(z_a, z_b)
-        bisimilarity = r_diff + self._config.simsr_discount * next_diff
-        loss = torch.nn.HuberLoss()(z_diff, bisimilarity.detach())
-        return loss
+        # 互模拟定义：如果两个状态有相同的即时奖励，并且转移到下一状态也是等价的，那么两个状态就是等价的
+        r_diff = torch.abs(reward.T - reward) # 奖励差异
+        next_diff = compute_dis(pred_a, pred_b) # 下一状态的特征距离
+        z_diff = compute_dis(z_a, z_b) # 当前状态的特征距离
+        bisimilarity = r_diff + self._config.simsr_discount * next_diff # 互模拟度量目标
+        loss = torch.nn.HuberLoss()(z_diff, bisimilarity.detach()) # 迫使特征距离逼近的互模拟距离
+        return loss # 强制模型学到的特征空间服从互模拟度量，如果背景噪声变化了，但奖励和动力学没变，bisimilarity就会很小，模型会忽略这些噪声，将他们映射到相近的特征点
 
     def _train(self, data):
         # action (batch_size, batch_length, act_dim)
@@ -387,18 +390,19 @@ class WorldModel(nn.Module):
         # reward (batch_size, batch_length)
         # discount (batch_size, batch_length)
         data = self.preprocess(data)
-        with torch.no_grad():
-            true_embed = self.MBR.target_encoder(data)
-        
-        mask = self.MBR.masker()
-        mask = mask[:, None].expand(mask.size(0), data['image'].shape[0], *mask.size()[1:]).transpose(-3, -1).transpose(0, 1)
-        masked_image = data['image'] * (1 - mask.float().to(self._config.device))
-        masked_image = self.MBR.transform(masked_image, augment=True)
-        data['image'] = masked_image
+        if self._config.HR:
+            with torch.no_grad():
+                true_embed = self.MBR.target_encoder(data)# 真实未掩码特征
+            
+            mask = self.MBR.masker() #生成掩码应用到图像
+            mask = mask[:, None].expand(mask.size(0), data['image'].shape[0], *mask.size()[1:]).transpose(-3, -1).transpose(0, 1)
+            masked_image = data['image'] * (1 - mask.float().to(self._config.device))
+            masked_image = self.MBR.transform(masked_image, augment=True) #经过数据增强
+            data['image'] = masked_image
         
         with tools.RequiresGrad(self):
             with torch.amp.autocast('cuda', enabled=self._use_amp):
-                embed = self.MBR.encoder(data)
+                embed = self.MBR.encoder(data) if self._config.HR else self.encoder(data)
                 post, prior = self.dynamics.observe(
                     embed, data["action"], data["is_first"]
                 )
@@ -426,20 +430,21 @@ class WorldModel(nn.Module):
                     else:
                         like = pred.log_prob(data[name])
                     losses[name] = -torch.mean(like) * self._scales.get(name, 1.0)
-                prior_feat = self.dynamics.get_feat(prior)
-                post_cont_feat = self.dynamics.get_mlp_feat(feat)
-                prior_cont_feat = self.dynamics.get_mlp_feat(prior_feat)
-                with torch.no_grad():
-                    init_state = self.target_dynamics.initial(data["action"].shape[0])
-                    prev_post = {key : torch.cat([init_state[key].unsqueeze(1), value], dim=1)[:, :-1] for key, value in post.items()}
-                    true_post, true_prior = self.target_dynamics.obs_step_by_prior(prev_post, prior, data["action"], true_embed, data["is_first"])
-                    true_post_feat = self.target_dynamics.get_feat(true_post)
-                    true_prior_feat = self.target_dynamics.get_feat(true_prior)
-                    true_post_cont_feat = self.target_dynamics.get_mlp_feat(true_post_feat)
-                if not self._config.nomlr:
-                    losses["mbr"] = self.MBR.spr_loss(post_cont_feat, true_post_cont_feat) * self._scales.get("mbr", 1.0)
-                if not self._config.nosimsr:
-                    losses['simsr'] = self.update_SimSR(feat, true_post_feat, prior_feat, true_prior_feat, data) * self._scales.get("simsr", 1.0)
+                if self._config.HR:
+                    prior_feat = self.dynamics.get_feat(prior)
+                    post_cont_feat = self.dynamics.get_mlp_feat(feat)
+                    prior_cont_feat = self.dynamics.get_mlp_feat(prior_feat)
+                    with torch.no_grad():
+                        init_state = self.target_dynamics.initial(data["action"].shape[0])
+                        prev_post = {key : torch.cat([init_state[key].unsqueeze(1), value], dim=1)[:, :-1] for key, value in post.items()}
+                        true_post, true_prior = self.target_dynamics.obs_step_by_prior(prev_post, prior, data["action"], true_embed, data["is_first"])
+                        true_post_feat = self.target_dynamics.get_feat(true_post)
+                        true_prior_feat = self.target_dynamics.get_feat(true_prior)
+                        true_post_cont_feat = self.target_dynamics.get_mlp_feat(true_post_feat)
+                    if not self._config.nomlr: # 重构损失 MLR 损失计算预测特征与真实特征之间的MSE
+                        losses["mbr"] = self.MBR.spr_loss(post_cont_feat, true_post_cont_feat) * self._scales.get("mbr", 1.0)
+                    if not self._config.nosimsr:
+                        losses['simsr'] = self.update_SimSR(feat, true_post_feat, prior_feat, true_prior_feat, data) * self._scales.get("simsr", 1.0)
                 model_loss = sum(losses.values()) + kl_loss
             metrics = self._model_opt(model_loss, self.parameters())
 
@@ -454,8 +459,9 @@ class WorldModel(nn.Module):
         metrics["max_reward"] = to_np(data['reward'].max())
         with torch.amp.autocast('cuda', enabled=self._use_amp):
             # assert "update MRB encoder"
-            tools.soft_update_params(self.MBR.encoder, self.MBR.target_encoder, self._config.encoder_tau)
-            tools.soft_update_params(self.dynamics, self.target_dynamics, self._config.dynamics_tau)
+            if self._config.HR:
+                tools.soft_update_params(self.MBR.encoder, self.MBR.target_encoder, self._config.encoder_tau)
+                tools.soft_update_params(self.dynamics, self.target_dynamics, self._config.dynamics_tau)
             metrics["prior_ent"] = to_np(
                 torch.mean(self.dynamics.get_dist(prior).entropy())
             )
@@ -468,7 +474,10 @@ class WorldModel(nn.Module):
                 kl=kl_value,
                 postent=self.dynamics.get_dist(post).entropy(),
             )
-        true_post = {k: v.detach() for k, v in true_post.items()}
+        if self._config.HR:
+            true_post = {k: v.detach() for k, v in true_post.items()}
+        else:
+            true_post = {k: v.detach() for k, v in post.items()}
         return true_post, context, metrics
 
     # this function is called during both rollout and training
@@ -516,21 +525,38 @@ class ImagBehavior(nn.Module):
             feat_size = config.dyn_stoch * config.dyn_discrete + config.dyn_deter
         else:
             feat_size = config.dyn_stoch + config.dyn_deter
-        self.actor = networks.ActionHead(
-            feat_size,
-            config.num_actions,
-            config.actor_layers,
-            config.units,
-            config.act,
-            config.norm,
-            config.actor_dist,
-            config.actor_init_std,
-            config.actor_min_std,
-            config.actor_max_std,
-            config.actor_temp,
-            outscale=1.0,
-            unimix_ratio=config.action_unimix_ratio,
-        )
+        if config.smooth:
+            self.actor = networks.SmoothActionHead(
+                feat_size,
+                config.num_actions,
+                config.actor_layers,
+                config.units,
+                config.act,
+                config.norm,
+                config.actor_dist,
+                config.actor_init_std,
+                config.actor_min_std,
+                config.actor_max_std,
+                config.actor_temp,
+                outscale=1.0,
+                unimix_ratio=config.action_unimix_ratio,
+            )
+        else:
+            self.actor = networks.ActionHead(
+                feat_size,
+                config.num_actions,
+                config.actor_layers,
+                config.units,
+                config.act,
+                config.norm,
+                config.actor_dist,
+                config.actor_init_std,
+                config.actor_min_std,
+                config.actor_max_std,
+                config.actor_temp,
+                outscale=1.0,
+                unimix_ratio=config.action_unimix_ratio,
+            )
         if config.value_head == "symlog_disc":
             self.value = networks.MLP(
                 feat_size,
@@ -609,12 +635,13 @@ class ImagBehavior(nn.Module):
                     # 过滤掉零值（collision=0 或 acc=-1 的情况）
                     act_collision = act_collision[act_collision > 0.0001]
                     if len(act_collision) > 0:
-                        collision_loss = torch.clamp(act_collision.mean(), 0, 1)
+                        collision_loss = act_collision.mean()
                     else:
                         collision_loss = torch.tensor(0.0, device=imag_action.device)
                     metrics.update({"image_collision_loss":to_np(collision_loss)})
-                actor_ent = self.actor(imag_feat).entropy()
-                state_ent = self._world_model.dynamics.get_dist(imag_state).entropy()
+                actor_ent = self.actor(imag_feat.detach()).entropy()
+                # state_ent = self._world_model.dynamics.get_dist(imag_state.detach()).entropy()
+                state_ent = None
                 # this target is not scaled
                 # slow is flag to indicate whether slow_target is used for lambda-return
                 target, weights, base = self._compute_target(
@@ -700,10 +727,10 @@ class ImagBehavior(nn.Module):
             discount = self._config.discount * self._world_model.heads["cont"](inp).mean
         else:
             discount = self._config.discount * torch.ones_like(reward)
-        if self._config.future_entropy and self._config.actor_entropy > 0:
-            reward += self._config.actor_entropy * actor_ent
-        if self._config.future_entropy and self._config.actor_state_entropy > 0:
-            reward += self._config.actor_state_entropy * state_ent
+        # if self._config.future_entropy and self._config.actor_entropy > 0:
+        #     reward += self._config.actor_entropy * actor_ent
+        # if self._config.future_entropy and self._config.actor_state_entropy > 0:
+        #     reward += self._config.actor_state_entropy * state_ent
         value = self.value(imag_feat).mode()
         target = tools.lambda_return(
             reward[1:],
@@ -730,9 +757,9 @@ class ImagBehavior(nn.Module):
         base,
     ):
         metrics = {}
-        inp = imag_feat.detach() if self._stop_grad_actor else imag_feat
-        policy = self.actor(inp)
-        actor_ent = policy.entropy()
+        # inp = imag_feat.detach() if self._stop_grad_actor else imag_feat
+        # policy = self.actor(inp)
+        # actor_ent = policy.entropy()
         # Q-val for actor is not transformed using symlog
         target = torch.stack(target, dim=1)
         if self._config.reward_EMA:
@@ -765,11 +792,15 @@ class ImagBehavior(nn.Module):
         if not self._config.future_entropy and self._config.actor_entropy > 0:
             actor_entropy = self._config.actor_entropy * actor_ent[:-1][:, :, None]
             actor_target += actor_entropy
-        if not self._config.future_entropy and (self._config.actor_state_entropy > 0):
-            state_entropy = self._config.actor_state_entropy * state_ent[:-1]
-            actor_target += state_entropy
-            metrics["actor_state_entropy"] = to_np(torch.mean(state_entropy))
+        # if not self._config.future_entropy and (self._config.actor_state_entropy > 0):
+        #     state_entropy = self._config.actor_state_entropy * state_ent[:-1]
+        #     actor_target += state_entropy
+        #     metrics["actor_state_entropy"] = to_np(torch.mean(state_entropy))
         actor_loss = -torch.mean(weights[:-1] * actor_target)
+        if self._config.smooth:
+            reg_loss = self.actor(imag_feat[0].detach(), training = True)
+            actor_loss += reg_loss # min(1.0, self._config.reg_lambda) * 
+            metrics["regularization_loss"] = to_np(reg_loss)
         return actor_loss, metrics
 
     def _update_slow_target(self):

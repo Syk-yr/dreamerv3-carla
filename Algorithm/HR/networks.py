@@ -213,13 +213,22 @@ class RSSM(nn.Module):
                 torchd.independent.Independent(torchd.normal.Normal(mean, std), 1)
             )
         return dist
-
+    def expend_states(self, prev_action, prev_state):
+        # 在 n*2 的矩阵 prev_action 前加一个 1*2 的全零矩阵
+        zero_action = torch.zeros((1, prev_action.shape[1]), device=prev_action.device, dtype=prev_action.dtype)
+        prev_action = torch.cat([zero_action, prev_action], dim=0)
+        for key, val in prev_state.items():
+            zero_state = torch.zeros_like(val[:1])
+            prev_state[key] = torch.cat([zero_state, val], dim=0)
+        return prev_action, prev_state
     def obs_step(self, prev_state, prev_action, embed, is_first, sample=True):
         # if shared is True, prior and post both use same networks(inp_layers, _img_out_layers, _ims_stat_layer)
         # otherwise, post use different network(_obs_out_layers) with prior[deter] and embed as inputs
         prev_action *= (1.0 / torch.clip(torch.abs(prev_action), min=1.0)).detach()
 
         if torch.sum(is_first) > 0:
+            if len(is_first) > len(prev_action):
+                prev_action, prev_state = self.expend_states(prev_action, prev_state) 
             # TODO is_first[:, None] == is_first.unsqueeze(-1) ？？？
             is_first = is_first.unsqueeze(-1)
             prev_action *= 1.0 - is_first
@@ -234,7 +243,8 @@ class RSSM(nn.Module):
                 prev_state[key] = (
                     val * (1.0 - is_first_r) + init_state[key] * is_first_r
                 )
-
+        if len(is_first) > len(prev_action):
+            prev_action, prev_state = self.expend_states(prev_action, prev_state)
         prior = self.img_step(prev_state, prev_action, None, sample)
         if self._shared:
             post = self.img_step(prev_state, prev_action, embed, sample)
@@ -896,6 +906,146 @@ class ActionHead(nn.Module):
             x = self._dist_layer(x)
             temp = self._temp
             dist = tools.ContDist(torchd.gumbel.Gumbel(x, 1 / temp))
+        else:
+            raise NotImplementedError(self._dist)
+        return dist
+
+class SmoothActionHead(nn.Module):
+    def __init__(
+        self,
+        inp_dim,
+        size,
+        layers,
+        units,
+        act=nn.ELU,
+        norm=nn.LayerNorm,
+        dist="trunc_normal",
+        init_std=0.0,
+        min_std=0.1,
+        max_std=1.0,
+        temp=0.1,
+        outscale=1.0,
+        unimix_ratio=0.01,
+        device='cuda'
+    ):
+        super(SmoothActionHead, self).__init__()
+        self._size = size
+        self._layers = layers
+        self._units = units
+        self._dist = dist
+        act = getattr(torch.nn, act)
+        norm = getattr(torch.nn, norm)
+        self._min_std = min_std
+        self._max_std = max_std
+        self._init_std = init_std
+        self._unimix_ratio = unimix_ratio
+        self._temp = temp() if callable(temp) else temp
+        self._inp_dim = inp_dim
+        self._device = device
+
+        pre_layers = []
+        for index in range(self._layers):
+            pre_layers.append(nn.Linear(inp_dim, self._units, bias=False))
+            pre_layers.append(norm(self._units, eps=1e-03))
+            pre_layers.append(act())
+            if index == 0:
+                inp_dim = self._units
+        self._pre_layers = nn.Sequential(*pre_layers)
+        self._pre_layers.apply(tools.weight_init)
+
+        if self._dist in ["normal"]:
+            # self._dist_layer = nn.Linear(self._units, 2 * self._size)
+            self.mean_layer = nn.Linear(self._units, self._size)
+            self.std_layer = nn.Linear(self._units, self._size)
+            self.mean_layer.apply(tools.uniform_weight_init(outscale))
+            self.std_layer.apply(tools.uniform_weight_init(outscale))
+            self._pre_layers.append(self.mean_layer)
+        
+        self.obs_len = 8
+        self.enable_fft_2d = True
+        self.norm_layer_type = "layer_norm"
+        self._kernel_scale = 0.02
+        self.lambda_h = 0.04
+        self.lambda_k = 0.1
+        if self.norm_layer_type == "layer_norm":
+            self.norm_layer = nn.LayerNorm(self._inp_dim).to(self._device)
+        self.filter_kernel = nn.Parameter(torch.cat([
+            torch.ones(self.obs_len, self._inp_dim//2 + 1, 1, dtype=torch.float32),
+            torch.randn(self.obs_len, self._inp_dim//2 + 1, 1,  dtype=torch.float32) * self._kernel_scale],
+            dim=2
+        )).to(self._device)
+        self.jacobian_fn = torch.vmap(torch.func.jacrev(self._pre_layers))
+        self.regularization_loss = 0
+    
+    def fft_2d(self, x):
+        """
+        对输入数据x进行2维快速傅里叶变换（FFT）处理，并加上可学习的频域滤波器核。
+        包含归一化，正向2D FFT，加权滤波，反向2D FFT，还原时域特征。
+        """
+        # 如果使用batch_norm，则先将输入reshape并归一化，再恢复原形状
+        if self.norm_layer_type == "batch_norm":
+            # x.reshape(-1, self._inp_dim)：将x合并前面所有维，只保留最后一个输入特征维，方便批归一化
+            # self.norm_layer(x ...)：对上述shape的数据进行BatchNorm1d归一化
+            # .reshape(x.shape)：归一化后还原为原始的多维形状
+            x = self.norm_layer(x.reshape(-1, self._inp_dim)).reshape(x.shape)
+        # 如果使用layer_norm，则直接对x做LayerNorm
+        elif self.norm_layer_type == "layer_norm":
+            x = self.norm_layer(x)
+        # 对数据x做2维FFT变换，得到频域表示
+        # s=(self.obs_len, self._inp_dim)指定FFT的shape，dim=(1,2)表示对第1、2维做FFT
+        # norm='ortho'使用正交归一化
+        x_f = torch.fft.rfft2(x, s=(self.obs_len, self._inp_dim), dim=(1, 2), norm='ortho')
+        # 将可学习的滤波核参数(filter_kernel)转换为复数类型，用于与FFT结果相乘
+        kernal = torch.view_as_complex(self.filter_kernel)
+        # 频域相乘，实现带通/滤波效果
+        x_f = x_f * kernal
+        # 反向FFT，将加权频域数据还原回时域
+        x_f = torch.fft.irfft2(x_f, s=(self.obs_len, self._inp_dim), dim=(1, 2), norm='ortho')
+        # 返回处理后的时域特征
+        return x_f
+
+    def forward(self, features, dtype=None, training=False):
+        x = features
+        x_dim = len(x.shape)
+        if x_dim == 2:
+            bt, dim = x.shape
+        elif x_dim == 3:
+            b, t, dim = x.shape
+        assert dim == self._inp_dim, "input dim error"
+        if x_dim == 2 and bt < 8:
+            x = x.unsqueeze(0)
+        else:
+            x = x.reshape(-1, self.obs_len, self._inp_dim)
+
+        x = self.fft_2d(x)
+        if training and x.requires_grad:
+            x = x[...,-1,:]
+            # calcute jac matrix
+            jacobi = self.jacobian_fn(x.detach())
+            # jacobi.dim: (x.shape[0], f_out.shape[1], x.shape[1])
+            #             (batch     , f output dim  , x intput dim)
+            # calcute jac norm
+            norm = torch.norm(jacobi, 2, dim=(1,2)).unsqueeze(1)
+            return self.lambda_h * (self.filter_kernel ** 2).mean() \
+                                      + self.lambda_k * norm.mean()
+
+        if x.shape[0] == 1:
+            x = x[0][-1,None]
+        elif x_dim == 3:
+            x = x.reshape(b, t, dim)
+        else:
+            x = x.reshape(-1, dim)
+        x = self._pre_layers[:-1](x)
+
+        if self._dist == "normal":
+            mean = self._pre_layers[-1](x)
+            std = self.std_layer(x)
+            # mean, std = torch.split(x, [self._size] * 2, -1)
+            std = (self._max_std - self._min_std) * torch.sigmoid(
+                std + 2.0
+            ) + self._min_std
+            dist = torchd.normal.Normal(torch.tanh(mean), std)
+            dist = tools.ContDist(torchd.independent.Independent(dist, 1))
         else:
             raise NotImplementedError(self._dist)
         return dist

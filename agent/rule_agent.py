@@ -275,7 +275,7 @@ class RuleAgent:
             1,
         )
 
-    def agent(self,o, d, s):
+    def agent(self,o, d, s, training=None):
         if self._agent is not None:
             self._agent.update_step()
         action = torch.tensor(self.rule.get_control(self.env), dtype=torch.float32).reshape(1, -1)
