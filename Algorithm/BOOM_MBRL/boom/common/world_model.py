@@ -11,7 +11,7 @@ class WorldModel(nn.Module):
     Can be used for both single-task and multi-task experiments.
     """
 
-    def __init__(self, cfg, device=None):
+    def __init__(self, env,cfg, device=None):
         super().__init__()
         self.cfg = cfg
         if cfg.multitask:
@@ -55,13 +55,13 @@ class WorldModel(nn.Module):
         self.log_std_dif = torch.tensor(cfg.log_std_max) - self.log_std_min
 
         # use torch.compile to speed up models
-        self._encoder = torch.compile(self._encoder['state'])
-        self._dynamics = torch.compile(self._dynamics)
-        self._reward = torch.compile(self._reward)
-        self._pi = torch.compile(self._pi)
-        self._Qs = torch.compile(self._Qs)
-        self._target_Qs = torch.compile(self._target_Qs)
-        self._task_emb = torch.compile(self._task_emb) if cfg.multitask else None
+        # self._encoder = torch.compile(self._encoder['state'])
+        # self._dynamics = torch.compile(self._dynamics)
+        # self._reward = torch.compile(self._reward)
+        # self._pi = torch.compile(self._pi)
+        # self._Qs = torch.compile(self._Qs)
+        # self._target_Qs = torch.compile(self._target_Qs)
+        # self._task_emb = torch.compile(self._task_emb) if cfg.multitask else None
 
     @property
     def total_params(self):
@@ -138,10 +138,10 @@ class WorldModel(nn.Module):
         Encodes an observation into its latent representation.
         This implementation assumes a single state-based observation.
         """
-        if self.cfg.multitask:
-            obs = self.task_emb(obs, task)
-        if self.cfg.obs == "rgb" and obs.ndim == 5:
-            return torch.stack([self._encoder[self.cfg.obs](o) for o in obs])
+        # if self.cfg.multitask:
+        #     obs = self.task_emb(obs, task)
+        # if self.cfg.obs == "rgb" and obs.ndim == 5:
+        #     return torch.stack([self._encoder[self.cfg.obs](o) for o in obs])
         return self._encoder(obs)
 
     def next(self, z, a, task):

@@ -223,14 +223,14 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._render_dict['action_sigma'] = self.action_sigma
         return self.im_render(self._render_dict)
 
-    def ttc(self,action):
+    def ttc(self,acc):
         ttc_1,other_vehicle = self.env.get_ttc_1()
         if ttc_1 > 0.2:
             import math
             alpha = 2.0
             acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
-            action[0] = min(action[0], acc_brake)
-        return action,other_vehicle
+            acc = min(acc, acc_brake)
+        return acc,other_vehicle
 
     @staticmethod
     def im_render(render_dict):

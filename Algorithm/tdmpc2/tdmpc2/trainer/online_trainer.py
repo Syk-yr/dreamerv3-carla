@@ -6,7 +6,19 @@ from tensordict.tensordict import TensorDict
 from trainer.base import Trainer
 from agent.rule_agent import RuleAgentv2
 import math
-
+import os
+from utils.buffer import *
+from Algorithm.STORM.utils import save_step
+from Algorithm.STORM.utils import save_episodes
+def to_numpy(x):
+    if isinstance(x, torch.Tensor):
+        return x.cpu().detach().numpy()
+    elif isinstance(x, dict):
+        return {k: to_numpy(v) for k, v in x.items()}
+    elif isinstance(x, list):
+        return [to_numpy(v) for v in x] # 保持列表结构
+    else:
+        return x
 
 class OnlineTrainer(Trainer):
 	"""Trainer class for single-task online TD-MPC2 training."""
@@ -27,31 +39,42 @@ class OnlineTrainer(Trainer):
 			steps_per_second=self._step / elapsed_time
 		)
 
+	@torch.no_grad()
 	def eval(self):
-		"""Evaluate a TD-MPC2 agent."""
-		ep_rewards, ep_successes, ep_lengths = [], [], []
-		for i in range(self.cfg.eval_episodes):
-			obs, done, ep_reward, t = self.env.reset(), False, 0, 0
-			if self.cfg.save_video:
-				self.logger.video.init(self.env, enabled=(i==0))
-			while not done:
-				torch.compiler.cudagraph_mark_step_begin()
-				action = self.agent.act(obs, t0=t==0, eval_mode=True)
-				obs, reward, done, info = self.env.step(action.cpu().numpy())
-				ep_reward += reward
-				t += 1
-				if self.cfg.save_video:
-					self.logger.video.record(self.env)
-			ep_rewards.append(ep_reward)
-			ep_successes.append(info['success'])
-			ep_lengths.append(t)
-			if self.cfg.save_video:
-				self.logger.video.save(self._step)
-		return dict(
-			episode_reward=np.nanmean(ep_rewards),
-			episode_success=np.nanmean(ep_successes),
-			episode_length= np.nanmean(ep_lengths),
-		)
+		if not self.cfg.mpc:
+			save_dir = os.path.join(self.cfg.work_dir, f"eval_pi")
+		else:
+			save_dir = os.path.join(self.cfg.work_dir, f"eval_mpc")
+		os.makedirs(save_dir, exist_ok=True)
+		print(f"Eval data will be saved to: {save_dir}")
+		cache = load_episodes(save_dir, limit=1)
+
+		ep_rewards, ep_successes = np.zeros(self.env.num_envs),np.zeros(self.env.num_envs)
+		obs, done, ep_reward, t = self.env.reset(), False, 0, 0
+		steps = np.zeros(self.env.num_envs)
+		episode = 0
+		while True:
+			action, _, _ = self.agent.act(obs, t0=(steps == 0), eval_mode=True)
+			action_np = to_numpy(action)
+			action_np,_ = self.env.envs[0].ttc(action_np)
+			# 2. 环境步进
+			next_obs, reward, done, info = self.env.step([action_np])
+			save_step((obs,reward, done, info, [action_np]),cache)
+			steps += 1
+			ep_reward += reward
+			# ep_successes += info["success"]
+			obs = next_obs
+			if done.any():
+				for env_id in range(self.env.num_envs):
+					if done[env_id]:
+						episode += 1
+						save_episodes(save_dir, {episode: cache[env_id]})
+						if episode == self.cfg.eval_episodes:
+							return
+						print(f'eps: {episode}; ep step: {steps[env_id]};  ep reward: {ep_rewards[env_id]}')
+						ep_rewards[env_id] = 0
+						steps[env_id] = 0
+						cache[env_id] = {}
 
 	def to_td(self, obs, action=None, reward=None, terminated=None):
 		"""Creates a TensorDict for a new episode."""
@@ -89,18 +112,18 @@ class OnlineTrainer(Trainer):
 			self._step += 1
 		rewards = torch.tensor([td["reward"] for td in self._tds[1:]])
 		train_metrics.update(
-            episode_reward=rewards.sum(),
-            episode_success=info["success"],
-        )
+			episode_reward=rewards.sum(),
+			episode_success=info["success"],
+		)
 		train_metrics.update(self.common_metrics())
 		self.logger.log(train_metrics, "train")
 		self.logger.log({
-            'return': train_metrics['episode_reward'],
-            'episode_length': len(self._tds[1:]),
-            'success': train_metrics['episode_success'],
-            'success_subtasks': info.get('success_subtasks', None),
-            'step': self._step,
-        }, "pretrain")
+			'return': train_metrics['episode_reward'],
+			'episode_length': len(self._tds[1:]),
+			'success': train_metrics['episode_success'],
+			'success_subtasks': info.get('success_subtasks', None),
+			'step': self._step,
+		}, "pretrain")
 		self._ep_idx = self.buffer.add(torch.cat(self._tds))
 		return train_metrics
 

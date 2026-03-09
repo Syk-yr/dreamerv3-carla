@@ -5,7 +5,7 @@ from utils.buffer import load_all_episodes
 import cv2
 import numpy as np
 
-path = '/home/yukang.shi/workspace/dreamerv3-carla/outputs/collison_horizon/eval_eps'
+path = '/home/syk/workspace/dreamerv3-torch/logs/td_mpc_mpc_155000'
 eval_eps = load_all_episodes(path, num_episodes=10, allow_pickle=True)
 
 output_dir = os.path.join(path, 'videos')

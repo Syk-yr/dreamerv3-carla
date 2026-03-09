@@ -26,7 +26,7 @@ from Algorithm.DSAC.utils.init_args import init_args
 from Algorithm.DSAC.utils.tensorboard_setup import start_tensorboard, save_tb_to_csv
 from envs.gym_carla_rlbirdview import create_env
 import hydra
-@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_dreamer')
+@hydra.main(config_path='/home/syk/workspace/dreamerv3-torch/configs', config_name='train_dreamer')
 def main(carla_cfg:DictConfig):
     # tp = "type_3"
     # # # # port = 2000

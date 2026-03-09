@@ -226,11 +226,11 @@ class RlBirdviewWrapper(gym.Wrapper):
 
     def ttc(self,action):
         ttc_1,other_vehicle = self.env.get_ttc_1()
-        # if ttc_1 > 0.2:
-        #     import math
-        #     alpha = 2.0
-        #     acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
-        #     action[0] = min(action[0], acc_brake)
+        if ttc_1 > 0.2:
+            import math
+            alpha = 2.0
+            acc_brake = -1.0 + 2.0 / (1 + math.exp(alpha * (min(ttc_1,3) - 0.2)))
+            action[0] = min(action[0], acc_brake)
         return action,other_vehicle
 
     @staticmethod

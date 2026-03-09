@@ -1,12 +1,12 @@
 defaults:
-  - agent: boom
+  - agent: tdmpc2
   - train_envs: lb_data
-  - agent/boom/obs_configs: birdview
-  - override hydra/launcher: submitit_local
+  - agent/tdmpc2/obs_configs: birdview
+  # - override hydra/launcher: submitit_local
   - _self_
 actors:
   hero:
-    agent: boom
+    agent: tdmpc2
     reward:
       entry_point: reward.valeo_action:ValeoAction
       kwargs: {}
@@ -22,11 +22,11 @@ actors:
 
       
 ev_id: hero
-carla_sh_path: /home/syk/CARLA_0.9.15/CarlaUE4.sh
+carla_sh_path: ~/CARLA_0.9.15/CarlaUE4.sh
 total_timesteps: 1e8
-seed: 0
+seed: 3407
 kill_running: true
-dummy: false
+dummy: true
 curriculum: false
 no_rendering: false
 remove_final_steps: true
@@ -34,13 +34,13 @@ resume: true
 log_video: false
 log_level: INFO
 env_idx: 0
-port: 2000
-exp_name: carla_6
-obs_shape: {'image':[128,128,3],'state':[6]}
+port: 30000
+exp_name: carla_11
+obs_shape: {'image': [3, 128, 128],'state': [6]} # 
 
 # environment
-task: dog-run
-boom: v1
+task: carla_roundabout
+episodic: false
 
 # evaluation
 checkpoint: null
@@ -51,7 +51,7 @@ eval_value: false
 eval_freq: 50000
 
 # training
-steps: 200000 # env step = steps * action_repeat
+steps: 300000 # env step = steps * action_repeat
 batch_size: 128
 reward_coef: 0.1
 value_coef: 0.1
@@ -65,7 +65,7 @@ discount_denom: 5
 discount_min: 0.95
 discount_max: 0.995
 buffer_size: 300000
-data_dir: ???
+# data_dir: null
 
 # planning
 mpc: true
@@ -89,7 +89,7 @@ vmin: -10
 vmax: +10
 
 # architecture
-model_size: ???
+model_size: null
 num_enc_layers: 2
 enc_dim: 256
 num_channels: 32
@@ -103,7 +103,10 @@ simnorm_dim: 8
 episode_length: 500
 action_dim: 2
 multitask: false
-
+work_dir: ???
+task_title: ???
+bin_size: ???
+tasks: ???
 # logging
 wandb_project: boom
 
@@ -116,13 +119,3 @@ save_csv: true
 # misc
 save_video: false
 save_agent: true
-# convenience
-work_dir: ???
-task_title: ???
-
-tasks: ???
-
-obs_shapes: ???
-action_dims: ???
-episode_lengths: ???
-bin_size: ???

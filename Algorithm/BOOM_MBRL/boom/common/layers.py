@@ -170,14 +170,94 @@ def conv(in_shape, num_channels, act=None):
     return nn.Sequential(*layers)
 
 
+# def enc(cfg, out={}):
+#     """
+#     Returns a dictionary of encoders for each observation in the dict.
+#     """
+#     out['state'] = mlp(
+#         cfg.obs_shape['state'][0] + cfg.task_dim,
+#         max(cfg.num_enc_layers - 1, 1) * [cfg.enc_dim],
+#         cfg.latent_dim,
+#         act=SimNorm(cfg),
+#     )
+#     return nn.ModuleDict(out)
+
+class XtMaCNN(nn.Module):
+	'''
+	Inspired by https://github.com/xtma/pytorch_car_caring
+	'''
+
+	def __init__(self, observation_space, features_dim=256, states_neurons=[256]):
+		super().__init__()
+		self.features_dim = features_dim
+
+		self.cnn = nn.Sequential(
+				nn.Conv2d(3, 16, kernel_size=7, stride=2), # 61
+				nn.ReLU(),
+				nn.Conv2d(16, 32, kernel_size=5, stride=2), # 29
+				nn.ReLU(),
+				nn.Conv2d(32, 64, kernel_size=5, stride=2), # 13
+				nn.ReLU(),
+				nn.Conv2d(64, 128, kernel_size=3, stride=2), # 6
+				nn.ReLU(),
+				nn.Conv2d(128, 256, kernel_size=3, stride=2), # 2
+				nn.ReLU(),
+				nn.Flatten(),
+			)
+		# Compute shape by doing one forward pass
+		with torch.no_grad():
+			n_flatten = 1024
+
+		self.linear = nn.Sequential(nn.Linear(n_flatten+states_neurons[-1], 512), nn.ReLU(),
+									nn.Linear(512, features_dim), nn.ReLU())
+
+		states_neurons = [observation_space['state'][0]] + states_neurons
+		self.state_linear = []
+		for i in range(len(states_neurons)-1):
+			self.state_linear.append(nn.Linear(states_neurons[i], states_neurons[i+1]))
+			self.state_linear.append(nn.ReLU())
+		self.state_linear = nn.Sequential(*self.state_linear)
+
+		self.apply(self._weights_init)
+
+	@staticmethod
+	def _weights_init(m):
+		if isinstance(m, nn.Conv2d):
+			nn.init.xavier_uniform_(m.weight, gain=nn.init.calculate_gain('relu'))
+			nn.init.constant_(m.bias, 0.1)
+
+	def forward(self, obs):
+		image = obs['image'].clone() / 255.0 - 0.5
+		state = obs['state'].clone()
+
+		if image.ndim == 3:
+			h,w,c = image.shape
+			state = state.unsqueeze(0)
+			image = image.unsqueeze(0)
+		elif image.ndim == 5:
+			l,b,h,w,c = image.shape
+			state = state.reshape(-1, state.shape[2])
+			image = image.reshape(-1, h, w, c)
+		x = self.cnn(image.permute(0,3,1,2))  # to NCHW
+		latent_state = self.state_linear(state)
+		x = torch.cat((x, latent_state), dim=1)
+		x = self.linear(x)
+		if obs['image'].ndim == 5:
+			x = x.reshape(l, b, -1)
+		return x
+
 def enc(cfg, out={}):
-    """
-    Returns a dictionary of encoders for each observation in the dict.
-    """
-    out['state'] = mlp(
-        cfg.obs_shape['state'][0] + cfg.task_dim,
-        max(cfg.num_enc_layers - 1, 1) * [cfg.enc_dim],
-        cfg.latent_dim,
-        act=SimNorm(cfg),
-    )
-    return nn.ModuleDict(out)
+	"""
+	Returns a dictionary of encoders for each observation in the dict.
+	"""
+	if len(cfg.obs_shape.keys()) > 1 and 'image' in cfg.obs_shape.keys():
+		return XtMaCNN(cfg.obs_shape, features_dim=cfg.latent_dim, states_neurons=[256,256])
+	else:
+		for k in cfg.obs_shape.keys():
+			if k == 'state':
+				out[k] = mlp(cfg.obs_shape[k][0] + cfg.task_dim, max(cfg.num_enc_layers-1, 1)*[cfg.enc_dim], cfg.latent_dim, act=SimNorm(cfg))
+			elif k == 'image':
+				out[k] = conv()
+			else:
+				raise NotImplementedError(f"Encoder for observation type {k} not implemented.")
+		return nn.ModuleDict(out)

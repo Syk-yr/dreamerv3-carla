@@ -31,7 +31,7 @@ class Carla(gym.Env):
         # make env
         env_setup = OmegaConf.to_container(cfg.train_envs[cfg.env_idx])
         self._env = gym.make(env_setup['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
-                    terminal_configs=terminal_configs, host=cfg.host, port=cfg.port,
+                    terminal_configs=terminal_configs, host='127.0.0.1', port=cfg.port,
                     seed=cfg.seed, no_rendering=cfg.no_rendering, **env_setup['env_configs'])
         self.pid_info = {}
         self.forward_speed = 0

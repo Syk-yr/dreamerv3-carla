@@ -29,7 +29,7 @@ torch.backends.cudnn.benchmark = True
 torch.set_float32_matmul_precision('high')
 
 
-@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_tdmpc2')
+@hydra.main(config_path='/home/syk/workspace/dreamerv3-torch/configs', config_name='train_tdmpc2')
 def train(cfg: dict):
 	"""
 	Script for training single-task / multi-task TD-MPC2 agents.

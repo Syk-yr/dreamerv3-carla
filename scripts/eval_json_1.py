@@ -272,7 +272,7 @@ def load_all_episodes(directory, num_episodes=None, allow_pickle=True):
         # cur_action = 0.0
         # new_action = []
         # for a in action:
-        #     a[1] = cur_action * 0.5 + a[1] * 0.5 / 4
+        #     a[1] = cur_action * 0.5 + a[1] * 0.5 / 2
         #     new_action.append(a)
         #     cur_action = a[1]
         # action = np.array(new_action)

@@ -22,7 +22,7 @@ from tdmpc2 import TDMPC2
 torch.backends.cudnn.benchmark = True
 
 
-@hydra.main(config_path='/home/vci/dreamerv3-carla/configs', config_name='train_tdmpc2')
+@hydra.main(config_path='/home/syk/workspace/dreamerv3-torch/configs', config_name='train_tdmpc2')
 def evaluate(cfg: dict):
     """
     Script for evaluating a single-task / multi-task TD-MPC2 checkpoint.
@@ -76,7 +76,8 @@ def evaluate(cfg: dict):
             task_idx = None
         ep_rewards, ep_successes = [], []
         for i in range(cfg.eval_episodes):
-            obses = []
+            image = []
+            state = []
             actions = []
             rewards = []
             dones = []
@@ -85,8 +86,10 @@ def evaluate(cfg: dict):
             if cfg.save_video:
                 frames = [env.render()]
             while not done:
-                action = agent.act(obs, t0=t==0, task=task_idx,eval_mode=True)
-                obses.append({k: obs[k].cpu().numpy() for k in obs.keys()})
+                action = agent.act(obs.copy(), t0=t==0, task=task_idx,eval_mode=True)
+                # obses.append({k: obs[k] for k in obs.keys()})
+                image.append(obs['image'])
+                state.append(obs['state'])
                 action = action.cpu().numpy()
                 obs, reward, done, info = env.step(action)
                 ep_reward += reward
@@ -94,14 +97,16 @@ def evaluate(cfg: dict):
                 actions.append(action)
                 rewards.append(reward)
                 dones.append(done)
-                infos.append(info)
+                if done:
+                    infos.append(info)
                 if cfg.save_video:
                     frames.append(env.render())
             ep_rewards.append(ep_reward)
             ep_successes.append(info['success'])
             if cfg.save_episodes:
                 episode_data = {
-                    'obses': obses,
+                    'image': image,
+                    'state':state,
                     'actions': actions,
                     'rewards': rewards,
                     'dones': dones,

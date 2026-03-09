@@ -1,0 +1,40 @@
+defaults:
+  - agent: dmwm
+  - train_envs: lb_data
+  - agent/dmwm/obs_configs: birdview
+  - _self_
+actors:
+  hero:
+    agent: dmwm
+    reward:
+      entry_point: reward.valeo_action_v3:ValeoAction
+      kwargs: {}
+    terminal:
+      entry_point: terminal.valeo:Valeo
+      kwargs: 
+        is_timeout: true
+        max_step: 500
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: false
+        no_run_stop: false
+
+      
+ev_id: hero
+carla_sh_path: ~/CARLA_0.9.15/CarlaUE4.sh
+total_timesteps: 1e8
+seed: 3407
+kill_running: true
+dummy: true
+curriculum: false
+no_rendering: false
+remove_final_steps: true
+resume: true
+log_video: false
+log_level: INFO
+env_idx: 0
+port: 20000
+
+
+
+

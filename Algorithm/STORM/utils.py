@@ -98,7 +98,7 @@ def save_step(results,cache):
     env_id = 0
     o, r, d, info, a = results
     for env_id in range(len(a)):
-        obs = {'image':o[env_id]}
+        obs = {'image':o['image'][env_id]}
         transition = obs.copy()
         transition["action"] = a[env_id]
         transition["reward"] = r[env_id]

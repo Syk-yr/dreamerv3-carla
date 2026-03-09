@@ -35,7 +35,7 @@ log_video: false
 log_level: INFO
 env_idx: 0
 port: 20000
-exp_name: carla_6
+exp_name: td_mpc_mpc_155000
 obs_shape: {'image': [3, 128, 128],'state': [6]} # 
 
 # environment
@@ -43,11 +43,11 @@ task: carla_roundabout
 episodic: false
 
 # evaluation
-checkpoint: models/150000.pt
+checkpoint: models/155000.pt
 save_episodes: true
 eval_episodes: 500
 eval_freq: 50000
-episode_dir: eval_pi_150000
+episode_dir: mpc
 
 # training
 steps: 200000
@@ -68,7 +68,7 @@ buffer_size: 300000
 # data_dir: null
 
 # planning
-mpc: false
+mpc: true
 iterations: 6
 num_samples: 512
 num_elites: 64
@@ -99,7 +99,7 @@ task_dim: 96
 num_q: 5
 dropout: 0.01
 simnorm_dim: 8
-device: cuda:1
+device: cuda:0
 
 # logging
 # wandb_project: null

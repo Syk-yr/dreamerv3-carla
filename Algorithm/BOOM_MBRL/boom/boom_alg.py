@@ -13,16 +13,16 @@ class BOOM:
 	Current implementation supports both state and pixel observations.
 	"""
 
-	def __init__(self, cfg, device=None):
+	def __init__(self, env,cfg, device=None):
 		self.cfg = cfg
 		if device is not None:
 			self.device = device
 		else:
 			if torch.cuda.is_available():
-				self.device = torch.device("cuda")
+				self.device = torch.device("cuda:0")
 			else:
 				self.device = torch.device("cpu")
-		self.model = WorldModel(cfg, self.device).to(self.device)
+		self.model = WorldModel(env,cfg, self.device).to(self.device)
 		self.optim = torch.optim.Adam(
 			[
 				{
@@ -108,7 +108,8 @@ class BOOM:
 		Returns:
 				torch.Tensor: Action to take in the environment.
 		"""
-		obs = obs.to(self.device, non_blocking=True).unsqueeze(0)
+		# obs = obs.to(self.device, non_blocking=True).unsqueeze(0)
+		obs = {k:torch.tensor(v,device=self.device) for k,v in obs.items()} if isinstance(obs,dict) else torch.tensor(obs,device=self.device)
 		if task is not None:
 			task = torch.tensor([task], device=self.device)
 		z = self.model.encode(obs, task)
