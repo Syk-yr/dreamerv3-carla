@@ -1,0 +1,219 @@
+"""``Bench2Drive-v0``: HR training environment on Bench2Drive roads and scenes.
+
+The environment reuses HR's existing CARLA stack (birdview observations, reward,
+termination, zombie traffic) and swaps only the task source:
+
+* road settings come from the embedded Bench2Drive route XML
+  (town + waypoints + weathers);
+* scene settings come from the ``<scenarios>`` block of the same route
+  (type, trigger point, distance/direction/speed parameters);
+* the approximate scene actors are spawned by :mod:`envs.bench2drive.scene_actors`
+  unless ``scenario_actors: off``.
+
+Switching a run is a one-line change in the Hydra config, e.g.
+``train_envs: b2d_town12`` instead of ``train_envs: lb_data``.
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Dict, List, Optional
+
+from envs.carla_gym.envs.bench2drive.config import Bench2DriveConfig, build_task_metas
+from envs.carla_gym.envs.bench2drive.route_builder import EpisodeRoute, RoutePathBuilder
+from envs.carla_gym.envs.bench2drive.route_parser import RouteSpec, load_routes
+from envs.carla_gym.envs.bench2drive.scene_actors import SceneActorManager
+from envs.carla_gym.envs.bench2drive.scene_builder import ActorSpec, SceneBuilder
+from envs.carla_gym.envs.bench2drive.weather import WeatherTimeline, resolve_weather
+from envs.carla_gym.carla_multi_agent_env import CarlaMultiAgentEnv
+
+
+class Bench2DriveEnv(CarlaMultiAgentEnv):
+    """Multi-agent CARLA env whose tasks are Bench2Drive ``(route, scenario)`` pairs."""
+
+    def __init__(
+        self,
+        carla_map: str,
+        host: str,
+        port: int,
+        seed: int,
+        no_rendering: bool,
+        obs_configs: Dict,
+        reward_configs: Dict,
+        terminal_configs: Dict,
+        **env_configs,
+    ):
+        self._cfg = Bench2DriveConfig.from_dict(env_configs, town=carla_map)
+        if not self._cfg.town:
+            self._cfg.town = carla_map
+
+        routes = load_routes(self._cfg.route_file)
+        self._routes: Dict[tuple, RouteSpec] = {
+            (route.source, int(route.route_id)): route for route in routes
+        }
+        task_metas = build_task_metas(routes, self._cfg, town=carla_map)
+
+        self._rng = random.Random(int(seed))
+        self._path_builder: Optional[RoutePathBuilder] = None
+        self._scene_builder: Optional[SceneBuilder] = None
+        self._scene_actors: Optional[SceneActorManager] = None
+        self._episode: Optional[EpisodeRoute] = None
+        self._weather: Optional[WeatherTimeline] = None
+        self._pending_actor_specs: List[ActorSpec] = []
+        self._weather_step = -1
+        self._spawned_scene_actors = 0
+
+        print(
+            '[bench2drive] town={} route_file={} tasks={} scenario_types={} '
+            'abilities={} spawn={} actors={} weather={}'.format(
+                carla_map,
+                self._cfg.route_file,
+                len(task_metas),
+                list(self._cfg.scenario_types) or 'all',
+                list(self._cfg.scenario_abilities) or 'all',
+                self._cfg.spawn_mode,
+                self._cfg.scenario_actors,
+                self._cfg.weather_mode,
+            ),
+            flush=True,
+        )
+
+        super(Bench2DriveEnv, self).__init__(
+            carla_map,
+            host,
+            port,
+            seed,
+            no_rendering,
+            obs_configs,
+            reward_configs,
+            terminal_configs,
+            task_metas,
+        )
+
+    # ------------------------------------------------------------ HR hooks
+    def _prepare_episode(self) -> None:
+        """Build the ego route / weather / scene actors for the selected task."""
+        meta = self._task
+        key = (str(meta['route_file']), int(meta['route_id']))
+        route = self._routes.get(key)
+        if route is None:
+            raise KeyError('Bench2Drive route {} not found'.format(key))
+        scenario_index = int(meta['scenario_index'])
+        scenario = route.scenarios[scenario_index]
+
+        builder = self._get_path_builder()
+        episode = builder.build(route, scenario, self._cfg)
+        self._episode = episode
+
+        self._task['ego_vehicles'] = {
+            'routes': {'hero': list(episode.transforms)},
+            'actors': {'hero': {'model': 'vehicle.lincoln.mkz_2020'}},
+            # A Bench2Drive route has a defined end: do not extend it randomly.
+            'endless': {'hero': False},
+        }
+        self._task['route_plans'] = {'hero': episode.route_plan()}
+        self._task['spawn_index'] = 0
+        self._task['align_spawn_to_road'] = True
+        self._task['scenario_actors'] = {}
+
+        self._weather = resolve_weather(route, self._cfg, self._rng)
+        self._weather.apply(self._world, 0.0)
+        self._weather_step = -1
+
+        self._pending_actor_specs = self._get_scene_builder().build(
+            episode, scenario, self._cfg
+        )
+        self._spawned_scene_actors = 0
+
+    def _spawn_scene_actors(self, ev_spawn_locations) -> None:
+        """Spawn the approximate Bench2Drive actors once the ego exists."""
+        if not self._pending_actor_specs:
+            return
+        ego_vehicle = self._ev_handler.ego_vehicles['hero'].vehicle
+        manager = SceneActorManager(
+            self._world, self._client, ego_vehicle, seed=self._rng.randint(0, 2 ** 31 - 1)
+        )
+        self._scene_actors = manager
+        self._spawned_scene_actors = manager.spawn(self._pending_actor_specs)
+        print(
+            '[bench2drive] episode route={} scenario={} actors={}/{} weather={}'.format(
+                self._task['route_id'],
+                self._task['scenario_type'],
+                self._spawned_scene_actors,
+                len(self._pending_actor_specs),
+                self._weather,
+            ),
+            flush=True,
+        )
+
+    def _tick_scene_actors(self) -> None:
+        if self._scene_actors is not None:
+            self._scene_actors.tick()
+        self._update_weather()
+
+    # ------------------------------------------------------------- internal
+    def _get_path_builder(self) -> RoutePathBuilder:
+        if self._path_builder is None:
+            self._path_builder = RoutePathBuilder(
+                self._world.get_map(),
+                resolution=self._cfg.route_resolution,
+                cache_size=self._cfg.route_cache_size,
+            )
+        return self._path_builder
+
+    def _get_scene_builder(self) -> SceneBuilder:
+        if self._scene_builder is None:
+            self._scene_builder = SceneBuilder(self._world.get_map())
+        return self._scene_builder
+
+    def _update_weather(self) -> None:
+        """Follow the Bench2Drive weather timeline as the episode progresses."""
+        if self._weather is None or not self._weather.is_dynamic:
+            return
+        if not self._cfg.weather_follow_route:
+            return
+        try:
+            ego = self._ev_handler.ego_vehicles['hero']
+            route_length = max(float(ego.route_length), 1e-3)
+            percentage = 100.0 * float(ego.route_completed) / route_length
+        except (KeyError, AttributeError, TypeError, ValueError):
+            return
+        step = int(max(0.0, min(99.999, percentage)))
+        if step == self._weather_step:
+            return
+        self._weather_step = step
+        self._weather.apply(self._world, float(step))
+
+    def clean(self) -> None:
+        if self._scene_actors is not None:
+            try:
+                self._scene_actors.clean()
+            finally:
+                self._scene_actors = None
+        self._pending_actor_specs = []
+        self._spawned_scene_actors = 0
+        super(Bench2DriveEnv, self).clean()
+
+    # ------------------------------------------------------ diagnostics API
+    @property
+    def bench2drive_config(self) -> Bench2DriveConfig:
+        return self._cfg
+
+    @property
+    def episode_route(self) -> Optional[EpisodeRoute]:
+        return self._episode
+
+    def episode_summary(self) -> Dict[str, object]:
+        """Small dict for logs / episode metadata."""
+        episode = self._episode
+        if episode is None:
+            return {}
+        return {
+            'b2d_route_file': episode.route_file,
+            'b2d_route_id': episode.route_id,
+            'b2d_scenario_type': episode.scenario_type,
+            'b2d_scenario_name': episode.scenario_name,
+            'b2d_route_length_m': round(float(episode.length), 2),
+            'b2d_trigger_distance_m': round(float(episode.trigger_distance), 2),
+            'b2d_scene_actors': int(self._spawned_scene_actors),
+        }

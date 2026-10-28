@@ -1,0 +1,49 @@
+# @package _group_
+# Bench2Drive 0.0.4 scenes for the eval/test_suites entry points
+# (configs/benchmark.yaml, envs/gym_carla_dsac.py, ...).
+# Each entry starts its own CARLA server, exactly like lb_test.yaml.
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town12
+    route_file: val
+    max_tasks: 0
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town13
+    route_file: val
+    max_tasks: 0
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town15
+    route_file: val
+    max_tasks: 0
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]

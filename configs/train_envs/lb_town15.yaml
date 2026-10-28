@@ -4,3 +4,4 @@
     num_zombie_vehicles: [20, 60]
     num_zombie_walkers: [10, 30]
     weather_group: train
+  gpu: [0]

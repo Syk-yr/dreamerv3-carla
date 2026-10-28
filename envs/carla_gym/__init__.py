@@ -7,6 +7,11 @@ CARLA_GYM_ROOT_DIR = Path(__file__).resolve().parent
 
 # Declare available environments with a brief description
 _AVAILABLE_ENVS = {
+    'Bench2Drive-v0': {
+        'entry_point': 'envs.carla_gym.envs.suites.bench2drive_env:Bench2DriveEnv',
+        'description': 'Bench2Drive routes and scenarios for training and testing',
+        'kwargs': {}
+    },
     'Endless-v0': {
         'entry_point': 'envs.carla_gym.envs:EndlessEnv',
         'description': 'endless env for rl training and testing',

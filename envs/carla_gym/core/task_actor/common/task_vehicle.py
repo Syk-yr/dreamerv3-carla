@@ -18,7 +18,7 @@ logger.setLevel(logging.DEBUG)
 
 class TaskVehicle(object):
 
-    def __init__(self, vehicle, target_transforms, spawn_transforms, endless):
+    def __init__(self, vehicle, target_transforms, spawn_transforms, endless, route_plan=None):
         """
         vehicle: carla.Vehicle
         target_transforms: list of carla.Transform
@@ -29,6 +29,13 @@ class TaskVehicle(object):
         self._world = world
         full_map_name = self._map.name
         map_name = full_map_name.split('/')[-1]  # 获取路径的最后一部分作为地图名
+
+        if route_plan is not None:
+            route_plan = list(route_plan)
+            if len(route_plan) < 2 or self._compute_route_length(route_plan) <= 0:
+                raise ValueError('Route plan must contain at least two distinct waypoints')
+            if endless:
+                raise ValueError('An explicit route plan cannot be combined with endless mode')
 
         self.criteria_blocked = blocked.Blocked()
         self.criteria_collision = collision.Collision(self.vehicle, world)
@@ -44,13 +51,18 @@ class TaskVehicle(object):
 
         self._target_transforms = target_transforms  # transforms
 
-        self._planner = None if map_name == "Town03" else GlobalRoutePlanner(self._map, resolution=2.0)
+        self._planner = None if map_name == "Town03" or route_plan is not None else GlobalRoutePlanner(self._map, resolution=2.0)
 
         self._global_route = []
         self._global_plan_gps = []
         self._global_plan_world_coord = []
 
-        self._trace_route_to_global_target()
+        if route_plan is None:
+            self._trace_route_to_global_target()
+        else:
+            self._global_route = list(route_plan)
+            self._route_length = self._compute_route_length(self._global_route)
+            self._update_leaderboard_plan(self._global_route)
 
         self._spawn_transforms = spawn_transforms
         self._target_idx = 0

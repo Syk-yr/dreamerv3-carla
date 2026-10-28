@@ -1,6 +1,7 @@
 """Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
 
 from envs.carla_gym.core.task_actor.common.task_vehicle import TaskVehicle
+import carla
 import numpy as np
 
 from importlib import import_module
@@ -29,18 +30,29 @@ class EgoVehicleHandler(object):
         self._map = self._world.get_map()
         self._spawn_transforms = self._get_spawn_points(self._map)
 
-    def reset(self, task_config):
+    def reset(self, task_config, route_plans=None, spawn_index=None, align_spawn_to_road=False):
         actor_config = task_config['actors']
         route_config = task_config['routes']
         endless_config = task_config.get('endless')
 
         ev_spawn_locations = []
         for ev_id in actor_config:
+            route_plan = None if route_plans is None else route_plans.get(ev_id)
+            if route_plan is not None and len(route_plan) < 2:
+                raise ValueError('Route plan for {} must contain at least two waypoints'.format(ev_id))
             bp_filter = actor_config[ev_id]['model']
             blueprint = np.random.choice(self._world.get_blueprint_library().filter(bp_filter))
             blueprint.set_attribute('role_name', ev_id)
 
-            if len(route_config[ev_id]) == 0:
+            idx = 0
+            if spawn_index is not None:
+                idx = int(spawn_index)
+                if idx < 0 or idx >= len(route_config[ev_id]) - 1:
+                    raise ValueError('Invalid spawn index {} for {}'.format(idx, ev_id))
+                if route_plan is not None and idx >= len(route_plan) - 1:
+                    raise ValueError('Spawn index exceeds route plan for {}'.format(ev_id))
+                spawn_transform = route_config[ev_id][idx]
+            elif len(route_config[ev_id]) == 0:
                 spawn_transform = np.random.choice([x[1] for x in self._spawn_transforms])
             elif len(route_config[ev_id]) < 10:
                 idx = 0
@@ -51,10 +63,19 @@ class EgoVehicleHandler(object):
                 spawn_transform = route_config[ev_id][idx]
                 # spawn_transform = route_config[ev_id][0]
 
+            if align_spawn_to_road:
+                # Do not mutate cached route transforms when adjusting spawn height.
+                loc, rot = spawn_transform.location, spawn_transform.rotation
+                spawn_transform = carla.Transform(carla.Location(x=loc.x, y=loc.y, z=loc.z),
+                                                  carla.Rotation(pitch=rot.pitch, yaw=rot.yaw, roll=rot.roll))
             wp = self._map.get_waypoint(spawn_transform.location)
+            if wp is None:
+                raise RuntimeError('Cannot find a road waypoint for ego {}'.format(ev_id))
             spawn_transform.location.z = wp.transform.location.z + 1.321
 
             carla_vehicle = self._world.try_spawn_actor(blueprint, spawn_transform)
+            if carla_vehicle is None:
+                raise RuntimeError('Failed to spawn ego {} at {}'.format(ev_id, spawn_transform))
             self._world.tick()
 
             if endless_config is None:
@@ -62,7 +83,9 @@ class EgoVehicleHandler(object):
             else:
                 endless = endless_config[ev_id]
             target_transforms = route_config[ev_id][(idx+1):]
-            self.ego_vehicles[ev_id] = TaskVehicle(carla_vehicle, target_transforms, self._spawn_transforms, endless)
+            self.ego_vehicles[ev_id] = TaskVehicle(
+                carla_vehicle, target_transforms, self._spawn_transforms, endless,
+                route_plan=None if route_plan is None else route_plan[idx:])
 
             self.reward_handlers[ev_id] = self._build_instance(
                 self._reward_configs[ev_id], self.ego_vehicles[ev_id])
@@ -268,7 +291,10 @@ class EgoVehicleHandler(object):
                 wp_prev = wp
                 # wp_next = wp
                 while wp_prev.is_junction:
-                    wp_prev = wp_prev.previous(1.0)[0]
+                    previous = wp_prev.previous(1.0)
+                    if not previous:
+                        break
+                    wp_prev = previous[0]
                 spawn_transforms.append([wp_prev.road_id, wp_prev.transform])
                 if c_map.name == 'Town03' and (wp_prev.road_id == 44):
                     for _ in range(100):

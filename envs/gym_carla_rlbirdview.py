@@ -107,7 +107,7 @@ def stop_carla_servers(env_configs):
         server_utils.kill_carla(port + 6000)
 
 
-def make_env_fn(cfg, env_cfg, bev_noise_config=None):
+def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
     """Zero-arg factory building ONE single-agent CARLA env on env_cfg['port'].
 
     The factory is executed inside the Parallel worker process, so everything
@@ -149,6 +149,7 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None):
             **env_kwargs,
         )
         env = env_wrapper(env, id_suffix=f"sim{port}", **wrapper_kwargs)
+        env.eval_mode = bool(evaluation)
         return env
 
     return thunk
@@ -280,18 +281,14 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.last_steer = 0
         if self.eval_mode:
             base_env = self.env.unwrapped
-            vehicle_count = eval_num_zombie_vehicles[base_env.carla_map]
-            walker_count = eval_num_zombie_walkers[base_env.carla_map]
-            # ZombieVehicleHandler expects a two-value integer range and uses
-            # np.random.randint(low, high); [n, n + 1] therefore requests n.
-            base_env._task['num_zombie_vehicles'] = [
-                vehicle_count,
-                vehicle_count + 1,
-            ]
-            base_env._task['num_zombie_walkers'] = [
-                walker_count,
-                walker_count + 1,
-            ]
+            if (base_env.name != 'Bench2DriveEnv'
+                    and base_env.carla_map in eval_num_zombie_vehicles
+                    and base_env.carla_map in eval_num_zombie_walkers):
+                vehicle_count = eval_num_zombie_vehicles[base_env.carla_map]
+                walker_count = eval_num_zombie_walkers[base_env.carla_map]
+                # randint excludes its upper bound.
+                base_env._task['num_zombie_vehicles'] = [vehicle_count, vehicle_count + 1]
+                base_env._task['num_zombie_walkers'] = [walker_count, walker_count + 1]
             for ev_id in base_env.ev_handler._terminal_configs:
                 base_env.ev_handler._terminal_configs[ev_id]['kwargs']['eval_mode'] = True
         else:

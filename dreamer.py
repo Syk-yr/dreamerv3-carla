@@ -31,11 +31,11 @@ import time
 to_np = lambda x: x.detach().cpu().numpy()
 
 def get_cfg():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--configs", nargs="+")
     args, remaining = parser.parse_known_args()
     configs = yaml.safe_load(
-        (pathlib.Path(sys.argv[0]).parent / "configs.yaml").read_text()
+        (pathlib.Path(__file__).parent / "configs.yaml").read_text(encoding="utf-8")
     )
 
     def recursive_update(base, update):
@@ -45,11 +45,16 @@ def get_cfg():
             else:
                 base[key] = value
 
-    name_list = ["defaults", *args.configs] if args.configs else ["defaults"]
+    # Hydra overrides can follow --configs; argparse otherwise consumes them.
+    names = args.configs or []
+    hydra_overrides = [name for name in names if "=" in name]
+    names = [name for name in names if "=" not in name]
+    remaining = hydra_overrides + remaining
+    name_list = ["defaults", *names]
     defaults = {}
     for name in name_list:
         recursive_update(defaults, configs[name])
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     for key, value in sorted(defaults.items(), key=lambda x: x[0]):
         arg_type = args_type(value)
         parser.add_argument(f"--{key}", type=arg_type, default=arg_type(value))
@@ -67,12 +72,12 @@ def get_cfg():
     parser.add_argument('--nomlr', action='store_true')
     parser.add_argument('--nosimsr', action='store_true')
     parser.add_argument('--post_mlr', action='store_true')
-    return parser.parse_args(remaining)
+    return parser.parse_known_args(remaining)
 
 
-@hydra.main(config_path='/home/syk/workspace/HR/configs', config_name='train_dreamer.yaml')
+@hydra.main(config_path='configs', config_name='train_dreamer.yaml')
 def main(cfg):
-    config = get_cfg()
+    config = _dreamer_config
     configure_risk_labels(
         config.risk_horizon, config.risk_dist_cap, config.risk_ttc_safe
     )
@@ -201,4 +206,6 @@ def main(cfg):
 
 
 if __name__ == "__main__":
+    _dreamer_config, hydra_args = get_cfg()
+    sys.argv = [sys.argv[0], *hydra_args]
     main()

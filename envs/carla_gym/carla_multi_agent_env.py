@@ -110,20 +110,23 @@ class CarlaMultiAgentEnv(gym.Env):
         # self._wt_handler.reset(self._task['weather'])
         # logger.debug("_wt_handler reset done!!")
 
-        ev_spawn_locations = self._ev_handler.reset(self._task['ego_vehicles'])
-        logger.debug("_ev_handler reset done!!")
-
-        self._sa_handler.reset(self._task['scenario_actors'], self._ev_handler.ego_vehicles)
-        logger.debug("_sa_handler reset done!!")
-
-        # self._zw_handler.reset(self._task['num_zombie_walkers'], ev_spawn_locations)
-        # logger.debug("_zw_handler reset done!!")
-
-        self._zv_handler.reset(self._task['num_zombie_vehicles'], ev_spawn_locations)
-        logger.debug("_zv_handler reset done!!")
-
-        self._om_handler.reset(self._ev_handler.ego_vehicles)
-        logger.debug("_om_handler reset done!!")
+        try:
+            self._prepare_episode()
+            ev_spawn_locations = self._ev_handler.reset(
+                self._task['ego_vehicles'],
+                route_plans=self._task.get('route_plans'),
+                spawn_index=self._task.get('spawn_index'),
+                align_spawn_to_road=self._task.get('align_spawn_to_road', False))
+            self._sa_handler.reset(self._task['scenario_actors'], self._ev_handler.ego_vehicles)
+            self._spawn_scene_actors(ev_spawn_locations)
+            zombie_count = self._task['num_zombie_vehicles']
+            if len(zombie_count) == 2 and zombie_count[0] == zombie_count[1]:
+                zombie_count = [zombie_count[0], zombie_count[1] + 1]
+            self._zv_handler.reset(zombie_count, ev_spawn_locations)
+            self._om_handler.reset(self._ev_handler.ego_vehicles)
+        except Exception:
+            self.clean()
+            raise
 
         self._world.tick()
         self._spectator = self._world.get_spectator()
@@ -144,6 +147,15 @@ class CarlaMultiAgentEnv(gym.Env):
         # get obeservations
         obs_dict = self._om_handler.get_observation(self.timestamp)
         return obs_dict
+
+    def _prepare_episode(self):
+        """Optional suite hook after task selection and before ego spawn."""
+
+    def _spawn_scene_actors(self, ev_spawn_locations):
+        """Optional suite hook after ego spawn."""
+
+    def _tick_scene_actors(self):
+        """Optional suite hook before the world advances."""
     
     # def process_act(self, action):
     #     acc, steer = action.astype(np.float64)
@@ -244,6 +256,7 @@ class CarlaMultiAgentEnv(gym.Env):
     def step(self, control_dict):
         self._ev_handler.apply_control(control_dict)
         self._sa_handler.tick()
+        self._tick_scene_actors()
         # tick world
         self._world.tick()
 

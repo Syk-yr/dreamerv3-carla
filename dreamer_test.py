@@ -44,7 +44,7 @@ def get_cfg(run_dir):
     return config
 
 
-@hydra.main(config_path='/home/syk/workspace/HR/configs', config_name='train_dreamer.yaml')
+@hydra.main(config_path='configs', config_name='train_dreamer.yaml')
 def main(cfg):
     logdir = "/home/syk/workspace/HR/outputs/HR"
     config = get_cfg(logdir)

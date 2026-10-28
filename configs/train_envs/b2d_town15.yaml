@@ -1,0 +1,30 @@
+# @package _group_
+# Bench2Drive 0.0.4 scenes on Town15.
+# Town15 is the only large map whose birdview h5 is small (~137 MB/process),
+# so this entry is useful for a quick end-to-end check of the integration
+# before moving to Town12/Town13 (2.3 GB / 4.4 GB per process).
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town15
+    route_file: val
+    scenario_types: []
+    scenario_abilities: []
+    max_tasks: 0
+
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    route_resolution: 2.0
+
+    scenario_actors: all
+    actor_activation_distance: 45.0
+    max_scene_actors: 4
+
+    weather_mode: xml
+    weather_group: eval
+    weather_follow_route: true
+
+    num_zombie_vehicles: [40, 80]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]

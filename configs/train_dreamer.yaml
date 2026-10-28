@@ -68,6 +68,10 @@ log_level: INFO
 env_idx: 0
 port: 30020
 
+# 测试读取该目录中的 config.json 和 latest.pt；测试环境由 train_envs 选择。
+test_logdir: /home/syk/workspace/HR/outputs/HR
+test_episodes: 500
+
 
 
 
