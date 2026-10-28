@@ -6,3 +6,5 @@ dreamer:
       kwargs:
         input_states: [control, vel_xy]
         acc_as_action: True
+        # 0 disables diagnostic output; otherwise save every N policy steps.
+        diagnostic_interval: 50

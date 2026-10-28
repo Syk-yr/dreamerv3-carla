@@ -199,9 +199,21 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
         return env_maker(server_manager.env_configs[0])
 
 class RlBirdviewWrapper(gym.Wrapper):
-    def __init__(self, env, input_states=[], acc_as_action=False, id_suffix=""):
+    def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0):
         assert len(env.obs_configs) == 1
+        if isinstance(diagnostic_interval, bool) or not isinstance(diagnostic_interval, (int, np.integer)) or diagnostic_interval < 0:
+            raise ValueError('diagnostic_interval must be a nonnegative integer')
         self._ev_id = list(env.obs_configs.keys())[0]
+        self._diagnostic_interval = int(diagnostic_interval)
+        self._diagnostic_step = 0
+        self._diagnostic = None
+        if self._diagnostic_interval:
+            from envs.carla_gym.utils.diagnostic_image import DiagnosticImage
+            output_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                      'outputs', 'carla_diagnostics')
+            self._diagnostic = DiagnosticImage(
+                self._diagnostic_interval, output_dir, id_suffix or 'sim',
+                env.obs_configs[self._ev_id]['birdview'])
         # Two simulators started in the same second would otherwise share the
         # same episode id and corrupt each other's cache entries in simulate().
         self._id_suffix = f"-{id_suffix}" if id_suffix else ""
@@ -421,6 +433,13 @@ class RlBirdviewWrapper(gym.Wrapper):
         obs = self.update_obs(obs, is_first=False, done = done, info = info,reward=reward)
         info["discount"] = np.float32(not obs["is_terminal"])
         obs = self.add_interaction_metrics(obs, ttc_hint=self.ttc_from_info(info))
+
+        if self._diagnostic is not None:
+            self._diagnostic_step += 1
+            if self._diagnostic_step % self._diagnostic_interval == 0:
+                self._diagnostic.maybe_save(
+                    self.env.unwrapped, self._ev_id, obs_ma, action_ma[self._ev_id],
+                    reward, done, info, self.id, self._diagnostic_step)
 
         self._render_dict = {
             'timestamp': self.env.timestamp,
