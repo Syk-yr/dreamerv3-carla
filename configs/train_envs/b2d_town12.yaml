@@ -1,0 +1,36 @@
+# @package _group_
+# Bench2Drive 0.0.4 training roads: routes_training.xml
+#   90 routes x 5-10 km, Town12, ~50 scenarios per route.
+# One CARLA server is started per list entry, exactly like lb_data.yaml.
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town12
+    route_file: training          # training | validation | 220 | val | dev10 | /abs/path.xml
+
+    # ---- scene selection -------------------------------------------------
+    scenario_types: []            # e.g. [ParkingExit, ConstructionObstacle]
+    scenario_abilities: []        # Overtaking | Merging | Emergency_Brake | Give_Way | Traffic_Signs
+    route_ids: []                 # explicit XML route ids, [] = all
+    max_tasks: 1200               # stride-sampled (route, scenario) catalogue
+
+    # ---- episode window --------------------------------------------------
+    spawn_mode: near_scenario     # start the ego one approach_distance before the trigger
+    approach_distance: 60.0       # metres before the trigger point
+    max_route_len: 600.0          # metres kept after the spawn (route completion target)
+    scene_distance_cap: 60.0      # compress B2D's long "distance" params into the episode
+    route_resolution: 2.0         # metres between dense route waypoints
+
+    # ---- approximate scene actors ---------------------------------------
+    scenario_actors: all          # all | static | off
+    actor_activation_distance: 45.0
+    max_scene_actors: 4
+
+    # ---- weather ---------------------------------------------------------
+    weather_mode: xml             # xml | group | fixed
+    weather_group: train          # used when the XML has no weather (0.0.4 val) or mode=group
+    weather_follow_route: true
+
+    # ---- background traffic ---------------------------------------------
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]

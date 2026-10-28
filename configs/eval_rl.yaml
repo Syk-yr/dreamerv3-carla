@@ -1,0 +1,46 @@
+defaults:
+  - agent: ppo
+  - agent/ppo/policy: xtma_beta
+  - agent/ppo/training: ppo
+  - agent/ppo/obs_configs: birdview
+  - train_envs: lb_data
+actors:
+  hero:
+    agent: ppo
+    reward:
+      entry_point: reward.valeo_action:ValeoAction
+      kwargs: {}
+    terminal:
+      entry_point: terminal.valeo:Valeo
+      kwargs: 
+        is_timeout: true
+        max_step: 500
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: false
+        no_run_stop: false
+      
+env_wrapper:
+    entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
+    kwargs:
+      input_states: [control, vel_xy]
+      acc_as_action: True
+
+ev_id: hero
+carla_sh_path: /home/syk/CARLA_0.9.15/CarlaUE4.sh
+total_timesteps: 1e8
+seed: 3407
+kill_running: true
+dummy: false
+wb_project: train_rl
+wb_name: null
+wb_notes: null
+wb_tags: null
+curriculum: false
+no_rendering: false
+remove_final_steps: true
+resume: true
+log_video: false
+log_level: INFO
+env_idx: 0
+port: 30005

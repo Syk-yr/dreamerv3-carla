@@ -1,0 +1,30 @@
+# @package _group_
+# Bench2Drive 0.0.4 validation roads: routes_validation.xml
+#   20 routes, Town13, long routes with many scenarios - useful as a held-out
+#   town for generalisation experiments.
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town13
+    route_file: validation
+    scenario_types: []
+    scenario_abilities: []
+    route_ids: []
+    max_tasks: 600
+
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 600.0
+    scene_distance_cap: 60.0
+    route_resolution: 2.0
+
+    scenario_actors: all
+    actor_activation_distance: 45.0
+    max_scene_actors: 4
+
+    weather_mode: xml
+    weather_group: eval
+    weather_follow_route: true
+
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]

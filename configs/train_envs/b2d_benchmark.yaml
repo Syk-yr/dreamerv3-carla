@@ -1,0 +1,50 @@
+# @package _group_
+# Bench2Drive 0.0.4 benchmark scenes: bench2drive_0.0.4_val.xml
+#   220 routes = 44 scenarios x 5, spread over Town12/13/15 and the classic towns.
+# Each list entry starts its own CARLA server; run one town at a time on a
+# single-GPU machine, or add the remaining towns with their own gpu entry.
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town12
+    route_file: val
+    max_tasks: 0                  # 0 = keep every scene of this town
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town13
+    route_file: val
+    max_tasks: 0
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town15
+    route_file: val
+    max_tasks: 0
+    spawn_mode: near_scenario
+    approach_distance: 60.0
+    max_route_len: 400.0
+    scene_distance_cap: 60.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+  gpu: [0]

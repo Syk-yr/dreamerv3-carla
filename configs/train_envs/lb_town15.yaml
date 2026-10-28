@@ -1,0 +1,7 @@
+- env_id: Endless-v0
+  env_configs:
+    carla_map: Town15
+    num_zombie_vehicles: [20, 60]
+    num_zombie_walkers: [10, 30]
+    weather_group: train
+  gpu: [0]

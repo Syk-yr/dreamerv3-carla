@@ -1,0 +1,408 @@
+﻿"""Urban-driving reward for CARLA: safety / efficiency / comfort.
+
+This file replaces the carla-roach derived `valeo_action.py` that was in use.
+The old version summed a few heterogeneous terms and divided everything by 10,
+which made the individual terms incomparable and left two real holes:
+
+  * running a red light / stop sign was **not** punished at all (both the
+    terminal flag and the terminal reward were commented out), while standing
+    still at a red light *was* punished (-9 per step, because the traffic-light
+    part of `desired_speed` was commented out too).  Net effect: the agent was
+    paid to run red lights;
+  * `terminal_reward` for a crash was about -24 after the /10, i.e. ~30 steps
+    of normal driving, so crashing was cheap.
+
+Design (all per-step terms are individually bounded, terminal terms are one-shot):
+
+    reward = w_progress   * r_progress      # [0, 1]   route progress per step
+           + w_speed      * r_speed         # [-1, 1]  speed tracking vs safe speed
+           + w_time       * r_time          # -1 except a required stop
+           + w_headway    * r_headway       # [-1, 0]  TTC / time-headway to lead car
+           + w_outside    * r_outside       # [-1, 0]  outside driving lane
+           + w_wrong_lane * r_wrong_lane    # [-1, 0]  driving in the opposite lane
+           + w_reverse    * r_reverse       # [-1, 0]  moving backwards
+           + w_steer      * r_steer_rate    # [-1, 0]  comfort: steering rate
+           + w_accel      * r_accel         # [-1, 0]  comfort: longitudinal accel
+           + w_jerk       * r_jerk          # [-1, 0]  comfort: jerk
+           + w_lat_acc    * r_lat_acc       # [-1, 0]  comfort: lateral accel
+           + r_red_light                    # -w_red  one-shot, crossing on red
+           + r_stop_sign                    # -w_stop one-shot, rolling a stop sign
+           + terminal_reward                # from terminal/valeo.py
+
+Calibration (see tools/reward_probe.py and tools/reward_audit.py):
+  * ideal cruise  (v = v_des, centred, smooth)   ~ +1.4 .. +1.55 / step
+  * stand still   (not at a light / hazard)      ~ -0.05 / step
+  * required stop (safe speed zero, vehicle stopped)  0 before other penalties
+  * worst step    (outside lane, closing on car) ~ -3.2
+  * crash         (8 m/s into a car)             ~ -100 (≈ 65 steps of driving)
+  * success                                      ~ +120
+
+The `v_des` safe-speed profile is min(v_limit, v_curve, v_lead, v_red, v_stop),
+i.e. the same shape as an IDM/RSS style planner: curvature limits lateral
+acceleration, the lead vehicle is followed at a time headway, and traffic
+lights / stop signs produce a braking profile instead of a fixed 9.5 m ramp.
+"""
+
+import numpy as np
+
+import carla
+
+import envs.carla_gym.utils.transforms as trans_utils
+from envs.carla_gym.core.obs_manager.object_finder.vehicle import ObsManager as OmVehicle
+from envs.carla_gym.core.task_actor.common.task_vehicle import TaskVehicle
+from envs.carla_gym.utils.constants import CARLA_FPS
+from envs.carla_gym.utils.hazard_actor import lbc_hazard_vehicle
+from envs.carla_gym.utils.traffic_light import TrafficLightHandler
+
+
+DEFAULT_WEIGHTS = {
+    # ---- efficiency ------------------------------------------------------
+    "w_progress": 1.0,      # route progress, normalised by v_max * dt
+    "w_speed": 0.6,         # speed tracking error
+    "w_time": 0.05,         # constant cost per step (subtracted)
+    # ---- safety ----------------------------------------------------------
+    "w_headway": 1.0,       # TTC / time headway violation
+    "w_overspeed": 0.8,     # exceeding the safe speed (light / lead / curve)
+    "w_outside": 2.0,       # outside the driving lane (real infraction, dominates)
+    "w_wrong_lane": 1.5,    # against the traffic direction
+    "w_reverse": 0.5,       # rolling backwards
+    "w_red": 20.0,          # one-shot: crossing a red light
+    "w_stop": 12.0,         # one-shot: rolling a stop sign
+    # ---- comfort ---------------------------------------------------------
+    "w_steer": 0.25,        # steering rate
+    "w_accel": 0.15,        # longitudinal acceleration
+    "w_jerk": 0.10,         # jerk
+    "w_lat_acc": 0.25,      # lateral acceleration
+    # ---- lane keeping (continuous, gives a gradient before `outside_lane`
+    #      fires at lane_width/2 + 1.3 m) ----------------------------------
+    "w_lateral": 0.60,      # lateral offset to the route centre line
+    "w_heading": 0.30,      # heading error to the route
+    "lat_tol": 0.35,        # m, free play around the centre line
+    "lat_span": 1.50,       # m, penalty saturates at lat_tol + lat_span
+    "psi_tol_deg": 5.0,     # deg, free play in heading
+    "psi_span_deg": 40.0,   # deg, penalty saturates at psi_tol_deg + psi_span_deg
+    # ---- safe-speed profile ---------------------------------------------
+    "v_max": 7.6,           # m/s (~27 km/h), route speed limit
+    "v_min_curve": 2.5,     # m/s, never plan slower than this on a curve
+    "a_lat_max": 2.0,       # m/s^2 allowed lateral acceleration
+    "a_brake": 3.0,         # m/s^2 comfortable braking for the light/stop profile
+    "ttc_min": 2.0,         # s, time-to-collision below which we penalise
+    "thw_min": 1.0,         # s, time headway below which we penalise
+    "thw_target": 1.2,      # s, headway the lead-vehicle speed profile keeps
+    "follow_gain": 0.6,     # 1/s, how fast v_des reacts to headway error
+    "steer_rate_max": 1.5,  # 1/s, steering rate that saturates the comfort term
+    "accel_max": 3.0,       # m/s^2, acceleration that saturates the comfort term
+    "jerk_max": 15.0,       # m/s^3
+    "lat_acc_max": 2.0,     # m/s^2
+    "lead_horizon": 25.0,   # centre distance: includes both vehicle half-lengths
+}
+
+
+class ValeoAction(object):
+    """Per-step reward with an explicit, auditable breakdown."""
+
+    def __init__(self, ego_vehicle, **weights):
+        self._ego_vehicle: TaskVehicle = ego_vehicle
+
+        unknown = set(weights) - set(DEFAULT_WEIGHTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown reward kwargs {sorted(unknown)}; "
+                f"known keys are {sorted(DEFAULT_WEIGHTS)}"
+            )
+        self._w = dict(DEFAULT_WEIGHTS)
+        self._w.update(weights)
+
+        # 25 m detection range: the TTC term needs ~2 s of headway at city speed.
+        self.om_vehicle = OmVehicle(
+            {"max_detection_number": 10, "distance_threshold": self._w["lead_horizon"]}
+        )
+        self.om_vehicle.attach_ego_vehicle(self._ego_vehicle)
+
+        self._dt = 1.0 / CARLA_FPS
+        self.reset()
+
+        self._tl_offset = -0.8 * self._ego_vehicle.vehicle.bounding_box.extent.x
+
+    # ------------------------------------------------------------------ state
+    def reset(self):
+        """Clear the per-episode memory (called by the env on every reset)."""
+        self._last_action = np.zeros(2)
+        self._last_speed = 0.0
+        self._last_accel = 0.0
+        self._last_yaw = None
+        self._last_ev_loc = None
+        self._time_since_move = 0.0
+        self._has_last_action = False
+
+    # ------------------------------------------------------------- utilities
+    def _safe_speed(self, obs_vehicle, ev_transform, ev_speed, light_state, light_loc):
+        """min(v_limit, v_curve, v_lead, v_red, v_stop): an IDM/RSS-like profile."""
+        w = self._w
+        v_des = w["v_max"]
+        details = {"v_limit": v_des, "v_curve": v_des, "v_lead": v_des, "v_light": v_des, "v_stop": v_des}
+
+        # --- curvature ----------------------------------------------------
+        try:
+            route_plan = self._ego_vehicle.route_plan
+            if len(route_plan) >= 6:
+                wp0 = route_plan[0][0].transform
+                wp1 = route_plan[5][0].transform
+                ds = np.linalg.norm(
+                    [wp1.location.x - wp0.location.x, wp1.location.y - wp0.location.y]
+                )
+                if ds > 0.5:
+                    dpsi = np.deg2rad(
+                        abs(trans_utils.cast_angle(wp1.rotation.yaw - wp0.rotation.yaw))
+                    )
+                    kappa = dpsi / ds
+                    if kappa > 1e-3:
+                        v_curve = np.sqrt(w["a_lat_max"] / kappa)
+                        details["v_curve"] = float(
+                            np.clip(v_curve, w["v_min_curve"], w["v_max"])
+                        )
+        except (AttributeError, IndexError, TypeError):
+            pass
+        v_des = min(v_des, details["v_curve"])
+
+        # --- lead vehicle: keep a time headway, not just a distance --------
+        hazard = lbc_hazard_vehicle(
+            obs_vehicle,
+            proximity_threshold=w["lead_horizon"],
+            up_angle_th=30,
+            if_return_obs=True,
+        )
+        if hazard is not None:
+            ego_extent = float(self._ego_vehicle.vehicle.bounding_box.extent.x)
+            sv_extent = float(hazard["extent"][0])
+            gap = float(hazard["delta_location"][0]) - ego_extent - sv_extent
+            # `absolute_velocity` is already expressed in the ego frame.
+            v_lead = float(hazard["absolute_velocity"][0])
+            target_gap = max(2.0, w["thw_target"] * max(ev_speed, 0.0))
+            v_safe = v_lead + (gap - target_gap) * w["follow_gain"]
+            details["v_lead"] = float(np.clip(v_safe, 0.0, w["v_max"]))
+            if gap <= 1.0:
+                details["v_lead"] = 0.0
+        v_des = min(v_des, details["v_lead"])
+
+        # --- traffic light ------------------------------------------------
+        if light_state in (carla.TrafficLightState.Red, carla.TrafficLightState.Yellow):
+            if light_loc is not None:
+                dist = float(np.linalg.norm(light_loc[0:2]))
+                v_light = np.sqrt(2.0 * w["a_brake"] * max(0.0, dist - 1.0))
+                details["v_light"] = float(np.clip(v_light, 0.0, w["v_max"]))
+                if dist < 2.0:
+                    details["v_light"] = 0.0
+        v_des = min(v_des, details["v_light"])
+
+        # --- stop sign ----------------------------------------------------
+        try:
+            stop_sign = self._ego_vehicle.criteria_stop._target_stop_sign
+            if stop_sign is not None and not self._ego_vehicle.criteria_stop._stop_completed:
+                trans = stop_sign.get_transform()
+                loc_in_world = trans.transform(stop_sign.trigger_volume.location)
+                loc_in_ev = trans_utils.loc_global_to_ref(loc_in_world, ev_transform)
+                dist = float(np.linalg.norm([loc_in_ev.x, loc_in_ev.y]))
+                v_stop = np.sqrt(2.0 * w["a_brake"] * max(0.0, dist - 1.0))
+                details["v_stop"] = float(np.clip(v_stop, 0.0, w["v_max"]))
+                if dist < 2.0:
+                    details["v_stop"] = 0.0
+        except (AttributeError, TypeError):
+            pass
+        v_des = min(v_des, details["v_stop"])
+
+        return float(np.clip(v_des, 0.0, w["v_max"])), details
+
+    # ------------------------------------------------------------------ main
+    def get(self, terminal_reward):
+        w = self._w
+        ego_info = self._ego_vehicle.info_criteria
+        ev_transform = self._ego_vehicle.vehicle.get_transform()
+        ev_control = self._ego_vehicle.vehicle.get_control()
+        ev_vel = self._ego_vehicle.vehicle.get_velocity()
+        wp_transform = self._ego_vehicle.get_route_transform()
+
+        yaw = np.deg2rad(ev_transform.rotation.yaw)
+        forward_vec = np.array([np.cos(yaw), np.sin(yaw)])
+        vel_vec = np.array([ev_vel.x, ev_vel.y])
+        v_long = float(np.dot(vel_vec, forward_vec))
+        v_perp = float(abs(np.dot(vel_vec, np.array([-forward_vec[1], forward_vec[0]]))))
+        speed = float(np.linalg.norm(vel_vec))
+
+        obs_vehicle = self.om_vehicle.get_observation()
+        light_state, light_loc, _ = TrafficLightHandler.get_light_state(
+            self._ego_vehicle.vehicle, offset=self._tl_offset, dist_threshold=18.0
+        ) if getattr(TrafficLightHandler, "num_tl", 0) else (None, None, None)
+
+        v_des, v_details = self._safe_speed(obs_vehicle, ev_transform, v_long, light_state, light_loc)
+
+        # ---------------------------------------------------------- efficiency
+        psi_err = abs(np.deg2rad(trans_utils.cast_angle(ev_transform.rotation.yaw - wp_transform.rotation.yaw)))
+        ev_xy = np.array([ev_transform.location.x, ev_transform.location.y])
+        wp_forward = wp_transform.rotation.get_forward_vector()
+        if self._last_ev_loc is None:
+            ds_along = 0.0
+        else:
+            d_xy = ev_xy - self._last_ev_loc
+            if float(np.linalg.norm(d_xy)) > 3.0 * w["v_max"] * self._dt:
+                ds_along = 0.0  # teleport (episode reset)
+            else:
+                # signed projection on the route direction: reversing or moving
+                # sideways earns nothing, only forward progress does
+                ds_along = max(0.0, float(d_xy[0] * wp_forward.x + d_xy[1] * wp_forward.y))
+        self._last_ev_loc = ev_xy
+        # Credit only progress that the safe-speed profile permits. Otherwise
+        # progress + speed can outweigh the saturated overspeed penalty.
+        safe_fraction = v_des / w["v_max"]
+        r_progress = float(np.clip(ds_along / (w["v_max"] * self._dt), 0.0, safe_fraction))
+
+        # Efficiency: cruise credit, capped by the currently permitted speed.
+        err = v_long - w["v_max"]
+        if err <= 0.0:
+            r_speed = 1.0 - abs(err) / w["v_max"]
+        else:
+            r_speed = 1.0 - 2.0 * abs(err) / w["v_max"]
+        r_speed = float(np.clip(r_speed, -1.0, 1.0))
+        r_speed = min(r_speed, safe_fraction)
+
+        # safety: never exceed the *safe* speed (lead car / curve / light / stop).
+        # This is one-sided on purpose: going slower than the safe speed is always
+        # allowed, so stopping at a red light is not punished.
+        excess = max(0.0, v_long - v_des)
+        r_overspeed = -float(np.clip(excess / (0.3 * w["v_max"]), 0.0, 1.0))
+
+        # Waiting on a free road costs time; a required stop has neutral time cost.
+        r_time = 0.0 if v_des < 0.1 and abs(v_long) < 0.1 else -1.0
+
+        # -------------------------------------------------------------- safety
+        # headway: TTC to the lead car (only when closing), plus time headway
+        r_headway = 0.0
+        ttc = float("inf")
+        thw = float("inf")
+        hazard = lbc_hazard_vehicle(
+            obs_vehicle,
+            proximity_threshold=w["lead_horizon"],
+            up_angle_th=30,
+            if_return_obs=True,
+        )
+        if hazard is not None:
+            ego_extent = float(self._ego_vehicle.vehicle.bounding_box.extent.x)
+            sv_extent = float(hazard["extent"][0])
+            gap = max(0.0, float(hazard["delta_location"][0]) - ego_extent - sv_extent)
+            v_lead = float(hazard["absolute_velocity"][0])
+            closing = max(0.0, v_long - v_lead)
+            ttc = gap / closing if closing > 1e-3 else float("inf")
+            thw = gap / max(v_long, 0.1)
+            if ttc < w["ttc_min"]:
+                r_headway -= float(np.clip((w["ttc_min"] - ttc) / w["ttc_min"], 0.0, 1.0))
+            if thw < w["thw_min"]:
+                r_headway -= 0.5 * float(np.clip((w["thw_min"] - thw) / w["thw_min"], 0.0, 1.0))
+        r_headway = float(np.clip(r_headway, -1.0, 0.0))
+
+        outside = ego_info.get("outside_route_lane") or {}
+        r_outside = -1.0 if outside.get("outside_lane") else 0.0
+        r_wrong_lane = -1.0 if outside.get("wrong_lane") else 0.0
+        r_reverse = -1.0 if v_long < -0.5 else 0.0
+
+        # continuous lane keeping: shaped so the agent gets a gradient *before*
+        # the binary `outside_lane` flag fires at lane_width/2 + 1.3 m
+        lat = self._lateral(ev_transform, wp_transform)
+        r_lateral = -float(np.clip((lat - w["lat_tol"]) / w["lat_span"], 0.0, 1.0))
+        r_heading = -float(np.clip((np.rad2deg(psi_err) - w["psi_tol_deg"]) / w["psi_span_deg"],0.0,1.0,))
+
+        # one-shot event penalties: cheap to compute, impossible to farm
+        r_red_light = -1.0 if ego_info.get("run_red_light") is not None else 0.0
+        stop_info = ego_info.get("run_stop_sign")
+        r_stop_sign = -1.0 if (stop_info is not None and stop_info.get("event") == "run") else 0.0
+
+        # ------------------------------------------------------------- comfort
+        action = np.array([ev_control.throttle if ev_control.throttle > 0.0 else -ev_control.brake, ev_control.steer,],dtype=np.float64,)
+        if self._has_last_action:
+            d_steer = action[1] - self._last_action[1]
+        else:
+            d_steer = 0.0
+        r_steer_rate = -float(
+            np.clip(abs(d_steer) / self._dt / w["steer_rate_max"], 0.0, 1.0)
+        )
+
+        accel = (v_long - self._last_speed) / self._dt
+        jerk = (accel - self._last_accel) / self._dt
+        r_accel = -float(
+            np.clip((abs(accel) - 0.5 * w["accel_max"]) / (0.5 * w["accel_max"]), 0.0, 1.0)
+        )
+        r_jerk = -float(np.clip((abs(jerk) - 0.5 * w["jerk_max"]) / w["jerk_max"], 0.0, 1.0))
+        # lateral acceleration = v * yaw_rate (no extra state needed)
+        if self._last_yaw is None:
+            yaw_rate = 0.0
+        else:
+            yaw_rate = abs(np.deg2rad(trans_utils.cast_angle(ev_transform.rotation.yaw - self._last_yaw))) / self._dt
+        lat_acc = abs(v_long) * yaw_rate
+        r_lat_acc = -float(np.clip((lat_acc - w["lat_acc_max"]) / w["lat_acc_max"], 0.0, 1.0))
+
+        # -------------------------------------------------------------- total
+        # weighted contributions: this dict *is* the reward decomposition, so
+        # `sum(terms.values()) + terminal_reward == reward` by construction and
+        # every logged value is already in reward units (no raw/weighted mix).
+        terms = {
+            "reward_progress": w["w_progress"] * r_progress,
+            "reward_speed": w["w_speed"] * r_speed,
+            "reward_time": w["w_time"] * r_time,
+            "reward_overspeed": w["w_overspeed"] * r_overspeed,
+            "reward_headway": w["w_headway"] * r_headway,
+            "reward_outside_lane": w["w_outside"] * r_outside,
+            "reward_wrong_lane": w["w_wrong_lane"] * r_wrong_lane,
+            "reward_reverse": w["w_reverse"] * r_reverse,
+            "reward_lateral": w["w_lateral"] * r_lateral,
+            "reward_heading": w["w_heading"] * r_heading,
+            "reward_red_light": w["w_red"] * r_red_light,
+            "reward_stop_sign": w["w_stop"] * r_stop_sign,
+            "reward_steer_rate": w["w_steer"] * r_steer_rate,
+            "reward_accel": w["w_accel"] * r_accel,
+            "reward_jerk": w["w_jerk"] * r_jerk,
+            "reward_lat_acc": w["w_lat_acc"] * r_lat_acc,
+        }
+        reward = float(sum(terms.values()) + terminal_reward)
+
+        # remember state for the next step
+        self._last_action = action
+        self._last_speed = v_long
+        self._last_accel = accel
+        self._last_yaw = ev_transform.rotation.yaw
+        self._has_last_action = True
+
+        debug_texts = [
+            f'v:{v_long:4.1f}/{v_des:4.1f} des lat:{lat:4.2f} psi:{np.rad2deg(psi_err):4.0f}',
+            f'r_prog:{r_progress:4.2f} r_spd:{r_speed:5.2f} r_ovs:{r_overspeed:5.2f} r_hw:{r_headway:5.2f}',
+            f'r_lane:{(terms["reward_lateral"] + terms["reward_heading"] + terms["reward_outside_lane"] + terms["reward_wrong_lane"]):5.2f}'
+            f' r_cft:{(terms["reward_steer_rate"] + terms["reward_accel"] + terms["reward_jerk"] + terms["reward_lat_acc"]):5.2f}',
+            f'r_evt:{(terms["reward_red_light"] + terms["reward_stop_sign"]):5.2f}'
+            f' term:{terminal_reward:7.1f} sum:{reward:6.2f}',
+        ]
+        reward_debug = {
+            "debug_texts": debug_texts,
+            "reward": reward,
+            **terms,
+            # terminal & state, for auditing
+            "terminal_reward": terminal_reward,
+            "v_long": v_long,
+            "v_des": v_des,
+            "v_curve": v_details["v_curve"],
+            "v_lead": v_details["v_lead"],
+            "v_light": v_details["v_light"],
+            "v_stop": v_details["v_stop"],
+            "ttc": min(ttc, 99.0),
+            "thw": min(thw, 99.0),
+            "lat_acc": lat_acc,
+            "lat": lat,
+            "psi_err_deg": float(np.rad2deg(psi_err)),
+            "light_state": -1 if light_state is None else int(getattr(light_state, "value", -1)),
+            "light_name": "None" if light_state is None else str(getattr(light_state, "name", light_state)),
+        }
+        return float(reward), reward_debug
+
+    @staticmethod
+    def _lateral(ev_transform, wp_transform):
+        d_vec = ev_transform.location - wp_transform.location
+        forward = wp_transform.rotation.get_forward_vector()
+        right = np.array([-forward.y, forward.x], dtype=np.float32)
+        return float(abs(np.dot(right, np.array([d_vec.x, d_vec.y], dtype=np.float32))))
