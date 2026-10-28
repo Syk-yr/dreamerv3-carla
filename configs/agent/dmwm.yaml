@@ -1,0 +1,10 @@
+# @package _group_
+dmwm:
+  obs_configs: birdview
+  env_wrapper:
+      entry_point: envs.gym_carla_discrete:RlBirdviewWrapper
+      kwargs:
+        input_states: [control, vel_xy]
+        acc_as_action: True
+        discrete: False
+        only_image: True

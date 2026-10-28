@@ -1,0 +1,183 @@
+<?xml version="1.0" ?>
+<routes>
+  <route id="0">
+    <ego_vehicle id="hero">
+      <waypoint x="-1018.08" y="109.84" z="168.0" yaw="-149.37" pitch="0.0" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="1">
+    <ego_vehicle id="hero">
+      <waypoint x="-327.01" y="-240.16" z="147.22" yaw="94.65" pitch="4.72" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="2">
+    <ego_vehicle id="hero">
+      <waypoint x="-227.93" y="-385.38" z="134.8" yaw="-150.49" pitch="3.66" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="3">
+    <ego_vehicle id="hero">
+      <waypoint x="-215.45" y="-374.95" z="134.09" yaw="-150.49" pitch="2.14" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="4">
+    <ego_vehicle id="hero">
+      <waypoint x="-264.65" y="-459.55" z="139.88" yaw="102.78" pitch="-5.31" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="5">
+    <ego_vehicle id="hero">
+      <waypoint x="-291.51" y="-338.63" z="138.48" yaw="296.34" pitch="355.28" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="6">
+    <ego_vehicle id="hero">
+      <waypoint x="-168.37" y="-642.91" z="162.66" yaw="323.28" pitch="365.04" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="7">
+    <ego_vehicle id="hero">
+      <waypoint x="-64.19" y="-650.03" z="165.2" yaw="-138.53" pitch="0.77" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="8">
+    <ego_vehicle id="hero">
+      <waypoint x="-170.8" y="-714.14" z="166.13" yaw="37.27" pitch="-0.22" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="9">
+    <ego_vehicle id="hero">
+      <waypoint x="-233.93" y="-766.59" z="165.88" yaw="217.27" pitch="360.0" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="10">
+    <ego_vehicle id="hero">
+      <waypoint x="4.76" y="-123.24" z="125.82" yaw="291.03" pitch="359.21" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="11">
+    <ego_vehicle id="hero">
+      <waypoint x="-16.64" y="-205.76" z="126.92" yaw="48.35" pitch="-1.54" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="12">
+    <ego_vehicle id="hero">
+      <waypoint x="-228.63" y="150.95" z="156.32" yaw="0.0" pitch="-3.42" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="13">
+    <ego_vehicle id="hero">
+      <waypoint x="-228.63" y="153.95" z="156.32" yaw="0.0" pitch="-3.42" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="14">
+    <ego_vehicle id="hero">
+      <waypoint x="-155.24" y="210.9" z="154.38" yaw="292.86" pitch="355.29" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="15">
+    <ego_vehicle id="hero">
+      <waypoint x="-30.28" y="146.36" z="149.55" yaw="221.69" pitch="361.15" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="16">
+    <ego_vehicle id="hero">
+      <waypoint x="325.4" y="418.59" z="133.98" yaw="118.76" pitch="363.66" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="17">
+    <ego_vehicle id="hero">
+      <waypoint x="351.07" y="523.3" z="130.18" yaw="40.75" pitch="-5.56" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="18">
+    <ego_vehicle id="hero">
+      <waypoint x="50.47" y="527.06" z="129.99" yaw="40.75" pitch="-5.56" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="19">
+    <ego_vehicle id="hero">
+      <waypoint x="510.32" y="527.64" z="116.93" yaw="140.85" pitch="2.96" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="20">
+    <ego_vehicle id="hero">
+      <waypoint x="512.37" y="530.16" z="116.93" yaw="140.85" pitch="2.96" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="21">
+    <ego_vehicle id="hero">
+      <waypoint x="449.42" y="684.32" z="123.9" yaw="-97.93" pitch="-1.3" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="22">
+    <ego_vehicle id="hero">
+      <waypoint x="452.88" y="683.84" z="123.9" yaw="-97.93" pitch="-1.3" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="23">
+    <ego_vehicle id="hero">
+      <waypoint x="366.64" y="627.13" z="123.12" yaw="335.63" pitch="358.93" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="24">
+    <ego_vehicle id="hero">
+      <waypoint x="613.93" y="347.14" z="117.57" yaw="39.84" pitch="-0.63" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="25">
+    <ego_vehicle id="hero">
+      <waypoint x="612.01" y="349.44" z="117.57" yaw="39.84" pitch="-0.63" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="26">
+    <ego_vehicle id="hero">
+      <waypoint x="624.37" y="446.89" z="115.75" yaw="321.1" pitch="361.73" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="27">
+    <ego_vehicle id="hero">
+      <waypoint x="627.96" y="448.16" z="115.81" yaw="321.1" pitch="361.73" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="28">
+    <ego_vehicle id="hero">
+      <waypoint x="770.17" y="459.28" z="116.93" yaw="197.76" pitch="359.39" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="29">
+    <ego_vehicle id="hero">
+      <waypoint x="771.09" y="316.09" z="122.82" yaw="140.81" pitch="-3.43" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="30">
+    <ego_vehicle id="hero">
+      <waypoint x="773.14" y="318.61" z="122.82" yaw="140.81" pitch="-3.43" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="31">
+    <ego_vehicle id="hero">
+      <waypoint x="871.25" y="250.42" z="129.94" yaw="-39.01" pitch="3.45" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="32">
+    <ego_vehicle id="hero">
+      <waypoint x="869.2" y="247.9" z="129.94" yaw="-39.01" pitch="3.45" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="33">
+    <ego_vehicle id="hero">
+      <waypoint x="972.87" y="259.69" z="130.73" yaw="-138.71" pitch="1.96" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="34">
+    <ego_vehicle id="hero">
+      <waypoint x="979.69" y="261.0" z="130.52" yaw="-138.85" pitch="1.96" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+  <route id="35">
+    <ego_vehicle id="hero">
+      <waypoint x="845.5" y="153.61" z="133.27" yaw="40.47" pitch="358.62" roll="0.0"/>
+    </ego_vehicle>
+  </route>
+</routes>

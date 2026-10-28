@@ -1,0 +1,40 @@
+defaults:
+  - train_envs: lb_data
+  - agent/dreamer/obs_configs: birdview
+  - _self_
+
+dataset_root: ''
+carla_sh_path: '~/CARLA_0.9.15/CarlaUE4.sh'
+port: 2000
+n_episodes: 200
+
+ev_id: hero
+resume: true
+log_level: INFO
+host: localhost
+seed: 3407
+no_rendering: false
+kill_running: true
+remove_final_steps: true
+log_video: false
+env_idx: 0
+
+actors:
+  hero:
+    reward:
+      entry_point: reward.valeo_action:ValeoAction
+    terminal:
+      # entry_point: terminal.leaderboard_dagger:LeaderboardDagger
+      # kwargs:
+      #   max_time: 500
+      #   no_collision: true
+      #   no_run_rl: false
+      #   no_run_stop: false
+      entry_point: terminal.valeo:Valeo
+      kwargs:
+        is_timeout: true
+        max_step: 500
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: false
+        no_run_stop: false
