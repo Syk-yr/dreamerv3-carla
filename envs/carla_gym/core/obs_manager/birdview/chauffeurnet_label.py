@@ -11,6 +11,7 @@ import h5py
 
 from envs.carla_gym.core.obs_manager.obs_manager import ObsManagerBase
 from envs.carla_gym.utils.traffic_light import TrafficLightHandler
+from envs.carla_gym.core.obs_manager.birdview.warp_utils import warp_map_mask
 
 # 全局地图缓存，避免重复加载
 _map_cache_label = {}
@@ -190,10 +191,9 @@ class ObsManager(ObsManagerBase):
             = self._get_history_masks(M_warp)
 
         # road_mask, lane_mask
-        road_mask = cv.warpAffine(self._road, M_warp, (self._width, self._width)).astype(bool)
-        lane_mask_all = cv.warpAffine(self._lane_marking_all, M_warp, (self._width, self._width)).astype(bool)
-        lane_mask_broken = cv.warpAffine(self._lane_marking_white_broken, M_warp,
-                                         (self._width, self._width)).astype(bool)
+        road_mask = warp_map_mask(self._road, M_warp, self._width)
+        lane_mask_all = warp_map_mask(self._lane_marking_all, M_warp, self._width)
+        lane_mask_broken = warp_map_mask(self._lane_marking_white_broken, M_warp, self._width)
 
         # route_mask
         route_mask = np.zeros([self._width, self._width], dtype=np.uint8)
