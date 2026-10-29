@@ -60,7 +60,9 @@ seed: 1002
 kill_running: true
 dummy: true
 curriculum: false
-no_rendering: false
+# BEV uses map/actor state, so Unreal rendering is unnecessary. RGB needs false.
+no_rendering: true
+carla_quality: Low
 remove_final_steps: true
 resume: true
 log_video: false

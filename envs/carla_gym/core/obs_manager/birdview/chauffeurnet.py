@@ -7,14 +7,12 @@ from gym import spaces
 import cv2 as cv
 from collections import deque
 from pathlib import Path
-import h5py
 
 from envs.carla_gym.core.obs_manager.obs_manager import ObsManagerBase
 from envs.carla_gym.utils.traffic_light import TrafficLightHandler
 from envs.carla_gym.core.obs_manager.birdview.warp_utils import warp_map_mask
 
-# 全局地图缓存，避免重复加载
-_map_cache = {}
+from envs.carla_gym.core.obs_manager.birdview.map_cache import load_map_data
 
 COLOR_BLACK = (0, 0, 0)
 COLOR_RED = (255, 0, 0)
@@ -82,6 +80,7 @@ class ObsManager(ObsManagerBase):
         self._map_dir = Path(__file__).resolve().parent / 'maps'
         
         # 地图数据缓存
+        self._map_data = None
         self._road = None
         self._lane_marking_all = None
         self._lane_marking_white_broken = None
@@ -181,56 +180,13 @@ class ObsManager(ObsManagerBase):
             self._current_map_name = map_name
 
     def _load_map_data(self, map_name):
-        """加载地图数据，使用缓存避免重复加载"""
-        global _map_cache
-        
-        if map_name in _map_cache:
-            # 从缓存中获取地图数据
-            cached_data = _map_cache[map_name]
-            self._road = cached_data['road']
-            self._lane_marking_all = cached_data['lane_marking_all']
-            self._lane_marking_white_broken = cached_data['lane_marking_white_broken']
-            self._world_offset = cached_data['world_offset']
-            # print(f"Map data loaded from cache for: {map_name}")
-        else:
-            # 从文件加载地图数据并缓存
-            print(f"Loading map data from file for: {map_name}")
-            maps_h5_path = self._map_dir / (map_name + '.h5')
-            
-            with h5py.File(maps_h5_path, 'r', libver='latest', swmr=True) as hf:
-                # 读取道路mask
-                self._road = np.array(hf['road'], dtype=np.uint8)
-                # 读取所有车道线mask
-                self._lane_marking_all = np.array(hf['lane_marking_all'], dtype=np.uint8)
-                # 读取白色虚线mask
-                self._lane_marking_white_broken = np.array(hf['lane_marking_white_broken'], dtype=np.uint8)
-                # 以下注释掉的内容可根据需要打开，分别为路肩、停车区、人行道、黄色虚线、黄色实线、白色实线等mask
-                # self._shoulder = np.array(hf['shoulder'], dtype=np.uint8)
-                # self._parking = np.array(hf['parking'], dtype=np.uint8)
-                # self._sidewalk = np.array(hf['sidewalk'], dtype=np.uint8)
-                # self._lane_marking_yellow_broken = np.array(hf['lane_marking_yellow_broken'], dtype=np.uint8)
-                # self._lane_marking_yellow_solid = np.array(hf['lane_marking_yellow_solid'], dtype=np.uint8)
-                # self._lane_marking_white_solid = np.array(hf['lane_marking_white_solid'], dtype=np.uint8)
-
-                # 读取世界坐标系偏移量
-                self._world_offset = np.array(hf.attrs['world_offset_in_meters'], dtype=np.float32)
-                # 检查像素与米的比例是否一致
-                assert np.isclose(self._pixels_per_meter, float(hf.attrs['pixels_per_meter']))
-
-            # 缓存地图数据
-            _map_cache[map_name] = {
-                'road': self._road,
-                'lane_marking_all': self._lane_marking_all,
-                'lane_marking_white_broken': self._lane_marking_white_broken,
-                'world_offset': self._world_offset
-            }
-            print(f"Map data cached for: {map_name}")
-
-        # 计算感兴趣区域的距离阈值（单位：米），用于筛选周围物体
+        data = load_map_data(self._map_dir / (map_name + '.h5'), self._pixels_per_meter)
+        self._map_data = data
+        self._road = data['road']
+        self._lane_marking_all = data['lane_marking_all']
+        self._lane_marking_white_broken = data['lane_marking_white_broken']
+        self._world_offset = data['world_offset']
         self._distance_threshold = np.ceil(self._width / self._pixels_per_meter)
-        # 可选：对道路mask进行膨胀操作，lbc绘制道路多边形时有10px边界
-        # kernel = np.ones((11, 11), np.uint8)
-        # self._road = cv.dilate(self._road, kernel, iterations=1)
 
     @staticmethod
     def _get_stops(criteria_stop):

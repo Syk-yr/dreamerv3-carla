@@ -22,6 +22,18 @@ Bench2Drive 的路线和场景参数来自本项目内的 XML；场景参与者�
 
 运行前需要 CARLA 服务端及对应地图、HR 的 Python 依赖和当前观测分辨率匹配的 birdview H5 地图。缺失 H5 时环境启动前会输出生成命令；Town12/13 地图占用内存较大，建议先用 `b2d_town15` 做单实例检查。启动器会结束所选 RPC 端口上的现有进程，因此请先选择空闲端口，并通过 `port=...` 指定。
 
-BEV 地图在 `CarlaMultiAgentEnv.__init__` 完成 CARLA 初始化后立即预加载，早于首次 `reset()` 创建自车；Bench2Drive 和 Roundabout 都自动生效，无需增加配置。仅加载已配置观测需要的当前 Town H5，`chauffeurnet` 和 `chauffeurnet_label` 各自复用原有进程内缓存；每轮重建观测管理器时从缓存获取数组，不重复读文件。
+BEV 地图在 `CarlaMultiAgentEnv.__init__` 完成 CARLA 初始化后预先打开 H5 并检查元数据，早于首次 `reset()` 创建自车；Bench2Drive 和 Roundabout 都自动生效。`chauffeurnet` 和 `chauffeurnet_label` 共用进程内的只读数据集缓存；每帧只读取仿射裁剪所需的区域。HDF5 每层使用最多 4 MiB 的像素块缓存（三层合计 12 MiB，不包括文件元数据和输出图像），最近使用的 4 张地图保留打开状态；已绑定自车仍持有其所需的数据集。
 
-`attach_ego_vehicle()` 仍按自车实际所在世界检查地图。若初始化预加载 Town12，而绑定自车时已切换到 Town15，则自动使用 Town15 缓存，缓存未命中时读取对应 H5。也可在观测管理器创建后调用 `env.om_handler.preload_map('Town15')` 提前准备观测地图；该调用只加载本地 BEV 数据，不会执行服务端 `load_world`，也不会重建路线或交通管理器。多个训练进程各自维护缓存，预加载只是提前首次读取的时间，不会降低总加载开销或跨进程共享地图内存。
+`attach_ego_vehicle()` 仍按自车实际所在世界检查地图。若初始化预加载 Town12，而绑定自车时已切换到 Town15，则自动打开 Town15 的缓存。也可在观测管理器创建后调用 `env.om_handler.preload_map('Town15')` 提前准备观测地图；该调用只打开本地 BEV 数据，不会执行服务端 `load_world`，也不会重建路线或交通管理器。多个训练进程各自维护有限的分块缓存，不跨进程传递 HDF5 句柄或 CARLA 对象。
+
+三路 BEV 训练继续使用固定 Town12/13/15 的 server：
+
+```bash
+python dreamer.py train_envs=b2d_benchmark no_rendering=true carla_quality=Low --logdir /absolute/path/to/run_b2d
+```
+
+`configs/train_dreamer.yaml` 默认 `no_rendering: true`、`carla_quality: Low`。`-RenderOffScreen` 仅隐藏窗口，仍会渲染；这里通过 CARLA WorldSettings 真正关闭渲染，并在加载 Town 前设置、跨地图加载时保留。BEV 来自 H5 和 actor 状态，采样诊断图片仍可使用。需要 RGB 摄像头时设置 `no_rendering=false`，需要原画质时设置 `carla_quality=Epic`；启用摄像头且关闭渲染的冲突配置会报错。
+
+训练和测试入口在创建模型前依次准备每个 worker 的首个场景，包括路线、参与车辆和首帧观测。首次 `reset()` 复用这份观测，不额外生成一轮场景；训练中保持固定 Town，每轮仍按原逻辑更换任务和重建场景 actor。断点权重先加载到 CPU，复制进模型后删除临时字典，避免 GPU 上保留第二份权重。此改动没有新增 optimizer/RNG 状态恢复语义。
+
+离线检查：`python tools/test_carla_memory.py`；地图测速：`python tools/benchmark_bev_map_io.py`。2026-10-29 本地 Windows、OpenCV 4.9、真实 Town12/13/15 H5，沿每张地图第一条验证路线采样 200 帧，三层读取及裁剪平均分别 1.013 / 0.906 / 0.857 ms，p95 分别 1.716 / 1.642 / 1.545 ms；进程 RSS 增量合计约 11.6 MiB。原整图三层 uint8 数组理论合计约 19.11 GiB。该测试未启动 CARLA，不代表 Linux 冷磁盘读取、完整环境帧率或训练显存峰值；三 server 的实际恢复训练仍需在目标机器验证。

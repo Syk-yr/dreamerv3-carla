@@ -17,6 +17,7 @@ from envs.gym_carla_rlbirdview import (
     make_env_fn,
     start_carla_servers,
     stop_carla_servers,
+    prepare_carla_envs,
 )
 import hydra
 from utils.tools import *
@@ -134,6 +135,7 @@ def main(cfg):
         train_envs = [Parallel(fn, "process") for fn in env_fns]
     else:
         train_envs = [Damy(fn()) for fn in env_fns]
+    prepare_carla_envs(train_envs)
     action_spaces = [env.action_space for env in train_envs]
     acts = action_spaces[0]
     config.num_actions = acts.n if hasattr(acts, "n") else acts.shape[0]
@@ -173,8 +175,10 @@ def main(cfg):
     checkpoint_path = logdir / "latest.pt"
     if checkpoint_path.exists():
         print(f"Loading checkpoint from {checkpoint_path}")
-        checkpoint = torch.load(checkpoint_path, weights_only=True, map_location=config.device)
+        # A GPU checkpoint duplicates the live model and survives through training.
+        checkpoint = torch.load(checkpoint_path, weights_only=True, map_location='cpu')
         missing, unexpected = agent.load_state_dict(checkpoint, strict=False)
+        del checkpoint
         if missing:
             print(f"[checkpoint] Missing keys ({len(missing)}): {missing[:5]}"+ (" ..." if len(missing) > 5 else ""))
         if unexpected:

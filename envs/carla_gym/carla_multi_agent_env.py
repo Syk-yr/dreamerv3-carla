@@ -307,7 +307,17 @@ class CarlaMultiAgentEnv(gym.Env):
                 client = None
 
         self._client = client
-        self._world = client.load_world(carla_map)
+        # CARLA 0.9.15 can preserve settings while loading a town. Disable
+        # rendering before the expensive map load, as well as on the new world.
+        if no_rendering:
+            current_world = client.get_world()
+            settings = current_world.get_settings()
+            settings.synchronous_mode = False
+            settings.no_rendering_mode = True
+            current_world.apply_settings(settings)
+            self._world = client.load_world(carla_map, reset_settings=False)
+        else:
+            self._world = client.load_world(carla_map)
         self._tm = client.get_trafficmanager(port+6000)
 
         self.set_sync_mode(True)

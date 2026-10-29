@@ -22,6 +22,7 @@ from envs.gym_carla_rlbirdview import (
     make_env_fn,
     start_carla_servers,
     stop_carla_servers,
+    prepare_carla_envs,
 )
 import collections
 from utils.logger import FullLogger,SimpleLogger
@@ -93,13 +94,14 @@ def main(cfg):
         if bev_noise_config is not None:
             env_bev_noise_config = dict(bev_noise_config)
             env_bev_noise_config["seed"] += env_idx
-        env_fns.append(make_env_fn(cfg, env_cfg, env_bev_noise_config))
+        env_fns.append(make_env_fn(cfg, env_cfg, env_bev_noise_config, evaluation=True))
 
     if config.parallel:
         eavl_envs = [Parallel(fn, "process") for fn in env_fns]
     else:
         eavl_envs = [Damy(fn()) for fn in env_fns]
 
+    prepare_carla_envs(eavl_envs)
     acts = eavl_envs[0].action_space
     config.num_actions = acts.n if hasattr(acts, "n") else acts.shape[0]
 
@@ -117,8 +119,9 @@ def main(cfg):
     checkpoint_path = logdir / "latest.pt"
     if checkpoint_path.exists():
         print(f"Loading checkpoint from {checkpoint_path}")
-        checkpoint = torch.load(checkpoint_path, weights_only=True, map_location=config.device)
+        checkpoint = torch.load(checkpoint_path, weights_only=True, map_location='cpu')
         missing, unexpected = agent.load_state_dict(checkpoint, strict=False)
+        del checkpoint
         if missing:
             print(f"[checkpoint] Missing keys ({len(missing)}): {missing[:5]}"+ (" ..." if len(missing) > 5 else ""))
         if unexpected:

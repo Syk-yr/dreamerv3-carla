@@ -65,6 +65,26 @@ def _wait_carla_ready(port, timeout=180.0, interval=2.0):
     raise RuntimeError(f"CARLA on port {port} not ready after {timeout:.0f}s")
 
 
+def _no_rendering_from_cfg(cfg, obs_configs):
+    no_rendering = cfg.get('no_rendering', False)
+    if not isinstance(no_rendering, bool):
+        raise ValueError('no_rendering must be true or false')
+    if no_rendering and any(
+            obs['module'].startswith('camera.')
+            for actor_obs in obs_configs.values() for obs in actor_obs.values()):
+        raise ValueError('Camera observations require no_rendering=false')
+    return no_rendering
+
+
+def prepare_carla_envs(envs):
+    """Finish each initial scene before allocating the model/checkpoint on GPU."""
+    for env in envs:
+        ready = env.prepare()
+        if callable(ready):  # Parallel future; Damy returns the result directly.
+            ready = ready()
+        print(f'[carla] scene ready: {ready}', flush=True)
+
+
 def start_carla_servers(cfg):
     """Start one CARLA server per entry of cfg.train_envs, once, in the parent.
 
@@ -76,6 +96,7 @@ def start_carla_servers(cfg):
     obs_configs = {
         cfg.ev_id: OmegaConf.to_container(cfg.agent[agent_name].obs_configs, resolve=True)
     }
+    _no_rendering_from_cfg(cfg, obs_configs)
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
     extra_args = "-RenderOffScreen"
     if not os.environ.get("DISPLAY"):
@@ -85,6 +106,7 @@ def start_carla_servers(cfg):
         port=cfg.port,
         configs=cfg.train_envs,
         extra_args=extra_args,
+        quality=cfg.get('carla_quality', 'Low'),
     )
     manager.start()
     for env_cfg in manager.env_configs:
@@ -134,6 +156,7 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
     env_id = str(env_cfg["env_id"])
     port = int(env_cfg["port"])
     env_kwargs = dict(env_cfg["env_configs"])
+    no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
 
     def thunk():
         env_wrapper = config_utils.load_entry_point(wrapper_entry_point)
@@ -145,7 +168,7 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
             host="localhost",
             port=port,
             seed=seed,
-            no_rendering=False,
+            no_rendering=no_rendering,
             **env_kwargs,
         )
         env = env_wrapper(env, id_suffix=f"sim{port}", **wrapper_kwargs)
@@ -164,10 +187,11 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
     set_random_seed(cfg.seed, using_cuda=True)
 
     # start carla servers
-    server_manager = server_utils.CarlaServerManager(cfg.carla_sh_path, port=cfg.port, configs=cfg.train_envs)
-    server_manager.start()
-
+    server_manager = server_utils.CarlaServerManager(
+        cfg.carla_sh_path, port=cfg.port, configs=cfg.train_envs,
+        quality=cfg.get('carla_quality', 'Low'), extra_args='-RenderOffScreen')
     obs_configs = {cfg.ev_id: OmegaConf.to_container(cfg_agent.obs_configs)}
+    no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
     if bev_noise_config is not None:
         birdview_config = obs_configs[cfg.ev_id].get('birdview')
         if birdview_config is None:
@@ -181,11 +205,12 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
     wrapper_kargs = cfg_agent.env_wrapper.kwargs
 
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
+    server_manager.start()
 
     def env_maker(config):
         env = gym.make(config['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
                        terminal_configs=terminal_configs, host='localhost', port=config['port'],
-                       seed=cfg.seed, no_rendering=False, **config['env_configs'])
+                       seed=cfg.seed, no_rendering=no_rendering, **config['env_configs'])
         env = EnvWrapper(env, **wrapper_kargs)
         return env
     
@@ -207,6 +232,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._diagnostic_interval = int(diagnostic_interval)
         self._diagnostic_step = 0
         self._diagnostic = None
+        self._prepared_reset = None
         if self._diagnostic_interval:
             from envs.carla_gym.utils.diagnostic_image import DiagnosticImage
             output_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -288,7 +314,16 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.eval_mode = False
         
 
+    def prepare(self):
+        """Warm route, actors and the initial BEV once; retain its reset result."""
+        if self._prepared_reset is None:
+            self._prepared_reset = self.reset()
+        return {'sim': self._id_suffix, 'town': self.env.unwrapped.carla_map}
+
     def reset(self):
+        if self._prepared_reset is not None:
+            obs, self._prepared_reset = self._prepared_reset, None
+            return obs
         self.env.set_task_idx(np.random.choice(self.env.num_tasks))
         self.last_steer = 0
         if self.eval_mode:
@@ -420,6 +455,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         return obs
 
     def step(self, action):
+        self._prepared_reset = None
         if isinstance(action, dict):
             action = action['action']
         action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}

@@ -22,7 +22,10 @@ def kill_carla(port=2005):
 
 
 class CarlaServerManager():
-    def __init__(self, carla_sh_str, port=2000, configs=None, t_sleep=5, extra_args=""):
+    def __init__(self, carla_sh_str, port=2000, configs=None, t_sleep=5, extra_args="", quality='Epic'):
+        if quality not in ('Low', 'Epic'):
+            raise ValueError('CARLA quality must be Low or Epic')
+        self._quality = quality
         self._carla_sh_str = carla_sh_str
         self._extra_args = extra_args
         self.port = port
@@ -50,7 +53,7 @@ class CarlaServerManager():
         for cfg in self.env_configs:
             kill_carla(cfg["port"])
             cmd = f'CUDA_VISIBLE_DEVICES={cfg["gpu"]} bash {self._carla_sh_str} ' \
-                f'-fps={CARLA_FPS}  -quality-level=Epic -carla-rpc-port={cfg["port"]} {self._extra_args}' #  Epic
+                f'-fps={CARLA_FPS} -quality-level={self._quality} -carla-rpc-port={cfg["port"]} {self._extra_args}'
             log.info(cmd)
             server_process = subprocess.Popen(cmd, shell=True, preexec_fn=os.setsid)
             time.sleep(self._t_sleep)
