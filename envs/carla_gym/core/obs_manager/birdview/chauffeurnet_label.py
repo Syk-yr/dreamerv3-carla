@@ -82,10 +82,12 @@ class ObsManager(ObsManagerBase):
     def attach_ego_vehicle(self, parent_actor):
         self._parent_actor = parent_actor
         self._world = self._parent_actor.vehicle.get_world()
-        
+        self.preload_map(self._world.get_map().name)
+
+    def preload_map(self, map_name):
+        """Load label map data before spawning actors, with attach-time fallback."""
         # 从完整路径中提取地图名称
-        full_map_name = self._world.get_map().name
-        map_name = full_map_name.split('/')[-1]
+        map_name = map_name.split('/')[-1]
         
         # 检查是否需要加载新的地图数据
         if self._current_map_name != map_name:

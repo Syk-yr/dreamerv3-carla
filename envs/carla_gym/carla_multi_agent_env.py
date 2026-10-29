@@ -34,6 +34,8 @@ class CarlaMultiAgentEnv(gym.Env):
 
         # define observation spaces exposed to agent
         self._om_handler = ObsManagerHandler(obs_configs)
+        # Read static BEV maps after CARLA initialization, before ego creation.
+        self._om_handler.preload_map(self._world.get_map().name)
         # this contains all info related to reward, traffic lights violations etc
         self._ev_handler = EgoVehicleHandler(self._client, reward_configs, terminal_configs)
         # self._zw_handler = ZombieWalkerHandler(self._client)

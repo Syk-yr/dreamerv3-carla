@@ -168,9 +168,13 @@ class ObsManager(ObsManagerBase):
         # 获取CARLA世界对象
         self._world = self._parent_actor.vehicle.get_world()
         self._previous_clean_dynamic = None
+        # Recheck the actor's actual town even when another map was preloaded.
+        self.preload_map(self._world.get_map().name)
+
+    def preload_map(self, map_name):
+        """Load static BEV data without an ego actor; reuse the process cache."""
         # 从完整路径中提取地图名称，例如从 "Carla/Maps/Town03" 提取 "Town03"
-        full_map_name = self._world.get_map().name
-        map_name = full_map_name.split('/')[-1]  # 获取路径的最后一部分作为地图名
+        map_name = map_name.split('/')[-1]
         
         # 检查是否需要加载新的地图数据
         if self._current_map_name != map_name:

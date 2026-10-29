@@ -10,6 +10,14 @@ class ObsManagerHandler(object):
         self._obs_configs = obs_configs
         self._init_obs_managers()
 
+    def preload_map(self, map_name):
+        """Warm configured map observations without attaching or spawning sensors."""
+        for om_dict in self._obs_managers.values():
+            for om in om_dict.values():
+                preload = getattr(om, 'preload_map', None)
+                if preload is not None:
+                    preload(map_name)
+
     def get_observation(self, timestamp):
         obs_dict = {}
         for ev_id, om_dict in self._obs_managers.items():

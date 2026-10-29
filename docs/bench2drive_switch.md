@@ -21,3 +21,7 @@ python dreamer_test.py train_envs=b2d_town15 test_logdir=/absolute/path/to/run_b
 Bench2Drive 的路线和场景参数来自本项目内的 XML；场景参与者由 HR 的生成器近似实现，行为不等同于官方 ScenarioRunner 的行为树。生成场景、导航、闭环稳定性及评测指标仍需要在对应 CARLA 版本和地图中验证。
 
 运行前需要 CARLA 服务端及对应地图、HR 的 Python 依赖和当前观测分辨率匹配的 birdview H5 地图。缺失 H5 时环境启动前会输出生成命令；Town12/13 地图占用内存较大，建议先用 `b2d_town15` 做单实例检查。启动器会结束所选 RPC 端口上的现有进程，因此请先选择空闲端口，并通过 `port=...` 指定。
+
+BEV 地图在 `CarlaMultiAgentEnv.__init__` 完成 CARLA 初始化后立即预加载，早于首次 `reset()` 创建自车；Bench2Drive 和 Roundabout 都自动生效，无需增加配置。仅加载已配置观测需要的当前 Town H5，`chauffeurnet` 和 `chauffeurnet_label` 各自复用原有进程内缓存；每轮重建观测管理器时从缓存获取数组，不重复读文件。
+
+`attach_ego_vehicle()` 仍按自车实际所在世界检查地图。若初始化预加载 Town12，而绑定自车时已切换到 Town15，则自动使用 Town15 缓存，缓存未命中时读取对应 H5。也可在观测管理器创建后调用 `env.om_handler.preload_map('Town15')` 提前准备观测地图；该调用只加载本地 BEV 数据，不会执行服务端 `load_world`，也不会重建路线或交通管理器。多个训练进程各自维护缓存，预加载只是提前首次读取的时间，不会降低总加载开销或跨进程共享地图内存。
