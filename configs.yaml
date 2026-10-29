@@ -1,5 +1,5 @@
 defaults:
-  logdir: '/home/syk/workspace/HR/outputs/HR'
+  logdir: '/home/syk/workspace/HR/outputs/HR-b2d'
   traindir: null
   evaldir: null
   videodir: null

@@ -24,3 +24,10 @@ def warp_map_mask(source, matrix, size):
     roi_matrix = matrix.copy()
     roi_matrix[:, 2] += matrix[:, :2] @ np.array([x0, y0])
     return cv.warpAffine(source[y0:y1, x0:x1], roi_matrix, (size, size)).astype(bool)
+
+
+#     road_mask, self._road = self.warp_affine_large_blocks(self._road, M_warp, self._width)
+#     lane_mask_all, self._lane_marking_all = self.warp_affine_large_blocks(
+#         self._lane_marking_all, M_warp, self._width)
+#     lane_mask_broken, self._lane_marking_white_broken = self.warp_affine_large_blocks(
+#         self._lane_marking_white_broken, M_warp, self._width)

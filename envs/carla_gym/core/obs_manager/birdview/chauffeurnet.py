@@ -88,7 +88,6 @@ class ObsManager(ObsManagerBase):
         self._world_offset = None
         self._distance_threshold = None
         self._current_map_name = None
-        self._small_map = False
 
         super(ObsManager, self).__init__()
 
@@ -184,10 +183,6 @@ class ObsManager(ObsManagerBase):
     def _load_map_data(self, map_name):
         """加载地图数据，使用缓存避免重复加载"""
         global _map_cache
-        if "03" in map_name:
-            self._small_map = False
-        elif "15" in map_name:
-            self._small_map = True
         
         if map_name in _map_cache:
             # 从缓存中获取地图数据
@@ -250,94 +245,6 @@ class ObsManager(ObsManagerBase):
             stops = [(carla.Transform(trans.location, trans.rotation), bb_loc, bb_ext)]
         return stops
 
-    
-    def warp_affine_large_blocks(self, data_source, M, target_size, block_size=None):
-        """
-        优化后的处理函数：
-        使用逆变换计算感兴趣区域(ROI)，只裁剪和处理必要的部分，
-        避免了对超大图像或大量分块的无效计算。
-        """
-        # 1. 如果传入的是之前缓存的列表（旧逻辑遗留），这在当前方案不需要，
-        #    但为了兼容接口，如果是列表我们假设它是错误的，直接返回全黑，
-        #    实际上你应该保证传入的是原始 numpy 数组。
-        if isinstance(data_source, list):
-            # 如果进入这里，说明 self._road 已经被之前的代码污染成了 list
-            # 建议在外部重置 self._road 或者确保不要传入 list
-            print("Error: data_source is a list, expected numpy array.")
-            return np.zeros((target_size, target_size), dtype=bool), data_source
-
-        height, width = data_source.shape[:2]
-
-        # 2. 计算逆变换矩阵，将目标视图坐标映射回大地图坐标
-        # M 是 2x3 矩阵，扩充为 3x3 进行求逆
-        try:
-            M_inv = np.linalg.inv(np.vstack([M, [0, 0, 1]]))[:2]
-        except np.linalg.LinAlgError:
-            return np.zeros((target_size, target_size), dtype=bool), data_source
-
-        # 3. 定义目标视图的四个角点 (0,0), (w,0), (w,h), (0,h)
-        corners_dst = np.array([
-            [0, 0],
-            [target_size, 0],
-            [target_size, target_size],
-            [0, target_size]
-        ], dtype=np.float32)
-
-        # 4. 将角点变换回大地图坐标
-        # cv.transform 需要输入维度为 (N, 1, 2)
-        corners_src = cv.transform(corners_dst.reshape(-1, 1, 2), M_inv).squeeze()
-
-        # 5. 计算大地图上的包围盒 (Bounding Box)
-        min_x = int(np.floor(corners_src[:, 0].min()))
-        max_x = int(np.ceil(corners_src[:, 0].max()))
-        min_y = int(np.floor(corners_src[:, 1].min()))
-        max_y = int(np.ceil(corners_src[:, 1].max()))
-
-        # 6. 增加一点 padding 防止边缘插值黑边
-        pad = 5
-        min_x -= pad
-        min_y -= pad
-        max_x += pad
-        max_y += pad
-
-        # 7. 边界截断，防止越界
-        min_x = max(0, min_x)
-        min_y = max(0, min_y)
-        max_x = min(width, max_x)
-        max_y = min(height, max_y)
-
-        # 如果视野完全在地图外
-        if max_x <= min_x or max_y <= min_y:
-            return np.zeros((target_size, target_size), dtype=bool), data_source
-
-        # 8. 裁剪 ROI (Numpy 切片操作非常快，内存开销小)
-        roi = data_source[min_y:max_y, min_x:max_x]
-
-        # 9. 修正变换矩阵
-        # 原理：Dst = M * Global
-        #      Dst = M * (ROI_Local + Offset)
-        #      Dst = M * ROI_Local + (M * Offset)
-        #      New_Trans = Old_Trans + M_rot * [min_x, min_y]
-        M_roi = M.copy()
-        offset_x, offset_y = min_x, min_y
-        
-        # 更新平移分量 (tx, ty)
-        M_roi[0, 2] += (M[0, 0] * offset_x + M[0, 1] * offset_y)
-        M_roi[1, 2] += (M[1, 0] * offset_x + M[1, 1] * offset_y)
-
-        # 10. 执行仿射变换
-        # 使用 INTER_NEAREST 保证 mask 依然是 0 或 1 (二值化)
-        warped_roi = cv.warpAffine(
-            roi, M_roi, (target_size, target_size),
-            flags=cv.INTER_NEAREST,
-            borderMode=cv.BORDER_CONSTANT,
-            borderValue=0
-        )
-
-        # 返回结果 (转为 bool) 和 原始数据源 (保持不变，传回去方便下次调用)
-        return warped_roi.astype(bool), data_source
-
-
     def get_observation(self):
         ev_transform = self._parent_actor.vehicle.get_transform()
         ev_loc = ev_transform.location
@@ -386,17 +293,11 @@ class ObsManager(ObsManagerBase):
         # objects with history
         ego_masks, vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks \
             = self._get_history_masks(M_warp)
-        if not self._small_map:
-            # road_mask, lane_mask
-            road_mask = warp_map_mask(self._road, M_warp, self._width)
-            lane_mask_all = warp_map_mask(self._lane_marking_all, M_warp, self._width)
-            lane_mask_broken = warp_map_mask(self._lane_marking_white_broken, M_warp, self._width)
-        else:
-            road_mask, self._road = self.warp_affine_large_blocks(self._road, M_warp, self._width)
-            lane_mask_all, self._lane_marking_all = self.warp_affine_large_blocks(
-                self._lane_marking_all, M_warp, self._width)
-            lane_mask_broken, self._lane_marking_white_broken = self.warp_affine_large_blocks(
-                self._lane_marking_white_broken, M_warp, self._width)
+        
+        # road_mask, lane_mask
+        road_mask = warp_map_mask(self._road, M_warp, self._width)
+        lane_mask_all = warp_map_mask(self._lane_marking_all, M_warp, self._width)
+        lane_mask_broken = warp_map_mask(self._lane_marking_white_broken, M_warp, self._width)
 
         # route_mask
         route_mask = np.zeros([self._width, self._width], dtype=np.uint8)

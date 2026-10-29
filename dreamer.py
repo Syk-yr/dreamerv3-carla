@@ -134,11 +134,12 @@ def main(cfg):
         train_envs = [Parallel(fn, "process") for fn in env_fns]
     else:
         train_envs = [Damy(fn()) for fn in env_fns]
-    acts = train_envs[0].action_space
+    action_spaces = [env.action_space for env in train_envs]
+    acts = action_spaces[0]
     config.num_actions = acts.n if hasattr(acts, "n") else acts.shape[0]
 
     state = None
-    if not config.offline_traindir:
+    if not config.offline_traindir and step < config.prefill:
         prefill = max(0, config.prefill - count_steps(config.traindir))
         print(f"Prefill dataset ({prefill} steps).")
         if hasattr(acts, "discrete"):
@@ -180,7 +181,6 @@ def main(cfg):
             print(f"[checkpoint] Unexpected keys ({len(unexpected)}): {unexpected[:5]}"+ (" ..." if len(unexpected) > 5 else ""))
         print(f"[checkpoint] Resumed agent at step {agent._step}")
 
-    time.sleep(100)
     # make sure eval will be executed once after config.steps
     while agent._step < config.steps + config.eval_every:
         logger.write()
