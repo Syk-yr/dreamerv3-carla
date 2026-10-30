@@ -15,6 +15,7 @@ Actor creation and control failures abort the episode with a useful error.
 from __future__ import annotations
 
 import random
+import math
 from typing import List, Sequence
 
 import carla
@@ -23,6 +24,7 @@ from envs.carla_gym.envs.bench2drive.scene_builder import (
     BEHAVIOR_BRAKE_ON_APPROACH,
     BEHAVIOR_STATIC,
     ActorSpec,
+    KIND_VEHICLE_STATIC,
     KIND_WALKER,
 )
 
@@ -175,6 +177,10 @@ class _WalkerActor(_SpawnedActor):
             raise RuntimeError('Scene actor {} walker control failed'.format(self.spec.actor_id)) from exc
 
 
+class SceneActorSpawnError(RuntimeError):
+    """A scene actor could not be placed after bounded collision retries."""
+
+
 class SceneActorManager(object):
     """Spawn, tick and destroy the approximate scene actors of one episode."""
 
@@ -198,8 +204,6 @@ class SceneActorManager(object):
         try:
             for spec in specs:
                 actor = self._spawn_one(spec)
-                if actor is None:
-                    raise RuntimeError('could not spawn {}'.format(spec.actor_id))
                 try:
                     if spec.kind == KIND_WALKER:
                         wrapped = _WalkerActor(spec, actor, self._ego)
@@ -210,6 +214,9 @@ class SceneActorManager(object):
                     raise
                 self._actors.append(wrapped)
                 self.spawned += 1
+        except SceneActorSpawnError:
+            self.clean()
+            raise
         except Exception as exc:
             self.clean()
             raise RuntimeError('Bench2Drive scene actor setup failed: {}'.format(exc)) from exc
@@ -218,31 +225,38 @@ class SceneActorManager(object):
     def _spawn_one(self, spec: ActorSpec):
         blueprint = self._blueprint(spec)
         if blueprint is None:
-            return None
-        if spec.kind == KIND_WALKER:
-            transform = carla.Transform(
-                carla.Location(
-                    x=spec.spawn.location.x,
-                    y=spec.spawn.location.y,
-                    z=spec.spawn.location.z + 0.8,
-                ),
-                spec.spawn.rotation,
-            )
-        else:
-            transform = carla.Transform(
-                carla.Location(x=spec.spawn.location.x, y=spec.spawn.location.y,
-                               z=spec.spawn.location.z), spec.spawn.rotation)
-
-        if self._ego is not None:
-            if transform.location.distance(self._ego.get_location()) < 4.0:
-                return None
-        actor = self._world.try_spawn_actor(blueprint, transform)
-        if actor is None:
-            # Retry once with a small height offset; large maps occasionally
-            # report a collision at the exact lane height.
-            transform.location.z += 0.5
-            actor = self._world.try_spawn_actor(blueprint, transform)
-        return actor
+            raise ValueError('no blueprint available for {} (model={}, kind={})'.format(
+                spec.actor_id, spec.model, spec.kind))
+        original = spec.spawn.location
+        yaw = math.radians(spec.spawn.rotation.yaw)
+        offsets = (0.0, 2.0, -2.0, 4.0, -4.0) if (
+            spec.kind == KIND_VEHICLE_STATIC and spec.behavior == BEHAVIOR_STATIC
+        ) else (0.0,)
+        attempts = 0
+        rejected_near_ego = 0
+        ego_location = self._ego.get_location() if self._ego is not None else None
+        for offset in offsets:
+            for z_offset in (0.0, 0.5):
+                transform = carla.Transform(
+                    carla.Location(
+                        x=original.x + offset * math.cos(yaw),
+                        y=original.y + offset * math.sin(yaw),
+                        z=original.z + (0.8 if spec.kind == KIND_WALKER else 0.0) + z_offset,
+                    ),
+                    spec.spawn.rotation,
+                )
+                if ego_location is not None and transform.location.distance(ego_location) < 4.0:
+                    rejected_near_ego += 1
+                    continue
+                attempts += 1
+                actor = self._world.try_spawn_actor(blueprint, transform)
+                if actor is not None:
+                    return actor
+        raise SceneActorSpawnError(
+            'could not spawn {} at ({:.2f}, {:.2f}, {:.2f}); '
+            'blueprint={}, attempts={}, rejected_near_ego={}'.format(
+                spec.actor_id, original.x, original.y, original.z,
+                getattr(blueprint, 'id', spec.model), attempts, rejected_near_ego))
 
     def _blueprint(self, spec: ActorSpec):
         library = self._world.get_blueprint_library()

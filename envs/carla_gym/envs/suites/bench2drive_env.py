@@ -22,7 +22,7 @@ from typing import Dict, List, Optional
 from envs.carla_gym.envs.bench2drive.config import Bench2DriveConfig, build_task_metas
 from envs.carla_gym.envs.bench2drive.route_builder import EpisodeRoute, RoutePathBuilder
 from envs.carla_gym.envs.bench2drive.route_parser import RouteSpec, load_routes
-from envs.carla_gym.envs.bench2drive.scene_actors import SceneActorManager
+from envs.carla_gym.envs.bench2drive.scene_actors import SceneActorManager, SceneActorSpawnError
 from envs.carla_gym.envs.bench2drive.scene_builder import ActorSpec, SceneBuilder
 from envs.carla_gym.envs.bench2drive.weather import WeatherTimeline, resolve_weather
 from envs.carla_gym.carla_multi_agent_env import CarlaMultiAgentEnv
@@ -89,6 +89,37 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
             terminal_configs,
             task_metas,
         )
+
+    def reset(self):
+        """Retry complete scenes on recoverable spawn failures, never partial scenes."""
+        original_shuffle = self._shuffle_task
+        evaluation = self._evaluation or any(
+            config.get('kwargs', {}).get('eval_mode', False)
+            for config in self._ev_handler._terminal_configs.values()
+        )
+        attempted_tasks = set()
+        try:
+            for attempt in range(5):
+                try:
+                    return super().reset()
+                except SceneActorSpawnError as exc:
+                    attempted_tasks.add(self._task_idx)
+                    print('[bench2drive] spawn failure port={} town={} route={} scenario={} '
+                          'attempt={}/5: {}'.format(
+                              self._port, self.carla_map, self._task.get('route_id'),
+                              self._task.get('scenario_type'), attempt + 1, exc), flush=True)
+                    if attempt == 4:
+                        raise
+                    # The parent reset cleaned all actors before re-raising.
+                    self._shuffle_task = False
+                    # One retry of the same scene allows a different vehicle blueprint.
+                    # Evaluation must never silently substitute a different task.
+                    if attempt > 0 and not evaluation:
+                        remaining = [i for i in range(self.num_tasks) if i not in attempted_tasks]
+                        if remaining:
+                            self.set_task_idx(self._rng.choice(remaining))
+        finally:
+            self._shuffle_task = original_shuffle
 
     # ------------------------------------------------------------ HR hooks
     def _prepare_episode(self) -> None:

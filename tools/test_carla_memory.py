@@ -5,6 +5,8 @@ Run: python tools/test_carla_memory.py
 
 import ast
 import copy
+from contextlib import contextmanager
+import time
 import gc
 import importlib.util
 import tempfile
@@ -210,7 +212,7 @@ class StartupTests(unittest.TestCase):
         client.load_world.side_effect = lambda *a, **k: events.append(('load', k)) or new_world
         cls = source_definition('envs/carla_gym/carla_multi_agent_env.py', 'CarlaMultiAgentEnv',
                                 gym=NS(Env=object), carla=NS(Client=lambda *a: client),
-                                TrafficLightHandler=Mock())
+                                TrafficLightHandler=Mock(), contextmanager=contextmanager, time=time)
         env = object.__new__(cls)
         env._seed = 1
         env.set_sync_mode = Mock()

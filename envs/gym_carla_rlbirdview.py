@@ -43,7 +43,7 @@ def env_configs_from_cfg(cfg):
     return manager.env_configs
 
 
-def _wait_carla_ready(port, timeout=180.0, interval=2.0):
+def _wait_carla_ready(port, timeout=180.0, interval=2.0, no_rendering=False):
     """Block until the simulator behind `port` answers RPC.
 
     CarlaServerManager.start() only sleeps a fixed 5s; a cold start can take
@@ -57,7 +57,12 @@ def _wait_carla_ready(port, timeout=180.0, interval=2.0):
     while _time.time() < deadline:
         try:
             client.get_server_version()
-            print(f"[carla] port {port} ready after {waited:.0f}s", flush=True)
+            if no_rendering:
+                world = client.get_world()
+                settings = world.get_settings()
+                settings.no_rendering_mode = True
+                world.apply_settings(settings)
+            print(f"[carla] port {port} ready after {waited:.0f}s (no_rendering={no_rendering})", flush=True)
             return
         except RuntimeError:
             _time.sleep(interval)
@@ -69,9 +74,7 @@ def _no_rendering_from_cfg(cfg, obs_configs):
     no_rendering = cfg.get('no_rendering', False)
     if not isinstance(no_rendering, bool):
         raise ValueError('no_rendering must be true or false')
-    if no_rendering and any(
-            obs['module'].startswith('camera.')
-            for actor_obs in obs_configs.values() for obs in actor_obs.values()):
+    if no_rendering and any(obs['module'].startswith('camera.') for actor_obs in obs_configs.values() for obs in actor_obs.values()):
         raise ValueError('Camera observations require no_rendering=false')
     return no_rendering
 
@@ -96,7 +99,7 @@ def start_carla_servers(cfg):
     obs_configs = {
         cfg.ev_id: OmegaConf.to_container(cfg.agent[agent_name].obs_configs, resolve=True)
     }
-    _no_rendering_from_cfg(cfg, obs_configs)
+    no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
     extra_args = "-RenderOffScreen"
     if not os.environ.get("DISPLAY"):
@@ -108,13 +111,16 @@ def start_carla_servers(cfg):
         extra_args=extra_args,
         quality=cfg.get('carla_quality', 'Low'),
     )
-    manager.start()
-    for env_cfg in manager.env_configs:
-        _wait_carla_ready(int(env_cfg["port"]))
+    started = []
+    atexit.register(stop_carla_servers, started)
+    # Disable rendering on each default world before starting the next server.
+    def on_ready(env_cfg):
+        started.append(env_cfg)
+        _wait_carla_ready(int(env_cfg['port']), no_rendering=no_rendering)
+    manager.start(on_ready=on_ready)
     # Also clean up when training dies with an exception: orphaned simulators
     # keep ~6GB RAM / 2.5GB VRAM each and the next start would have to fuser -k
     # them anyway.
-    atexit.register(stop_carla_servers, manager.env_configs)
     return manager
 
 
@@ -226,8 +232,6 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
 class RlBirdviewWrapper(gym.Wrapper):
     def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0):
         assert len(env.obs_configs) == 1
-        if isinstance(diagnostic_interval, bool) or not isinstance(diagnostic_interval, (int, np.integer)) or diagnostic_interval < 0:
-            raise ValueError('diagnostic_interval must be a nonnegative integer')
         self._ev_id = list(env.obs_configs.keys())[0]
         self._diagnostic_interval = int(diagnostic_interval)
         self._diagnostic_step = 0

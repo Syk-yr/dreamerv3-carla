@@ -7,6 +7,8 @@ preload/attach ordering and cache reuse, not actual HDF5 or simulator I/O.
 
 import ast
 from collections import deque
+from contextlib import contextmanager
+import time
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -108,7 +110,7 @@ class MapPreloadTests(unittest.TestCase):
                 ObsManager=self.managers[name.removeprefix('envs.carla_gym.core.obs_manager.')]))
         self.Env = source_class(
             'envs/carla_gym/carla_multi_agent_env.py', 'CarlaMultiAgentEnv',
-            gym=SimpleNamespace(Env=object, spaces=spaces), np=np,
+            gym=SimpleNamespace(Env=object, spaces=spaces), np=np, contextmanager=contextmanager, time=time,
             ObsManagerHandler=self.Handler,
             EgoVehicleHandler=lambda *args: self.events.append('ego_handler'),
             ZombieVehicleHandler=lambda *args, **kwargs: None,

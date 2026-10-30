@@ -1,6 +1,7 @@
 """Offline tests for sampled CARLA diagnostic images; no CARLA server required."""
 import ast
 import datetime
+from contextlib import nullcontext
 import importlib.util
 import os
 from pathlib import Path
@@ -116,6 +117,7 @@ class DiagnosticTests(unittest.TestCase):
             return obs_ma, {'hero': 1.5}, {'hero': False}, {'hero': {'reward_debug': {}, 'terminal_debug': {}}}
         env.step = env_step
         env.unwrapped = env
+        env._reset_stage = lambda stage: nullcontext()
         env.set_task_idx = lambda idx: None
         env.num_tasks = 1
         env.reset = lambda: obs_ma

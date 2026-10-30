@@ -26,6 +26,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self._all_tasks = all_tasks
         self.obs_configs = obs_configs
         self.carla_map = carla_map
+        self._port = port
         self._seed = seed
 
         self.name = self.__class__.__name__

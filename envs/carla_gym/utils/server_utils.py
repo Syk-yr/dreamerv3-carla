@@ -48,7 +48,7 @@ class CarlaServerManager():
                     self.env_configs.append(single_env_cfg)
                     port += 5
 
-    def start(self):
+    def start(self, on_ready=None):
         # kill_carla(self.port)
         for cfg in self.env_configs:
             kill_carla(cfg["port"])
@@ -57,6 +57,8 @@ class CarlaServerManager():
             log.info(cmd)
             server_process = subprocess.Popen(cmd, shell=True, preexec_fn=os.setsid)
             time.sleep(self._t_sleep)
+            if on_ready is not None:
+                on_ready(cfg)
 
     def stop(self):
         kill_carla(self.port)
