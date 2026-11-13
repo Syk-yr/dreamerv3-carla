@@ -120,7 +120,18 @@ class ObservationBuilder:
 
     @property
     def ready(self):
-        return bool(self.frames) and self.frames[-1].timestamp - self.started >= self.config.warmup_seconds - 1e-6
+        if not self.frames or self.frames[-1].timestamp - self.started < self.config.warmup_seconds - 1e-6:
+            return False
+        # Elapsed time alone does not prove that the full history was observed:
+        # after a missed environment step interpolation must not invent a frame.
+        horizon = (self.model_config.time_len - 1) * self.config.model_dt
+        start = self.frames[-1].timestamp - horizon
+        times = [frame.timestamp for frame in self.frames]
+        first = max(0, int(np.searchsorted(times, start, side="right")) - 1)
+        if times[first] > start + 1e-6:
+            return False
+        return all(b - a <= self.config.model_dt + 1e-6
+                   for a, b in zip(times[first:], times[first + 1:]))
 
     def _history_states(self, actor_id, targets):
         available = [(f.timestamp, f.dynamic[actor_id]) for f in self.frames if actor_id in f.dynamic]
@@ -171,7 +182,18 @@ class ObservationBuilder:
             objects[i, :6] = np.r_[pose.points_to_local(state.xyz[:2]), np.cos(yaw), np.sin(yaw), state.width, state.length]
             objects[i, 6 + state.kind] = 1
         velocity = pose.vectors_to_local(frame.ego_velocity)
-        acceleration = pose.vectors_to_local(frame.ego_acceleration)
+        # Convert actor-origin acceleration to rear axle using rigid-body
+        # acceleration. Estimate angular acceleration from simulation snapshots.
+        offset = -self.config.rear_axle_offset * np.array([math.cos(pose.yaw), math.sin(pose.yaw)])
+        angular_acceleration = 0.0
+        if len(self.frames) > 1:
+            previous = self.frames[-2]
+            dt = frame.timestamp - previous.timestamp
+            if dt > 1e-7:
+                angular_acceleration = (frame.ego_yaw_rate - previous.ego_yaw_rate) / dt
+        rear_acceleration = (frame.ego_acceleration - frame.ego_yaw_rate ** 2 * offset
+                             + angular_acceleration * np.array([-offset[1], offset[0]]))
+        acceleration = pose.vectors_to_local(rear_acceleration)
         yaw_rate = 0.0
         if len(self.frames) > 1 and abs(velocity[0]) >= 0.2:
             target = frame.timestamp - self.config.model_dt

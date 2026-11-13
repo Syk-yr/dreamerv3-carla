@@ -38,7 +38,7 @@ actors:
       entry_point: terminal.valeo:Valeo
       kwargs: 
         is_timeout: true
-        max_step: 500
+        max_step: 1000
         exploration_suggest: true
         eval_mode: false
         no_run_rl: false

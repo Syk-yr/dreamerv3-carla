@@ -1,0 +1,19 @@
+defaults:
+  - train_dreamer
+  - _self_
+agent:
+  dreamer:
+    env_wrapper:
+      kwargs:
+        drift_input_mode: live
+        diagnostic_interval: 0
+drift_test:
+  route_id: 81
+  device: cuda
+  seed: 0
+  model_args: /home/syk/workspace/Planner/training_log/hyper-drift-planner-training/2026-10-17-refine_matched/args.json
+  checkpoint: /home/syk/workspace/Planner/training_log/hyper-drift-planner-training/2026-10-17-refine_matched/latest.pth
+  output: outputs/drift_validation/town15_hydra_test.jsonl
+  max_steps: 1000
+  replan_interval: 0.5
+  video: outputs/town15_drift_route81.mp4 # Set to an MP4 path to record CARLA RGB and selected predictions.

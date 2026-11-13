@@ -8,3 +8,5 @@ dreamer:
         acc_as_action: True
         # 0 disables diagnostic output; otherwise save every N policy steps.
         diagnostic_interval: 100
+        # off: existing observations; live: planner inputs on request; replay: also store them.
+        drift_input_mode: "off"

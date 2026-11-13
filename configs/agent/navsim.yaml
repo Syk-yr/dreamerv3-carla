@@ -1,0 +1,8 @@
+# @package _group_
+navsim:
+  obs_configs: camera_lidar
+  env_wrapper:
+    entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
+    kwargs:
+      observation_mode: sensors
+      timestamp_tolerance: 0.001

@@ -1,7 +1,10 @@
 """CARLA OpenDRIVE geometry -> the checkpoint's vector-map contract."""
 from __future__ import annotations
+from collections import OrderedDict
 from dataclasses import dataclass
+import hashlib
 import math
+import threading
 import xml.etree.ElementTree as ET
 import numpy as np
 from scipy.spatial import cKDTree
@@ -79,7 +82,7 @@ class StopLine:
 
 
 class Route:
-    def __init__(self, carla_map, world_plan):
+    def __init__(self, carla_map, world_plan, allow_gaps=False):
         self.points, self.keys = [], []
         for item in world_plan:
             obj = item[0] if isinstance(item, (tuple, list)) else item
@@ -92,7 +95,9 @@ class Route:
             raise ValueError("A route needs at least two dense driving waypoints")
         self.points = np.asarray(self.points)
         gap = np.linalg.norm(np.diff(self.points, axis=0), axis=-1)
-        if gap.max() > 6.0:
+        self.discontinuities = [dict(index=int(index), gap=float(gap[index - 1]))
+                                for index in np.flatnonzero(gap > 6.0) + 1]
+        if self.discontinuities and not allow_gaps:
             raise ValueError("Route is sparse (>6 m gaps). Densify with CARLA GlobalRoutePlanner before set_route.")
         self.distance = np.r_[0, np.cumsum(gap)]
         self.cursor = 0
@@ -102,6 +107,12 @@ class Route:
         start = max(0, self.cursor - 5)
         stop = int(np.searchsorted(self.distance, self.distance[self.cursor] + max(30, radius)))
         stop = min(len(self.points), max(stop, self.cursor + 2))
+        # Do not let nearest-point matching jump to the far side of an
+        # unresolved route gap, even when the route folds back near the ego.
+        future_breaks = [item for item in self.discontinuities if item['index'] > self.cursor]
+        boundary = future_breaks[0] if future_breaks else None
+        if boundary is not None:
+            stop = min(stop, boundary['index'])
         distance = np.linalg.norm(self.points[start:stop, :2] - pose.xy, axis=1)
         height = np.abs(self.points[start:stop, 2] - pose.z)
         distance[height > 3.0] += 1000
@@ -109,27 +120,55 @@ class Route:
         self.cursor = max(self.cursor, nearest)
         end = min(len(self.points), int(np.searchsorted(self.distance, self.distance[self.cursor] + radius)) + 1)
         begin = max(0, self.cursor - 3)
+        if boundary is not None and end > boundary['index']:
+            raise RuntimeError(
+                f"Unresolved navigation discontinuity at index {boundary['index']} "
+                f"(gap {boundary['gap']:.2f}m) within local route; refusing to score a fabricated connection")
         return self.points[begin:end], self.keys[begin:end]
 
     @property
     def remaining(self):
+        if any(item['index'] > self.cursor for item in self.discontinuities):
+            raise RuntimeError('Remaining route distance is undefined across a navigation discontinuity')
         return float(self.distance[-1] - self.distance[self.cursor])
+
+
+# One immutable geometry/index per process. Bounded storage avoids retaining
+# several large towns in every RL worker. The key includes OpenDRIVE contents
+# and sampling options, so same-named maps on different servers cannot alias.
+_MAP_GEOMETRY = OrderedDict()
+_MAP_GEOMETRY_LOCK = threading.RLock()
 
 
 class CarlaMapAdapter:
     def __init__(self, carla_map, model_config, config):
         self.map, self.model_config, self.config = carla_map, model_config, config
-        self.speeds = OpenDriveSpeeds(carla_map.to_opendrive())
-        self.lanes = self._build_lanes()
-        if not self.lanes:
-            raise ValueError("CARLA map contains no driving lanes")
-        points, owners = [], []
-        for i, lane in enumerate(self.lanes):
-            points.extend(lane.center)
-            owners.extend([i] * len(lane.center))
-        self.sample_points = np.asarray(points)
-        self.sample_owners = np.array(owners)
-        self.index = cKDTree(self.sample_points[:, :2])
+        xml = carla_map.to_opendrive()
+        key = (getattr(carla_map, 'name', None), hashlib.sha256(xml.encode('utf8')).digest(),
+               float(config.map_sample_distance), float(config.map_segment_length))
+        with _MAP_GEOMETRY_LOCK:
+            cached = _MAP_GEOMETRY.get(key)
+            if cached is None:
+                self.speeds = OpenDriveSpeeds(xml)
+                self.lanes = tuple(self._build_lanes())
+                if not self.lanes:
+                    raise ValueError("CARLA map contains no driving lanes")
+                points, owners = [], []
+                for i, lane in enumerate(self.lanes):
+                    points.extend(lane.center)
+                    owners.extend([i] * len(lane.center))
+                    for array in (lane.center, lane.left, lane.right, lane.s):
+                        array.setflags(write=False)
+                self.sample_points = np.asarray(points)
+                self.sample_owners = np.asarray(owners, dtype=np.int64)
+                self.sample_points.setflags(write=False)
+                self.sample_owners.setflags(write=False)
+                self.index = cKDTree(self.sample_points[:, :2])
+                cached = (self.speeds, self.lanes, self.sample_points, self.sample_owners, self.index)
+                _MAP_GEOMETRY.clear()
+                _MAP_GEOMETRY[key] = cached
+            else:
+                self.speeds, self.lanes, self.sample_points, self.sample_owners, self.index = cached
         self.route = None
         self._light_cache = {}
         self.stop_lines = []
@@ -208,8 +247,8 @@ class CarlaMapAdapter:
         lanes.append(Lane(key, xyz, left, right, np.array([w.s for w in waypoints]),
                           any(w.is_junction for w in waypoints), speed))
 
-    def set_route(self, world_plan):
-        self.route = Route(self.map, world_plan)
+    def set_route(self, world_plan, allow_gaps=False):
+        self.route = Route(self.map, world_plan, allow_gaps=allow_gaps)
 
     def _light_geometry(self, light):
         if light.id in self._light_cache:

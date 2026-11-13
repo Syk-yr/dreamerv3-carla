@@ -239,8 +239,9 @@ light = NS(num_tl=0, get_light_state=lambda *a, **kw: (None, None, None))
 hazard_ns = source_nodes("envs/carla_gym/utils/hazard_actor.py",
                         ["is_within_distance_ahead", "lbc_hazard_vehicle",
                          "lbc_hazard_walker"], {"np": np})
+fps_ns = source_nodes("envs/carla_gym/utils/constants.py", ["CARLA_FPS"], {})
 env_ns = dict(np=np, deque=deque, TaskVehicle=object, OmVehicle=OM, OmPedestrian=OM,
-              CARLA_FPS=20, TrafficLightHandler=light,
+              CARLA_FPS=fps_ns["CARLA_FPS"], TrafficLightHandler=light,
               carla=NS(TrafficLightState=NS(Red=0, Yellow=1, Green=2)),
               trans_utils=NS(cast_angle=lambda x: (x + 180) % 360 - 180))
 env_ns.update({k: hazard_ns[k] for k in ["lbc_hazard_vehicle", "lbc_hazard_walker"]})
@@ -276,7 +277,7 @@ def reward_case(speed, safe_speed, red=False):
     rw = env_ns["ValeoAction"](ego)
     rw._safe_speed = lambda *a: (safe_speed, {k: safe_speed for k in
                                             ["v_curve", "v_lead", "v_light", "v_stop"]})
-    rw._last_ev_loc = np.array([-speed / 25, 0.])
+    rw._last_ev_loc = np.array([-speed / env_ns['CARLA_FPS'], 0.])
     rw._last_speed = speed
     rw._last_accel = 0.
     total, debug = rw.get(0.)

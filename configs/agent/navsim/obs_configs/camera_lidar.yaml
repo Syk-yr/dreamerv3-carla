@@ -1,0 +1,49 @@
+# @package _group_
+# Illustrative sensor geometry; calibrate against the selected NAVSIM checkpoint.
+cam_l0:
+  module: camera.rgb
+  width: 1920
+  height: 1080
+  fov: 70.0
+  location: [1.5, 0.0, 2.4]
+  rotation: [0.0, 0.0, -60.0]
+  sensor_tick: 0.05
+  include_timestamp: true
+  distort_images: false
+cam_f0:
+  module: camera.rgb
+  width: 1920
+  height: 1080
+  fov: 70.0
+  location: [1.5, 0.0, 2.4]
+  rotation: [0.0, 0.0, 0.0]
+  sensor_tick: 0.05
+  include_timestamp: true
+  distort_images: false
+cam_r0:
+  module: camera.rgb
+  width: 1920
+  height: 1080
+  fov: 70.0
+  location: [1.5, 0.0, 2.4]
+  rotation: [0.0, 0.0, 60.0]
+  sensor_tick: 0.05
+  include_timestamp: true
+  distort_images: false
+lidar_pc:
+  module: lidar.ray_cast
+  location: [1.5, 0.0, 2.4]
+  rotation: [0.0, 0.0, 0.0]
+  channels: 64
+  range: 50.0
+  points_per_second: 600000
+  rotation_frequency: 20.0
+  upper_fov: 10.0
+  lower_fov: -30.0
+  sensor_tick: 0.05
+  max_points: 100000
+velocity:
+  module: actor_state.velocity
+route_plan:
+  module: navigation.waypoint_plan
+  steps: 20

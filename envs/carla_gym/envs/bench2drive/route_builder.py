@@ -28,7 +28,7 @@ import carla
 
 from envs.carla_gym.envs.bench2drive.config import Bench2DriveConfig
 from envs.carla_gym.envs.bench2drive.route_parser import Point3, RouteSpec, ScenarioSpec
-from envs.carla_gym.core.task_actor.common.navigation.map_utils import RoadOption
+from envs.carla_gym.core.task_actor.common.navigation.map_utils import RoadOption, remove_retraced_lane_prefix
 
 
 def _yaw_deg(origin: carla.Location, target: carla.Location) -> float:
@@ -50,6 +50,8 @@ class EpisodeRoute:
     #: metres from the spawn pose to the scenario trigger point
     trigger_distance: float
     options: List[RoadOption] = None
+    #: number of small keypoint-trace gaps bridged to keep the route continuous
+    bridges: int = 0
     #: name of the route file / route id / scenario, kept for logging
     route_file: str = ''
     route_id: int = -1
@@ -133,6 +135,7 @@ class RoutePathBuilder:
             scenario.type,
             (scenario.trigger.x, scenario.trigger.y, scenario.trigger.z) if scenario.trigger else None,
             cfg.spawn_mode,
+            cfg.full_route,
             round(float(cfg.approach_distance), 1),
             round(float(cfg.max_route_len), 1),
             float(cfg.dense_threshold),
@@ -140,6 +143,7 @@ class RoutePathBuilder:
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
+        self._bridged_traces = 0
 
         if scenario.trigger is None:
             raise ValueError(
@@ -154,6 +158,7 @@ class RoutePathBuilder:
             dense = self._build_from_keypoints(route, scenario.trigger, cfg)
 
         episode = self._slice(dense, scenario, cfg)
+        episode.bridges = int(getattr(self, '_bridged_traces', 0))
         episode.route_file = route.source
         episode.route_id = route.route_id
         episode.scenario_type = scenario.type
@@ -245,7 +250,7 @@ class RoutePathBuilder:
         while start_kp > 0 and travelled < before:
             travelled += points[start_kp].distance_xy(points[start_kp - 1])
             start_kp -= 1
-        if cfg.spawn_mode == 'start':
+        if cfg.spawn_mode == 'start' or cfg.full_route:
             start_kp = 0
 
         end_kp = trigger_kp
@@ -254,10 +259,14 @@ class RoutePathBuilder:
             travelled += points[end_kp].distance_xy(points[end_kp + 1])
             end_kp += 1
 
+        if cfg.full_route:
+            end_kp = len(points) - 1
+
         transforms: List[carla.Transform] = []
         waypoints: List[carla.Waypoint] = []
         options = []
         planner = self._get_planner()
+        self._bridged_traces = 0
 
         for idx in range(start_kp, end_kp):
             origin = points[idx]
@@ -275,8 +284,41 @@ class RoutePathBuilder:
 
             if trace[0][0] is None:
                 raise ValueError('Bench2Drive route planner returned an invalid waypoint')
-            if transforms and _dist(transforms[-1].location, trace[0][0].transform.location) > max(10.0, 4.0 * self._resolution):
-                raise ValueError('Bench2Drive route {} is discontinuous at keypoint {}'.format(route.route_id, idx))
+            if waypoints:
+                trace = remove_retraced_lane_prefix([(waypoints[-1], options[-1])], trace)
+            if not trace:
+                continue
+            tolerance = max(10.0, 4.0 * self._resolution)
+            if transforms and _dist(transforms[-1].location, trace[0][0].transform.location) > tolerance:
+                # trace_route can start at the path point sampled nearest the
+                # previous keypoint, which lies up to one junction lane away.
+                # Trace the short bridge from the actual previous waypoint to
+                # that start point instead of dropping the route.
+                start_location = trace[0][0].transform.location
+                missing = _dist(transforms[-1].location, start_location)
+                try:
+                    bridge = planner.trace_route(transforms[-1].location, start_location)
+                except Exception:
+                    bridge = []
+                bridged = bool(bridge) and bridge[0][0] is not None
+                if bridged:
+                    bridged = _dist(transforms[-1].location, bridge[0][0].transform.location) <= tolerance
+                if bridged:
+                    length = sum(_dist(a[0].transform.location, b[0].transform.location)
+                                 for a, b in zip(bridge, bridge[1:]))
+                    if length > max(40.0, 4.0 * missing):
+                        bridged = False
+                if not bridged:
+                    raise ValueError('Bench2Drive route {} is discontinuous at keypoint {}'.format(route.route_id, idx))
+                for waypoint, option in bridge:
+                    transform = waypoint.transform
+                    if _dist(transforms[-1].location, transform.location) < 0.5:
+                        continue
+                    transforms.append(transform)
+                    waypoints.append(waypoint)
+                    options.append(option)
+                self._bridged_traces += 1
+                trace = remove_retraced_lane_prefix([(waypoints[-1], options[-1])], trace)
 
             for waypoint, option in trace:
                 if waypoint is None or not hasattr(option, 'value'):
@@ -331,7 +373,7 @@ class RoutePathBuilder:
             raise ValueError('Bench2Drive scenario {}/{} trigger is {:.1f}m from the selected route'.format(
                 scenario.type, scenario.name, math.sqrt(best)))
 
-        if cfg.spawn_mode == 'start':
+        if cfg.spawn_mode == 'start' or cfg.full_route:
             spawn_idx = 0
         else:
             trigger_distance = cumulative[trigger_idx]
@@ -344,7 +386,7 @@ class RoutePathBuilder:
 
         end_idx = spawn_idx
         for idx in range(spawn_idx, len(cumulative)):
-            if cumulative[idx] - cumulative[spawn_idx] <= float(cfg.max_route_len):
+            if cfg.full_route or cumulative[idx] - cumulative[spawn_idx] <= float(cfg.max_route_len):
                 end_idx = idx
             else:
                 break

@@ -62,6 +62,7 @@ class Bench2DriveConfig:
     spawn_mode: str = 'near_scenario'
     approach_distance: float = 60.0
     max_route_len: float = 600.0
+    full_route: bool = False
     scene_distance_cap: float = 60.0
     dense_threshold: float = 5.0
     route_resolution: float = 2.0
@@ -102,6 +103,10 @@ class Bench2DriveConfig:
                 known[key] = cfg.pop(key)
 
         result = cls(town=town, **known)
+        # Full-route mode defaults to the complete catalogue; a caller may
+        # still explicitly set max_tasks to sample it.
+        if result.full_route is True and 'max_tasks' not in known:
+            result.max_tasks = 0
         result.scenario_types = _as_tuple(result.scenario_types, str)
         result.scenario_abilities = _as_tuple(result.scenario_abilities, str)
         result.route_ids = _as_tuple(result.route_ids, int)
@@ -110,6 +115,8 @@ class Bench2DriveConfig:
         result.max_tasks = int(result.max_tasks)
         result.approach_distance = float(result.approach_distance)
         result.max_route_len = float(result.max_route_len)
+        if not isinstance(result.full_route, bool):
+            raise ValueError("full_route must be a boolean")
         result.scene_distance_cap = float(result.scene_distance_cap)
         result.dense_threshold = float(result.dense_threshold)
         result.route_resolution = float(result.route_resolution)

@@ -3,6 +3,7 @@
 import carla
 # import weakref
 from .navigation.global_route_planner import GlobalRoutePlanner
+from .navigation.map_utils import remove_retraced_lane_prefix as _remove_retraced_lane_prefix
 from .navigation.route_manipulation import location_route_to_gps, downsample_route
 import numpy as np
 
@@ -54,6 +55,9 @@ class TaskVehicle(object):
         self._planner = None if map_name == "Town03" or route_plan is not None else GlobalRoutePlanner(self._map, resolution=2.0)
 
         self._global_route = []
+        # Changes to route content and movement along it are tracked independently.
+        self._route_revision = 0
+        self._route_offset = 0
         self._global_plan_gps = []
         self._global_plan_world_coord = []
 
@@ -69,12 +73,22 @@ class TaskVehicle(object):
 
         self._endless = endless
         if len(self._target_transforms) == 0:
-            while self._route_length < 500.0:
-                self._add_random_target()
+            self._fill_initial_route()
+
+        if not np.isfinite(self._route_length) or self._route_length <= 0:
+            raise ValueError('TaskVehicle route has zero or non-finite length')
 
         self._last_route_location = self.vehicle.get_location()
         self.collision_px = False
         self.ev_loc = None
+
+    def _fill_initial_route(self):
+        for _ in range(64):
+            if self._route_length >= 500.0:
+                return
+            self._add_random_target()
+        if self._route_length < 500.0:
+            raise RuntimeError('Could not build 500m of endless route after 64 extensions')
 
     def _update_leaderboard_plan(self, route_trace):
         plan_gps = location_route_to_gps(route_trace)
@@ -84,20 +98,55 @@ class TaskVehicle(object):
         self._global_plan_world_coord += [(route_trace[x][0].transform.location, route_trace[x][1]) for x in ds_ids]
 
     def _add_random_target(self):
+        route_trace = None
         if len(self._target_transforms) == 0:
             last_target_loc = self.vehicle.get_location()
             ev_wp = self._map.get_waypoint(last_target_loc)
-            next_wp = ev_wp.next(6)[0]
-            new_target_transform = next_wp.transform
+            if ev_wp is None:
+                raise RuntimeError('Cannot locate endless spawn on a driving lane')
+            candidates = ev_wp.next(6)
+            if not candidates:
+                raise RuntimeError('Endless spawn has no drivable successor at 6m')
+            new_target_transform = candidates[0].transform
         else:
             last_target_loc = self._target_transforms[-1].location
-            last_road_id = self._map.get_waypoint(last_target_loc).road_id
-            new_target_transform = np.random.choice([x[1] for x in self._spawn_transforms if x[0] != last_road_id])
+            last_waypoint = self._map.get_waypoint(last_target_loc)
+            if last_waypoint is None:
+                raise RuntimeError('Cannot locate endless target on a driving lane')
+            choices = [x[1] for x in self._spawn_transforms if x[0] != last_waypoint.road_id]
+            if not choices:
+                raise RuntimeError('No different-road spawn target for endless extension')
+            order = np.random.permutation(len(choices))[:8]
+            errors = []
+            for position in order:
+                candidate = choices[int(position)]
+                try:
+                    trace = self._planner.trace_route(last_target_loc, candidate.location)
+                except Exception as exc:
+                    errors.append(type(exc).__name__)
+                    continue
+                if len(trace) < 2 or self._compute_route_length(trace) <= 0.01:
+                    errors.append('empty route')
+                    continue
+                route_trace, new_target_transform = trace, candidate
+                break
+            if route_trace is None:
+                raise RuntimeError(
+                    'Endless extension could not connect to any of {} spawn targets: {}'.format(
+                        len(order), ', '.join(errors)))
 
-        route_trace = self._planner.trace_route(last_target_loc, new_target_transform.location)
+        if route_trace is None:
+            route_trace = self._planner.trace_route(last_target_loc, new_target_transform.location)
+        length = self._compute_route_length(route_trace)
+        if len(route_trace) < 2 or length <= 0.01:
+            raise RuntimeError('Endless extension produced an empty or zero-length route')
         self._global_route += route_trace
-        self._target_transforms.append(new_target_transform)
-        self._route_length += self._compute_route_length(route_trace)
+        self._route_revision += 1
+        if self._endless:
+            self._target_transforms[:] = [new_target_transform]
+        else:
+            self._target_transforms.append(new_target_transform)
+        self._route_length += length
         self._update_leaderboard_plan(route_trace)
 
     def _trace_route_to_global_target(self):
@@ -110,14 +159,16 @@ class TaskVehicle(object):
                 next_target_location = tt.location  # 获取下一个目标点的位置
                 # 使用全局路径规划器计算从当前位置到下一个目标点的路径
                 route_trace = self._planner.trace_route(current_location, next_target_location)
+                route_trace = _remove_retraced_lane_prefix(self._global_route, route_trace)
                 self._global_route += route_trace  # 将新路径添加到全局路径中
-                self._route_length += self._compute_route_length(route_trace)  # 累加路径长度
                 current_location = next_target_location  # 更新当前位置为下一个目标点
+            self._route_length = self._compute_route_length(self._global_route)
         else:
             self._global_route = [(self._map.get_waypoint(x.location),-1) for x in self._target_transforms]
             self._route_length = self._compute_route_length(self._global_route)
 
         # 更新用于leaderboard评测的全局计划
+        self._route_revision += 1
         self._update_leaderboard_plan(self._global_route)
 
     @staticmethod
@@ -160,7 +211,9 @@ class TaskVehicle(object):
             self._last_route_location = carla.Location(self._global_route[0][0].transform.location)
 
         # 截断全局路径，只保留未到达的部分
-        self._global_route = self._global_route[closest_idx:]
+        if closest_idx:
+            self._global_route = self._global_route[closest_idx:]
+            self._route_offset += closest_idx
         return distance_traveled  # 返回本步前进的距离
     
     def _compute_ev_drive(self):
@@ -241,6 +294,16 @@ class TaskVehicle(object):
     @property
     def dest_transform(self):
         return self._target_transforms[-1]
+
+    @property
+    def route_revision(self):
+        """Revision of the route content; advancing the head does not change it."""
+        return self._route_revision
+
+    @property
+    def route_offset(self):
+        """Number of leading waypoints consumed since this vehicle was constructed."""
+        return self._route_offset
 
     @property
     def route_plan(self):

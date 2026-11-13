@@ -1,0 +1,11 @@
+DiffusionDrive inference implementation adapted from hustvl/DiffusionDrive,
+revision 9b52ed0. Copyright 2024 HUST Vision Lab; see LICENSE.
+Feature construction and index conventions derive from autonomousvision/navsim,
+licensed under Apache License 2.0; see LICENSE-NAVSIM-Apache-2.0.
+Files in this directory were modified to remove framework dependencies and
+adapt inference input to HR CARLA observations. No upstream repository is
+required at runtime.
+
+DDIM scheduler is adapted from Hugging Face diffusers 0.21.2,
+schedulers/scheduling_ddim.py, copyright Stanford University Team and
+The HuggingFace Team, Apache License 2.0.

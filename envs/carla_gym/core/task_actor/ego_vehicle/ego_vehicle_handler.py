@@ -71,6 +71,15 @@ class EgoVehicleHandler(object):
             wp = self._map.get_waypoint(spawn_transform.location)
             if wp is None:
                 raise RuntimeError('Cannot find a road waypoint for ego {}'.format(ev_id))
+            offset = float(np.hypot(wp.transform.location.x - spawn_transform.location.x,
+                                    wp.transform.location.y - spawn_transform.location.y))
+            if offset > 5.0:
+                raise RuntimeError(
+                    'Ego {} spawn point (x={:.2f}, y={:.2f}, z={:.2f}) is {:.1f} m '
+                    'from the nearest driving lane; the route record is off the '
+                    'drivable network'.format(ev_id, spawn_transform.location.x,
+                                              spawn_transform.location.y,
+                                              spawn_transform.location.z, offset))
             spawn_transform.location.z = wp.transform.location.z + 1.321
 
             carla_vehicle = self._world.try_spawn_actor(blueprint, spawn_transform)

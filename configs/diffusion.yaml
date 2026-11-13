@@ -1,0 +1,28 @@
+defaults:
+  - train_dreamer
+  - agent/navsim/obs_configs: camera_lidar
+  - override /agent: navsim
+  - override /train_envs: roundabout_town15
+  - _self_
+
+actors:
+  hero:
+    agent: navsim
+no_rendering: false
+navsim_run:
+  checkpoint: null
+  anchor: null
+  device: cuda
+  seed: 0
+  route_id: 81
+  route_match_index: 0
+  max_steps: 1000
+  replan_interval: 0.5
+  trajectory_interval: 0.5
+  control_interval: 0.05
+  max_speed: 15.0
+  trajectory_reference_offset: 0.0 # metres forward of CARLA actor origin; calibrate to model reference
+  route_distance: 20.0
+  route_threshold: 2.0
+  start_server: false
+  output: outputs/navsim/town15.jsonl

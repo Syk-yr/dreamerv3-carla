@@ -33,6 +33,13 @@
 #     num_zombie_vehicles: [60, 100]
 #     num_zombie_walkers: [1, 2]
 #   gpu: [0]
+- env_id: Endless-v0
+  env_configs:
+    carla_map: Town15
+    num_zombie_vehicles: [60, 100]
+    num_zombie_walkers: [1, 2]
+    weather_group: train
+  gpu: [0]
 - env_id: Bench2Drive-v0
   env_configs:
     carla_map: Town15

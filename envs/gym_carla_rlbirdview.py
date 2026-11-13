@@ -30,6 +30,7 @@ from stable_baselines3.common.utils import set_random_seed
 from omegaconf import DictConfig, OmegaConf
 from envs.carla_gym.utils import config_utils
 import datetime
+import math
 import torch
 
 def env_configs_from_cfg(cfg):
@@ -111,28 +112,31 @@ def start_carla_servers(cfg):
         extra_args=extra_args,
         quality=cfg.get('carla_quality', 'Low'),
     )
-    started = []
-    atexit.register(stop_carla_servers, started)
+    atexit.register(manager.stop)
     # Disable rendering on each default world before starting the next server.
     def on_ready(env_cfg):
-        started.append(env_cfg)
         _wait_carla_ready(int(env_cfg['port']), no_rendering=no_rendering)
-    manager.start(on_ready=on_ready)
+    try:
+        manager.start(on_ready=on_ready)
+    except BaseException:
+        manager.stop()
+        raise
+    _owned_server_managers.append(manager)
     # Also clean up when training dies with an exception: orphaned simulators
     # keep ~6GB RAM / 2.5GB VRAM each and the next start would have to fuser -k
     # them anyway.
     return manager
 
 
+_owned_server_managers = []
+
 def stop_carla_servers(env_configs):
-    for env_cfg in env_configs:
-        port = int(env_cfg["port"])
-        server_utils.kill_carla(port)
-        # The traffic-manager RPC server is created by the simulator on
-        # port + 6000 (see carla_multi_agent_env._init_client).  It can outlive
-        # the simulator, and a leaked one makes the next start fail with
-        # "create rpc server for traffic manager ... bind error".
-        server_utils.kill_carla(port + 6000)
+    """Stop only server processes launched by this process."""
+    requested = {int(c["port"]) for c in env_configs}
+    for manager in list(_owned_server_managers):
+        if requested == {int(c["port"]) for c in manager.env_configs}:
+            manager.stop()
+            _owned_server_managers.remove(manager)
 
 
 def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
@@ -161,6 +165,9 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
     seed = int(cfg.seed)
     env_id = str(env_cfg["env_id"])
     port = int(env_cfg["port"])
+    seed = int(cfg.seed) + (port - int(cfg.port)) // 5
+    if wrapper_entry_point == "envs.gym_carla_rlbirdview:RlBirdviewWrapper":
+        wrapper_kwargs.setdefault("task_seed", seed)
     env_kwargs = dict(env_cfg["env_configs"])
     no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
 
@@ -188,8 +195,8 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
     # if cfg.kill_running:
     #     server_utils.kill_carla()
     agent_name = cfg.actors[cfg.ev_id].agent
-    OmegaConf.save(config=cfg.agent[agent_name], f='config_agent.yaml')
-    cfg_agent = OmegaConf.load('config_agent.yaml')
+    # Keep each factory in memory; a shared config_agent.yaml races across workers.
+    cfg_agent = cfg.agent[agent_name]
     set_random_seed(cfg.seed, using_cuda=True)
 
     # start carla servers
@@ -211,28 +218,58 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
     wrapper_kargs = cfg_agent.env_wrapper.kwargs
 
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
-    server_manager.start()
+    atexit.register(server_manager.stop)
+    server_manager.start(on_ready=lambda config: _wait_carla_ready(int(config['port']), no_rendering=no_rendering))
 
     def env_maker(config):
+        port = int(config['port'])
+        seed = int(cfg.seed) + (port - int(cfg.port)) // 5
         env = gym.make(config['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
-                       terminal_configs=terminal_configs, host='localhost', port=config['port'],
-                       seed=cfg.seed, no_rendering=no_rendering, **config['env_configs'])
-        env = EnvWrapper(env, **wrapper_kargs)
+                       terminal_configs=terminal_configs, host='localhost', port=port,
+                       seed=seed, no_rendering=no_rendering, **config['env_configs'])
+        kwargs = dict(wrapper_kargs)
+        if cfg_agent.env_wrapper.entry_point == 'envs.gym_carla_rlbirdview:RlBirdviewWrapper':
+            kwargs.setdefault('task_seed', seed)
+            kwargs.setdefault('id_suffix', f'sim{port}')
+        env = EnvWrapper(env, **kwargs)
         return env
     
-    if if_dummy:
-        if cfg.dummy or len(server_manager.env_configs) == 1:
-            env = DummyVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
-        elif len(server_manager.env_configs) > 1:
-            env = SubprocVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
-        return env
-    else:
+    try:
+        if if_dummy:
+            if cfg.dummy or len(server_manager.env_configs) == 1:
+                env = DummyVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
+            elif len(server_manager.env_configs) > 1:
+                env = SubprocVecEnv([lambda config=config: env_maker(config) for config in server_manager.env_configs])
+            else:
+                raise ValueError('No CARLA environments configured')
+            return env
         return env_maker(server_manager.env_configs[0])
+    except BaseException:
+        server_manager.stop()
+        raise
 
 class RlBirdviewWrapper(gym.Wrapper):
-    def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0):
+    def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0,
+                 task_seed=None, observation_mode="birdview", sensor_ids=None, timestamp_tolerance=0.001,
+                 drift_input_mode="off"):
         assert len(env.obs_configs) == 1
         self._ev_id = list(env.obs_configs.keys())[0]
+        self._fixed_task_index = None
+        self._observation_mode = observation_mode
+        self._task_rng = np.random.RandomState(task_seed) if task_seed is not None else np.random
+        if observation_mode == "sensors":
+            super(RlBirdviewWrapper, self).__init__(env)
+            self._id_suffix = f"-{id_suffix}" if id_suffix else ""
+            self._prepared_reset = None
+            self._sensor_ids = tuple(sensor_ids or ("cam_l0", "cam_f0", "cam_r0", "lidar_pc"))
+            self._timestamp_tolerance = float(timestamp_tolerance)
+            if not np.isfinite(self._timestamp_tolerance) or self._timestamp_tolerance < 0:
+                raise ValueError("timestamp_tolerance must be finite and nonnegative")
+            self.observation_space = env.observation_space[self._ev_id]
+            self.action_space = gym.spaces.Box(low=np.array([0, -1, 0], dtype=np.float32),
+                                               high=np.array([1, 1, 1], dtype=np.float32), dtype=np.float32)
+            self.eval_mode = False
+            return
         self._diagnostic_interval = int(diagnostic_interval)
         self._diagnostic_step = 0
         self._diagnostic = None
@@ -328,7 +365,10 @@ class RlBirdviewWrapper(gym.Wrapper):
         if self._prepared_reset is not None:
             obs, self._prepared_reset = self._prepared_reset, None
             return obs
-        self.env.set_task_idx(np.random.choice(self.env.num_tasks))
+        if self._observation_mode == "sensors":
+            return self._sensor_observation(self.env.reset())
+        self._drift_latest = None
+        self.env.set_task_idx(self._fixed_task_index if self._fixed_task_index is not None else self._task_rng.choice(self.env.num_tasks))
         self.last_steer = 0
         if self.eval_mode:
             base_env = self.env.unwrapped
@@ -375,6 +415,61 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._episode_count += 1
         self.id = f"{timestamp}{self._id_suffix}-ep{self._episode_count}"
         return obs
+
+    def select_route(self, route_id, match_index=0):
+        if self._observation_mode != "sensors":
+            raise RuntimeError("select_route requires sensor observations")
+        matches = [i for i, task in enumerate(self.env.unwrapped._all_tasks)
+                   if str(task.get("route_id")) == str(route_id)]
+        if not 0 <= int(match_index) < len(matches):
+            raise ValueError(f"route {route_id!r} matched {len(matches)} tasks; invalid match index {match_index}")
+        index = matches[int(match_index)]
+        self.env.unwrapped.set_task_idx(index)
+        return {"route_id": str(route_id), "match_index": int(match_index), "task_index": index,
+                "matching_tasks": len(matches)}
+
+    def planner_control_to_action(self, control):
+        if any(bool(getattr(control, k, False) if not isinstance(control, dict) else control.get(k, False))
+               for k in ("hand_brake", "reverse", "manual_gear_shift")):
+            raise ValueError("unsupported planner control")
+        values = [getattr(control, k) if hasattr(control, k) else control[k]
+                  for k in ("throttle", "steer", "brake")]
+        throttle, steer, brake = np.asarray(values, dtype=np.float64)
+        if not np.isfinite(values).all() or not (0 <= throttle <= 1 and -1 <= steer <= 1 and 0 <= brake <= 1):
+            raise ValueError("invalid planner control")
+        if self._acc_as_action:
+            if throttle > 1e-7 and brake > 1e-7:
+                raise ValueError("two-dimensional actions cannot represent simultaneous throttle and brake")
+            return np.array([throttle - brake, steer], dtype=np.float32)
+        return np.array([throttle, steer, brake], dtype=np.float32)
+
+    def step_planner_control(self, control):
+        return self.step(self.planner_control_to_action(control))
+
+    def _sensor_observation(self, observations):
+        obs = observations[self._ev_id]
+        snapshot = self.env.unwrapped.world.get_snapshot()
+        for name in self._sensor_ids:
+            sensor = obs[name]
+            if int(sensor["frame"]) != int(snapshot.frame):
+                raise RuntimeError(f"{name}: frame {sensor['frame']} != world {snapshot.frame}")
+            timestamp = float(sensor["timestamp"])
+            if not np.isfinite(timestamp) or abs(timestamp - snapshot.timestamp.elapsed_seconds) > self._timestamp_tolerance:
+                raise RuntimeError(f"{name}: timestamp {timestamp} != world {snapshot.timestamp.elapsed_seconds}")
+        return obs
+
+    def state(self):
+        if self._observation_mode != "sensors":
+            raise RuntimeError("state requires sensor observations")
+        base = self.env.unwrapped
+        vehicle = base.ev_handler.ego_vehicles[self._ev_id].vehicle
+        transform = vehicle.get_transform()
+        velocity = vehicle.get_velocity()
+        snapshot = base.world.get_snapshot()
+        return {"time": float(snapshot.timestamp.elapsed_seconds), "frame": int(snapshot.frame),
+                "pose": np.array([transform.location.x, transform.location.y,
+                                  math.radians(transform.rotation.yaw)], dtype=np.float64),
+                "speed": float(math.hypot(velocity.x, velocity.y)), "vehicle": vehicle}
 
     def get_pid_info(self):
         return self.pid_info
@@ -460,6 +555,16 @@ class RlBirdviewWrapper(gym.Wrapper):
 
     def step(self, action):
         self._prepared_reset = None
+        if self._observation_mode == "sensors":
+            action = np.asarray(action, dtype=np.float64)
+            if action.shape != (3,) or not np.isfinite(action).all():
+                raise ValueError("control must contain finite throttle, steer and brake")
+            throttle, steer, brake = action
+            if not (0 <= throttle <= 1 and -1 <= steer <= 1 and 0 <= brake <= 1):
+                raise ValueError("control is outside CARLA limits")
+            control = carla.VehicleControl(throttle=float(throttle), steer=float(steer), brake=float(brake))
+            obs, reward, done, info = self.env.step({self._ev_id: control})
+            return self._sensor_observation(obs), reward[self._ev_id], done[self._ev_id], info[self._ev_id]
         if isinstance(action, dict):
             action = action['action']
         action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}
