@@ -1,0 +1,23 @@
+# @package _group_
+# Extend the same camera/LiDAR configuration used by DiffusionDrive.
+defaults:
+  - camera_lidar
+  - _self_
+
+# The HR BEV and state inputs use the same settings as dreamer/obs_configs/birdview.yaml.
+birdview:
+  module: birdview.chauffeurnet
+  width_in_pixels: 128
+  pixels_ev_to_bottom: 32
+  pixels_per_meter: 5.0
+  history_idx: [-16, -11, -6, -1]
+  scale_bbox: true
+  scale_mask_col: 1.0
+  masks: false
+speed:
+  module: actor_state.speed
+control:
+  module: actor_state.control
+route:
+  module: actor_state.route
+  route_steps: 10

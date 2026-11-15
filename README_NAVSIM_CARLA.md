@@ -5,7 +5,10 @@ This integration extracts DiffusionDrive inference into `agent/navsim/` and uses
 not a claim of calibrated sensor equivalence or successful closed-loop operation.
 
 The entry point is `navsim_test.py` with `configs/test_navsim.yaml`. Sensor parameters are in
-`configs/agent/navsim/obs_configs/camera_lidar.yaml`. The default uses an already running CARLA
+`configs/agent/navsim/obs_configs/camera_lidar.yaml`. The default
+`camera_lidar_birdview` profile extends that configuration with HR's BEV and state observations;
+select `agent/navsim/obs_configs=camera_lidar` for camera and LiDAR without BEV. Other observation
+combinations can be declared in the same `obs_configs` format. The default uses an already running CARLA
 server on the configured port; `navsim_run.start_server=true` uses HR's server launcher, which
 can terminate the process occupying that port. Provide compatible checkpoint and anchor files:
 
@@ -21,15 +24,21 @@ format has not been verified. The trained checkpoint and its original (20, 8, 2)
 are required; both are checked for consistency during model loading.
 
 The environment advances in synchronous 0.05-second ticks. Each camera and LiDAR observation
-must carry the same frame ID and simulation timestamp as the world snapshot; out-of-order,
-missing or oversized frames fail rather than silently mixing observations. DiffusionDrive
+must carry the same frame ID as the world snapshot. When a timestamp is present it is also
+checked against the simulation time; the supplied DiffusionDrive sensor config enables it.
+Out-of-order, missing or oversized frames fail rather than silently mixing observations. DiffusionDrive
 uses the latest frame only and the default planning period is 0.5 seconds. Its eight output
 poses correspond to 0.5 through 4.0 seconds after the observation. The tracker anchors each
 plan to that observation's CARLA world pose and re-samples it using elapsed simulation time;
 it brakes if the plan expires. Synchronous simulation does not advance during inference.
 
-The existing `envs/gym_carla_rlbirdview.py` wrapper selects sensor observations through
-`configs/agent/navsim.yaml`; no separate sensor wrapper is used. Sensor frames retain only
+The NAVSIM configuration uses `envs/gym_carla_rlbirdview.py` and the configured HR observation
+managers. The wrapper keeps the existing HR `state`/`image` output when BEV is configured;
+`get_raw_observation()` returns the same-frame named observations, including BEV and sensors,
+without copying them into the Dreamer replay. DiffusionDrive uses only its camera, LiDAR and
+ego-state inputs; the runner does not run a Dreamer model. Routes are selected by the existing
+HR environment and its task configuration; there is no NAVSIM-specific route selector.
+Sensor frames retain only
 the compact RGB data, and trajectory inference omits auxiliary detection and segmentation
 outputs. Neither reduced precision nor a different trajectory network is used. Actual peak
 memory and complete model equivalence have not been measured.

@@ -250,24 +250,30 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
 
 class RlBirdviewWrapper(gym.Wrapper):
     def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0,
-                 task_seed=None, observation_mode="birdview", sensor_ids=None, timestamp_tolerance=0.001,
+                 task_seed=None, timestamp_tolerance=0.001,
                  drift_input_mode="off"):
         assert len(env.obs_configs) == 1
         self._ev_id = list(env.obs_configs.keys())[0]
         self._fixed_task_index = None
-        self._observation_mode = observation_mode
+        self._has_birdview = 'birdview' in env.obs_configs[self._ev_id]
+        self._raw_observation = None
+        self.raw_observation_space = env.observation_space[self._ev_id]
+        self._sensor_ids = tuple(name for name, config in env.obs_configs[self._ev_id].items()
+                                 if config.get('module', '').startswith(('camera.', 'lidar.')))
+        self._timestamp_tolerance = float(timestamp_tolerance)
+        if not np.isfinite(self._timestamp_tolerance) or self._timestamp_tolerance < 0:
+            raise ValueError("timestamp_tolerance must be finite and nonnegative")
         self._task_rng = np.random.RandomState(task_seed) if task_seed is not None else np.random
-        if observation_mode == "sensors":
+        if not self._has_birdview:
             super(RlBirdviewWrapper, self).__init__(env)
             self._id_suffix = f"-{id_suffix}" if id_suffix else ""
             self._prepared_reset = None
-            self._sensor_ids = tuple(sensor_ids or ("cam_l0", "cam_f0", "cam_r0", "lidar_pc"))
-            self._timestamp_tolerance = float(timestamp_tolerance)
-            if not np.isfinite(self._timestamp_tolerance) or self._timestamp_tolerance < 0:
-                raise ValueError("timestamp_tolerance must be finite and nonnegative")
+            self._acc_as_action = bool(acc_as_action)
             self.observation_space = env.observation_space[self._ev_id]
-            self.action_space = gym.spaces.Box(low=np.array([0, -1, 0], dtype=np.float32),
-                                               high=np.array([1, 1, 1], dtype=np.float32), dtype=np.float32)
+            low = [-1, -1] if self._acc_as_action else [0, -1, 0]
+            high = [1, 1] if self._acc_as_action else [1, 1, 1]
+            self.action_space = gym.spaces.Box(low=np.array(low, dtype=np.float32),
+                                               high=np.array(high, dtype=np.float32), dtype=np.float32)
             self.eval_mode = False
             return
         self._diagnostic_interval = int(diagnostic_interval)
@@ -365,8 +371,10 @@ class RlBirdviewWrapper(gym.Wrapper):
         if self._prepared_reset is not None:
             obs, self._prepared_reset = self._prepared_reset, None
             return obs
-        if self._observation_mode == "sensors":
-            return self._sensor_observation(self.env.reset())
+        self._raw_observation = None
+        if not self._has_birdview:
+            obs = self._sensor_observation(self.env.reset())
+            return obs
         self._drift_latest = None
         self.env.set_task_idx(self._fixed_task_index if self._fixed_task_index is not None else self._task_rng.choice(self.env.num_tasks))
         self.last_steer = 0
@@ -391,6 +399,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         obs_ma, _, _, _ = self.env.step(action_ma)
         action_ma = {self._ev_id: carla.VehicleControl(manual_gear_shift=False)}
         obs_ma, _, _, _ = self.env.step(action_ma)
+        self._sensor_observation(obs_ma)
 
         snap_shot = self.env.world.get_snapshot()
         self.env._timestamp = {
@@ -453,23 +462,57 @@ class RlBirdviewWrapper(gym.Wrapper):
             sensor = obs[name]
             if int(sensor["frame"]) != int(snapshot.frame):
                 raise RuntimeError(f"{name}: frame {sensor['frame']} != world {snapshot.frame}")
-            timestamp = float(sensor["timestamp"])
-            if not np.isfinite(timestamp) or abs(timestamp - snapshot.timestamp.elapsed_seconds) > self._timestamp_tolerance:
-                raise RuntimeError(f"{name}: timestamp {timestamp} != world {snapshot.timestamp.elapsed_seconds}")
+            if "timestamp" in sensor:
+                timestamp = float(sensor["timestamp"])
+                if not np.isfinite(timestamp) or abs(timestamp - snapshot.timestamp.elapsed_seconds) > self._timestamp_tolerance:
+                    raise RuntimeError(f"{name}: timestamp {timestamp} != world {snapshot.timestamp.elapsed_seconds}")
+        self._raw_observation = obs
         return obs
 
-    def state(self):
-        if self._observation_mode != "sensors":
-            raise RuntimeError("state requires sensor observations")
+    def get_raw_observation(self):
+        """The last same-frame named observations, valid until the next reset or step."""
+        if self._raw_observation is None:
+            raise RuntimeError("Reset the environment before requesting raw observations")
+        return self._raw_observation
+
+    def state(self, reference_offset=0.0):
         base = self.env.unwrapped
         vehicle = base.ev_handler.ego_vehicles[self._ev_id].vehicle
         transform = vehicle.get_transform()
         velocity = vehicle.get_velocity()
         snapshot = base.world.get_snapshot()
+        task = base.task
+        yaw = math.radians(transform.rotation.yaw)
+        offset = float(reference_offset)
+        if not math.isfinite(offset):
+            raise ValueError("reference_offset must be finite")
         return {"time": float(snapshot.timestamp.elapsed_seconds), "frame": int(snapshot.frame),
-                "pose": np.array([transform.location.x, transform.location.y,
-                                  math.radians(transform.rotation.yaw)], dtype=np.float64),
-                "speed": float(math.hypot(velocity.x, velocity.y)), "vehicle": vehicle}
+                "pose": np.array([transform.location.x + offset * math.cos(yaw),
+                                  transform.location.y + offset * math.sin(yaw), yaw], dtype=np.float64),
+                "speed": float(math.hypot(velocity.x, velocity.y)), "vehicle": vehicle,
+                "task": {key: str(task[key]) for key in ('route_id', 'route_file', 'weather') if key in task}}
+
+    def validate_simulation_timing(self, interval):
+        settings = self.env.unwrapped.world.get_settings()
+        if (not settings.synchronous_mode or settings.fixed_delta_seconds is None or
+                not math.isclose(settings.fixed_delta_seconds, float(interval), abs_tol=1e-6)):
+            raise ValueError("CARLA must use synchronous mode and the configured control interval")
+
+    def vehicle_control_parameters(self):
+        vehicle = self.env.unwrapped.ev_handler.ego_vehicles[self._ev_id].vehicle
+        physics = vehicle.get_physics_control()
+        wheels = np.asarray([[w.position.x, w.position.y, w.position.z] for w in physics.wheels], dtype=float) / 100.0
+        if wheels.shape != (4, 3) or not np.isfinite(wheels).all():
+            raise ValueError("Invalid wheel positions")
+        points = np.column_stack([wheels, np.ones(4)])
+        local = points @ np.linalg.inv(np.asarray(vehicle.get_transform().get_matrix(), dtype=float)).T
+        x = np.sort(local[:, 0])
+        wheelbase = float(x[2:].mean() - x[:2].mean())
+        if not 1.0 <= wheelbase <= 5.0:
+            raise ValueError(f"Unreasonable wheelbase {wheelbase} m")
+        return {"wheelbase": wheelbase,
+                "max_steer_radians": float(np.deg2rad(max(w.max_steer_angle for w in physics.wheels))),
+                "steering_curve": [(point.x, point.y) for point in physics.steering_curve]}
 
     def get_pid_info(self):
         return self.pid_info
@@ -555,21 +598,28 @@ class RlBirdviewWrapper(gym.Wrapper):
 
     def step(self, action):
         self._prepared_reset = None
-        if self._observation_mode == "sensors":
+        self._raw_observation = None
+        if not self._has_birdview:
             action = np.asarray(action, dtype=np.float64)
-            if action.shape != (3,) or not np.isfinite(action).all():
-                raise ValueError("control must contain finite throttle, steer and brake")
-            throttle, steer, brake = action
-            if not (0 <= throttle <= 1 and -1 <= steer <= 1 and 0 <= brake <= 1):
+            if action.shape != self.action_space.shape or not np.isfinite(action).all():
+                raise ValueError("control must match the configured action space")
+            if np.any(action < self.action_space.low) or np.any(action > self.action_space.high):
                 raise ValueError("control is outside CARLA limits")
-            control = carla.VehicleControl(throttle=float(throttle), steer=float(steer), brake=float(brake))
+            if self._acc_as_action:
+                control = self.process_act(action, True)
+            else:
+                throttle, steer, brake = action
+                control = carla.VehicleControl(throttle=float(throttle), steer=float(steer), brake=float(brake))
             obs, reward, done, info = self.env.step({self._ev_id: control})
-            return self._sensor_observation(obs), reward[self._ev_id], done[self._ev_id], info[self._ev_id]
+            obs = self._sensor_observation(obs)
+            self._capture_drift(obs, {})
+            return obs, reward[self._ev_id], done[self._ev_id], info[self._ev_id]
         if isinstance(action, dict):
             action = action['action']
         action_ma = {self._ev_id: self.process_act(action, self._acc_as_action)}
 
         obs_ma, reward_ma, done_ma, info_ma = self.env.step(action_ma)
+        self._sensor_observation(obs_ma)
         self.pid_info = self.update_pid_info(obs_ma[self._ev_id])
         obs = self.process_obs(obs_ma[self._ev_id], self._input_states, masks=self._masks)
         reward = reward_ma[self._ev_id]
