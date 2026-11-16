@@ -20,7 +20,7 @@ class ObsManager(ObsManagerBase):
         self.obs_space = spaces.Dict({
             'acc_xy': spaces.Box(low=-1e3, high=1e3, shape=(2,), dtype=np.float32),
             'vel_xy': spaces.Box(low=-1e2, high=1e2, shape=(2,), dtype=np.float32),
-            'vel_ang_z': spaces.Box(low=-1e3, high=1e3, shape=(1,), dtype=np.float32)
+            'yaw_rate': spaces.Box(low=-1e3, high=1e3, shape=(1,), dtype=np.float32)
         })
 
     def attach_ego_vehicle(self, parent_actor):
@@ -38,7 +38,7 @@ class ObsManager(ObsManagerBase):
         obs = {
             'acc_xy': np.array([acc_ev.x, acc_ev.y], dtype=np.float32),
             'vel_xy': np.array([vel_ev.x, vel_ev.y], dtype=np.float32),
-            'vel_ang_z': np.array([ang_w.z], dtype=np.float32)
+            'yaw_rate': np.array([ang_w.z], dtype=np.float32)
         }
         return obs
 

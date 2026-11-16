@@ -4,9 +4,7 @@ dreamer:
   env_wrapper:
       entry_point: envs.gym_carla_rlbirdview:RlBirdviewWrapper
       kwargs:
-        input_states: [control, vel_xy]
+        input_states: [control, vel_xy, acc_xy, yaw_rate, route_heading, speed_limit]
         acc_as_action: True
         # 0 disables diagnostic output; otherwise save every N policy steps.
         diagnostic_interval: 100
-        # off: existing observations; live: planner inputs on request; replay: also store them.
-        drift_input_mode: "off"

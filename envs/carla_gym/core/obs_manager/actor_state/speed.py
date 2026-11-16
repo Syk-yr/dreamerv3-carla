@@ -18,8 +18,8 @@ class ObsManager(ObsManagerBase):
 
     def _define_obs_space(self):
         self.obs_space = spaces.Dict({
-            'speed': spaces.Box(low=-10.0, high=30.0, shape=(1,), dtype=np.float32),
-            'speed_xy': spaces.Box(low=-10.0, high=30.0, shape=(1,), dtype=np.float32),
+            'speed': spaces.Box(low=0.0, high=30.0, shape=(1,), dtype=np.float32),
+            'speed_xy': spaces.Box(low=0.0, high=30.0, shape=(1,), dtype=np.float32),
             'forward_speed': spaces.Box(low=-10.0, high=30.0, shape=(1,), dtype=np.float32)
         })
 
@@ -30,18 +30,15 @@ class ObsManager(ObsManagerBase):
         velocity = self._parent_actor.vehicle.get_velocity()
         transform = self._parent_actor.vehicle.get_transform()
 
-        np_vel = np.array([velocity.x, velocity.y])# , velocity.z
+        np_vel = np.array([velocity.x, velocity.y, velocity.z])
 
-        # See https://github.com/carla-simulator/leaderboard/blob/8956c4e0c53bfa24e2bd0ccb1a5269ce47770a57/leaderboard/envs/sensor_interface.py#L90
-        # pitch = np.deg2rad(transform.rotation.pitch)
+        pitch = np.deg2rad(transform.rotation.pitch)
         yaw = np.deg2rad(transform.rotation.yaw)
-        # orientation = np.array([np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), np.sin(pitch)])
-        orientation = np.array([[np.cos(yaw), np.sin(yaw)],[-np.sin(yaw),np.cos(yaw)]])
-        speed_xy = np.dot(np_vel, orientation.T)
-        forward_speed = speed_xy[0]
+        orientation = np.array([np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), np.sin(pitch)])
 
-        speed = np.linalg.norm(np_vel)
-        # speed_xy = np.linalg.norm(np_vel[0:2])
+        forward_speed = np.dot(np_vel, orientation)   # 标量，直接用
+        speed = np.linalg.norm(np_vel)                # 3D 速率
+        speed_xy = np.linalg.norm(np_vel[0:2])        # 水平速率
 
         obs = {
             'speed': np.array([speed], dtype=np.float32),

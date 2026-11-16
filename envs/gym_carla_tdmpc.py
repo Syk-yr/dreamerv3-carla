@@ -92,8 +92,8 @@ class RlBirdviewWrapper(gym.Wrapper):
             state_spaces.append(env.observation_space[self._ev_id]['velocity']['acc_xy'])
         if 'vel_xy' in self._input_states:
             state_spaces.append(env.observation_space[self._ev_id]['velocity']['vel_xy'])
-        if 'vel_ang_z' in self._input_states:
-            state_spaces.append(env.observation_space[self._ev_id]['velocity']['vel_ang_z'])
+        if 'yaw_rate' in self._input_states:
+            state_spaces.append(env.observation_space[self._ev_id]['velocity']['yaw_rate'])
 
         state_low = np.concatenate([s.low for s in state_spaces])
         state_high = np.concatenate([s.high for s in state_spaces])
@@ -275,8 +275,8 @@ class RlBirdviewWrapper(gym.Wrapper):
             state_list.append(obs['velocity']['acc_xy'])
         if 'vel_xy' in input_states:
             state_list.append(obs['velocity']['vel_xy'])
-        if 'vel_ang_z' in input_states:
-            state_list.append(obs['velocity']['vel_ang_z'])
+        if 'yaw_rate' in input_states:
+            state_list.append(obs['velocity']['yaw_rate'])
 
         state = np.concatenate(state_list)
         if masks:

@@ -7,8 +7,6 @@ birdview:
   scale_bbox: true
   scale_mask_col: 1.0
   masks: False
-speed:
-  module: actor_state.speed
 control:
   module: actor_state.control
 velocity:
@@ -16,6 +14,8 @@ velocity:
 route:
   module: actor_state.route
   route_steps: 10
+# speed:
+#   module: actor_state.speed
 # gnss:
 #   module: navigation.gnss
 # central_rgb:

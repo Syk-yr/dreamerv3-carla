@@ -241,8 +241,7 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
 
 class RlBirdviewWrapper(gym.Wrapper):
     def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0,
-                 task_seed=None, timestamp_tolerance=0.001,
-                 drift_input_mode="off"):
+                 task_seed=None, timestamp_tolerance=0.001, **kwargs):
         assert len(env.obs_configs) == 1
         self._ev_id = list(env.obs_configs.keys())[0]
         self._fixed_task_index = None
@@ -298,16 +297,16 @@ class RlBirdviewWrapper(gym.Wrapper):
         if 'speed_limit' in self._input_states:
             state_spaces.append(env.observation_space[self._ev_id]['control']['speed_limit'])
         if 'control' in self._input_states:
-            state_spaces.append(env.observation_space[self._ev_id]['control']['throttle'])
+            state_spaces.append(env.observation_space[self._ev_id]['control']['acc_cmd'])
             state_spaces.append(env.observation_space[self._ev_id]['control']['steer'])
-            state_spaces.append(env.observation_space[self._ev_id]['control']['brake'])
-            state_spaces.append(env.observation_space[self._ev_id]['control']['gear'])
         if 'acc_xy' in self._input_states:
             state_spaces.append(env.observation_space[self._ev_id]['velocity']['acc_xy'])
         if 'vel_xy' in self._input_states:
             state_spaces.append(env.observation_space[self._ev_id]['velocity']['vel_xy'])
-        if 'vel_ang_z' in self._input_states:
-            state_spaces.append(env.observation_space[self._ev_id]['velocity']['vel_ang_z'])
+        if 'yaw_rate' in self._input_states:
+            state_spaces.append(env.observation_space[self._ev_id]['velocity']['yaw_rate'])
+        if 'route_heading' in self._input_states:
+            state_spaces.append(gym.spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32))
 
         state_low = np.concatenate([s.low for s in state_spaces])
         state_high = np.concatenate([s.high for s in state_spaces])
@@ -693,16 +692,18 @@ class RlBirdviewWrapper(gym.Wrapper):
         if 'speed_limit' in input_states:
             state_list.append(obs['control']['speed_limit'])
         if 'control' in input_states:
-            state_list.append(obs['control']['throttle'])
+            state_list.append(obs['control']['acc_cmd'])
             state_list.append(obs['control']['steer'])
-            state_list.append(obs['control']['brake'])
-            state_list.append(obs['control']['gear']/5.0)
-        if 'acc_xy' in input_states:
-            state_list.append(obs['velocity']['acc_xy'])
         if 'vel_xy' in input_states:
             state_list.append(obs['velocity']['vel_xy'])
-        if 'vel_ang_z' in input_states:
-            state_list.append(obs['velocity']['vel_ang_z'])
+        if 'acc_xy' in input_states:
+                    state_list.append(obs['velocity']['acc_xy'])
+        if 'yaw_rate' in input_states:
+            state_list.append(obs['velocity']['yaw_rate'])
+        if 'route_heading' in input_states:# route_locs stores route yaw relative to ego yaw.
+            len = np.asarray(obs['route']['route_locs']).reshape(-1, 3).shape[0]
+            heading_error = -np.asarray(obs['route']['route_locs']).reshape(-1, 3)[1 if len > 1 else 0, 2]
+            state_list.append(np.array([np.sin(heading_error), np.cos(heading_error)], dtype=np.float32))
 
         state = np.concatenate(state_list)
         if masks:
