@@ -63,7 +63,8 @@ class TrajectoryController:
         effective_max = cfg.max_steer_radians * np.interp(abs(speed)*3.6, curve[:, 0], curve[:, 1])
         # Network y-left positive turn -> CARLA negative/right-handed steer sign.
         steer = float(np.clip(-wheel_angle/effective_max, -1, 1))
-        n = min(5, len(xy))
+        # Average over 2.5 seconds to detect planned acceleration from rest.
+        n = min(max(1, round(2.5 / cfg.model_dt)), len(xy))
         target = float(np.linalg.norm(np.diff(np.vstack([[0, 0], xy[:n]]), axis=0), axis=1).sum() / (n*cfg.model_dt))
         target = min(target, cfg.max_speed)
         if speed_limit is not None and speed_limit > 0:

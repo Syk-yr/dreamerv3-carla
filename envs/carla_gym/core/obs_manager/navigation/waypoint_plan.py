@@ -26,7 +26,7 @@ class ObsManager(ObsManagerBase):
     def _define_obs_space(self):
         self.obs_space = spaces.Dict({
             'location': spaces.Box(low=-100, high=1000, shape=(self._steps, 2), dtype=np.float32),
-            'command': spaces.Box(low=-1, high=6, shape=(self._steps,), dtype=np.uint8),
+            'command': spaces.Box(low=-1, high=6, shape=(self._steps,), dtype=np.int8),
             'road_id': spaces.Box(low=0, high=6000, shape=(self._steps,), dtype=np.int32),
             'lane_id': spaces.Box(low=-20, high=20, shape=(self._steps,), dtype=np.int8),
             'is_junction': spaces.MultiBinary(self._steps)})

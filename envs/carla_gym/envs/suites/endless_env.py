@@ -25,8 +25,14 @@ class EndlessEnv(CarlaMultiAgentEnv):
             return
         key = (self._task['route_file'], self._task['route_id'])
         if key not in self._dense_xml_routes:
-            from envs.carla_gym.envs.roundabout.dense_route import project_dense_route
-            self._dense_xml_routes[key] = project_dense_route(self._world.get_map(), transforms)
+            from envs.carla_gym.envs.roundabout.dense_route import DenseRouteNoMatch, project_dense_route
+            try:
+                self._dense_xml_routes[key] = project_dense_route(self._world.get_map(), transforms)
+            except DenseRouteNoMatch:
+                if self.carla_map != 'Town03':
+                    raise
+                # Some Town03 XML paths change lanes; let TaskVehicle project their ordered points.
+                self._dense_xml_routes[key] = None
         self._task['route_plans'] = {'hero': self._dense_xml_routes[key]}
 
     @staticmethod

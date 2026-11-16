@@ -1,90 +1,116 @@
-"""Run a NAVSIM-trained DiffusionDrive policy in the existing HR CARLA environment."""
+"""Run one DiffusionDrive policy on the CARLA servers configured in train_envs."""
+from contextlib import suppress
 import json
 import math
 from pathlib import Path
+import random
 from types import SimpleNamespace
 
 import hydra
 import numpy as np
+from stable_baselines3.common.vec_env import SubprocVecEnv
 
-from agent.navsim.diffusiondrive.adapter import DiffusionDrivePlanner
 from envs.gym_carla_rlbirdview import env_configs_from_cfg, make_env_fn, start_carla_servers, stop_carla_servers
 from envs.navsim_control import NavsimTrajectoryController
 
 
+def drive(envs, ports, planner, run, period, write):
+    """Workers advance in parallel. Indices stay bound to their original ports across auto-resets."""
+    n = len(ports)
+    episodes = [1] * n
+    steps = [0] * n
+    controllers = [None] * n
+    rng = [random.Random(f"{run.seed}:{port}") for port in ports]
+    while True:
+        states = envs.env_method("state", float(run.trajectory_reference_offset))
+        due = [i for i in range(n) if steps[i] % period == 0]
+        records = []
+        for i, state in enumerate(states):
+            if state["port"] != ports[i]:
+                raise RuntimeError(f"Expected port {ports[i]}, received {state['port']}")
+            if steps[i] == 0:
+                vehicle = envs.env_method("vehicle_control_parameters", indices=i)[0]
+                controllers[i] = NavsimTrajectoryController(SimpleNamespace(
+                    **vehicle, max_speed=float(run.max_speed), control_dt=float(run.control_interval),
+                    trajectory_dt=float(run.trajectory_interval), resample_dt=0.1))
+                print(f"[{ports[i]}] episode {episodes[i]}: {state['task']}", flush=True)
+                write(dict(event="start", port=ports[i], episode=episodes[i], task=state["task"],
+                           vehicle_id=state["vehicle_id"]))
+            records.append(dict(port=ports[i], episode=episodes[i], step=steps[i], frame=state["frame"],
+                                simulation_time=state["time"], vehicle_id=state["vehicle_id"]))
+        if due:
+            inputs = envs.env_method("get_raw_observation", indices=due)
+            seeds = [rng[i].getrandbits(63) for i in due]
+            for i, obs in zip(due, inputs):
+                if int(obs["cam_f0"]["frame"]) != states[i]["frame"]:
+                    raise RuntimeError(f"Observation and vehicle state frames differ on port {ports[i]}")
+            trajectories = planner.predict_batch(inputs, seeds)
+            for i, trajectory, seed in zip(due, trajectories, seeds):
+                controllers[i].set_plan(trajectory, states[i]["pose"], states[i]["time"])
+                records[i].update(trajectory=trajectory.tolist(), diffusion_seed=seed)
+
+        actions = []
+        for controller, state in zip(controllers, states):
+            control = controller.run(state["pose"], state["speed"], state["time"])
+            actions.append(dict(throttle=control.throttle, steer=control.steer, brake=control.brake))
+        # SubprocVecEnv resets only finished workers before returning. infos still describes the OLD episode.
+        _, rewards, dones, infos = envs.step(actions)
+        for i, (done, info) in enumerate(zip(dones, infos)):
+            outcome = info["terminal_debug"]["outcome"] if done else None
+            write(dict(records[i], control=actions[i], reward=float(rewards[i]), done=bool(done), outcome=outcome,
+                       route_completion=info.get("route_completion"), collision=info.get("collision")))
+            if done:
+                print(f"[{ports[i]}] episode {episodes[i]}: {outcome}", flush=True)
+                episodes[i] += 1
+                steps[i] = 0  # New actor: rebuild its controller and replan from its reset observation next tick.
+            else:
+                steps[i] += 1
+
 
 @hydra.main(config_path="configs", config_name="diffusion", version_base="1.1")
 def main(cfg):
+    from agent.navsim.diffusiondrive.adapter import DiffusionDrivePlanner
+
     run = cfg.navsim_run
-    if not run.checkpoint or not run.anchor:
-        raise ValueError("Set navsim_run.checkpoint and navsim_run.anchor to compatible files")
-    if int(run.max_steps) < 1:
-        raise ValueError("max_steps must be positive")
-    interval = float(run.control_interval)
-    replan = float(run.replan_interval)
-    if interval <= 0 or replan <= 0 or not math.isclose(replan / interval, round(replan / interval), abs_tol=1e-7):
+    dt, replan = float(run.control_interval), float(run.replan_interval)
+    if not (0 < dt <= replan and math.isclose(replan/dt, round(replan/dt), abs_tol=1e-7)):
         raise ValueError("replan_interval must be a positive multiple of control_interval")
+    if not math.isclose(float(run.trajectory_interval), DiffusionDrivePlanner.trajectory_interval):
+        raise ValueError("trajectory_interval does not match the model output sampling")
     checkpoint = hydra.utils.to_absolute_path(str(Path(run.checkpoint).expanduser()))
     anchor = hydra.utils.to_absolute_path(str(Path(run.anchor).expanduser()))
-    planner = DiffusionDrivePlanner(checkpoint, anchor, device=str(run.device), seed=int(run.seed),
-                                    route_distance=float(run.route_distance), route_threshold=float(run.route_threshold),
-                                    lidar_rotation=cfg.agent[cfg.actors[cfg.ev_id].agent].obs_configs.lidar_pc.rotation)
-    if not math.isclose(float(run.trajectory_interval), planner.trajectory_interval, abs_tol=1e-8):
-        raise ValueError("trajectory_interval does not match the model output sampling")
     output = Path(hydra.utils.to_absolute_path(str(Path(run.output).expanduser())))
     output.parent.mkdir(parents=True, exist_ok=True)
-    manager = env = None
+    manager = envs = None
     try:
-        # Existing servers are the default: the HR server launcher kills processes on its port.
-        if run.start_server:
-            manager = start_carla_servers(cfg)
-            env_configs = manager.env_configs
-        else:
-            env_configs = env_configs_from_cfg(cfg)
-        if len(env_configs) != 1:
-            raise ValueError("Exactly one CARLA environment is required")
-        env = make_env_fn(cfg, env_configs[0], evaluation=True)()
-        env.reset()
-        env.validate_simulation_timing(interval)
-        inputs = env.get_raw_observation()
-        state = env.state(reference_offset=float(run.trajectory_reference_offset))
-        vehicle = env.vehicle_control_parameters()
-        controller = NavsimTrajectoryController(SimpleNamespace(
-            **vehicle, max_speed=float(run.max_speed), control_dt=interval,
-            trajectory_dt=float(run.trajectory_interval), resample_dt=0.1))
-        steps_per_plan = int(round(replan / interval))
-        with output.open("w", encoding="utf8") as log:
+        manager = start_carla_servers(cfg) if run.start_server else None
+        configs = manager.env_configs if manager is not None else env_configs_from_cfg(cfg)
+        if not configs:
+            raise ValueError("Configure at least one CARLA server in train_envs")
+        for conf in configs:
+            conf["env_configs"].setdefault("full_route", True)
+        envs = SubprocVecEnv([make_env_fn(cfg, conf, evaluation=True) for conf in configs], start_method="spawn")
+        envs.reset()  # Only the initial reset comes from this entry point.
+        envs.env_method("validate_simulation_timing", dt)
+        planner = DiffusionDrivePlanner(checkpoint, anchor, device=str(run.device), seed=int(run.seed),
+                                        route_distance=float(run.route_distance), route_threshold=float(run.route_threshold),
+                                        lidar_rotation=cfg.agent[cfg.actors[cfg.ev_id].agent].obs_configs.lidar_pc.rotation)
+        ports = [int(conf["port"]) for conf in configs]
+        with output.open("w", encoding="utf8", buffering=1) as log:
             def write(record):
-                log.write(json.dumps(record, allow_nan=False,
-                                     default=lambda value: value.tolist() if isinstance(value, np.ndarray)
-                                     else value.item() if isinstance(value, np.generic) else str(value)) + "\n")
-                log.flush()
-            write({"event": "start", "task": state["task"], "checkpoint": checkpoint, "anchor": anchor,
-                   "control_interval": interval, "replan_interval": replan,
-                   "trajectory_interval": float(run.trajectory_interval),
-                   "trajectory_reference_offset": float(run.trajectory_reference_offset)})
-            for step in range(int(run.max_steps)):
-                state = env.state(reference_offset=float(run.trajectory_reference_offset))
-                pose = state["pose"]
-                record = {"step": step, "frame": state["frame"], "simulation_time": state["time"]}
-                if step % steps_per_plan == 0:
-                    trajectory = planner.predict(inputs)
-                    controller.set_plan(trajectory, pose, state["time"])
-                    record["trajectory"] = trajectory.tolist()
-                control = controller.run(pose, state["speed"], state["time"])
-                action = {"throttle": control.throttle, "steer": control.steer, "brake": control.brake}
-                _, reward, done, info = env.step_planner_control(action)
-                inputs = env.get_raw_observation()
-                record.update(control=action, reward=float(reward), done=bool(done),
-                              route_completion=info.get("route_completion"), collision=info.get("collision"))
-                write(record)
-                if done:
-                    break
+                log.write(json.dumps(record, allow_nan=False, default=lambda v: v.tolist() if isinstance(v, np.ndarray)
+                                     else v.item() if isinstance(v, np.generic) else str(v)) + "\n")
+            write(dict(event="run", ports=ports, checkpoint=checkpoint, anchor=anchor, control_interval=dt,
+                       replan_interval=replan, trajectory_interval=float(run.trajectory_interval)))
+            drive(envs, ports, planner, run, round(replan/dt), write)
     finally:
-        if env is not None:
-            env.close()
-        if manager is not None:
-            stop_carla_servers(manager.env_configs)
+        try:
+            if envs is not None:
+                with suppress(EOFError, BrokenPipeError, ConnectionResetError):
+                    envs.close()
+        finally:
+            if manager is not None:
+                stop_carla_servers(manager.env_configs)
 
 
 if __name__ == "__main__":

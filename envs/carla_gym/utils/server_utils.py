@@ -1,5 +1,6 @@
 """Adapted from https://github.com/zhejz/carla-roach CC-BY-NC 4.0 license."""
 
+import signal
 import subprocess
 import os
 import time
@@ -8,6 +9,8 @@ import logging
 log = logging.getLogger(__name__)
 
 from envs.carla_gym.utils.constants import CARLA_FPS
+
+SHUTDOWN_TIMEOUT = 5
 
 
 def kill_carla(port=2005):
@@ -32,6 +35,7 @@ class CarlaServerManager():
         # self._root_save_dir = root_save_dir
         self._t_sleep = t_sleep
         self.env_configs = []
+        self._processes = []
 
         if configs is None:
             cfg = {
@@ -48,18 +52,45 @@ class CarlaServerManager():
                     self.env_configs.append(single_env_cfg)
                     port += 5
 
+    @staticmethod
+    def _check_ports(port):
+        import socket
+
+        for number in (port, port + 1, port + 2, port + 6000):
+            with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    probe.bind(('', number))
+                except OSError as exc:
+                    raise RuntimeError(f'CARLA port {number} unavailable, refusing to kill its owner') from exc
+
     def start(self, on_ready=None):
-        # kill_carla(self.port)
-        for cfg in self.env_configs:
-            kill_carla(cfg["port"])
-            cmd = f'CUDA_VISIBLE_DEVICES={cfg["gpu"]} bash {self._carla_sh_str} ' \
-                f'-fps={CARLA_FPS} -quality-level={self._quality} -carla-rpc-port={cfg["port"]} {self._extra_args}'
-            log.info(cmd)
-            server_process = subprocess.Popen(cmd, shell=True, preexec_fn=os.setsid)
-            time.sleep(self._t_sleep)
-            if on_ready is not None:
-                on_ready(cfg)
+        try:
+            for cfg in self.env_configs:
+                self._check_ports(cfg["port"])
+                cmd = (f'CUDA_VISIBLE_DEVICES={cfg["gpu"]} bash {self._carla_sh_str} '
+                       f'-fps={CARLA_FPS} -quality-level={self._quality} '
+                       f'-carla-rpc-port={cfg["port"]} {self._extra_args}')
+                log.info(cmd)
+                self._processes.append(subprocess.Popen(cmd, shell=True, start_new_session=True))
+                time.sleep(self._t_sleep)
+                if on_ready is not None:
+                    on_ready(cfg)
+        except BaseException:
+            self.stop()
+            raise
 
     def stop(self):
-        kill_carla(self.port)
-        time.sleep(self._t_sleep)
+        while self._processes:
+            process = self._processes.pop()
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=SHUTDOWN_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    pass
+                # The launcher can exit before the Unreal process in its group.
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()

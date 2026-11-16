@@ -3,7 +3,7 @@
 import carla
 # import weakref
 from .navigation.global_route_planner import GlobalRoutePlanner
-from .navigation.map_utils import remove_retraced_lane_prefix as _remove_retraced_lane_prefix
+from .navigation.map_utils import RoadOption, remove_retraced_lane_prefix as _remove_retraced_lane_prefix
 from .navigation.route_manipulation import location_route_to_gps, downsample_route
 import numpy as np
 
@@ -164,7 +164,7 @@ class TaskVehicle(object):
                 current_location = next_target_location  # 更新当前位置为下一个目标点
             self._route_length = self._compute_route_length(self._global_route)
         else:
-            self._global_route = [(self._map.get_waypoint(x.location),-1) for x in self._target_transforms]
+            self._global_route = [(self._map.get_waypoint(x.location), RoadOption.VOID) for x in self._target_transforms]
             self._route_length = self._compute_route_length(self._global_route)
 
         # 更新用于leaderboard评测的全局计划

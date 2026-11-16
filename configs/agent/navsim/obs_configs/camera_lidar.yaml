@@ -7,7 +7,7 @@ cam_l0:
   fov: 70.0
   location: [1.5, 0.0, 2.4]
   rotation: [0.0, 0.0, -60.0]
-  sensor_tick: 0.05
+  sensor_tick: 0.0
   include_timestamp: true
   distort_images: false
 cam_f0:
@@ -17,7 +17,7 @@ cam_f0:
   fov: 70.0
   location: [1.5, 0.0, 2.4]
   rotation: [0.0, 0.0, 0.0]
-  sensor_tick: 0.05
+  sensor_tick: 0.0
   include_timestamp: true
   distort_images: false
 cam_r0:
@@ -27,7 +27,7 @@ cam_r0:
   fov: 70.0
   location: [1.5, 0.0, 2.4]
   rotation: [0.0, 0.0, 60.0]
-  sensor_tick: 0.05
+  sensor_tick: 0.0
   include_timestamp: true
   distort_images: false
 lidar_pc:
@@ -40,7 +40,7 @@ lidar_pc:
   rotation_frequency: 20.0
   upper_fov: 10.0
   lower_fov: -30.0
-  sensor_tick: 0.05
+  sensor_tick: 0.0499995  # One scan per 0.05 s physics tick; avoid UE timer rounding.
   max_points: 100000
 velocity:
   module: actor_state.velocity

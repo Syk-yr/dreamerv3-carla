@@ -138,16 +138,24 @@ class DiffusionDrivePlanner:
         self.seed = int(seed)
         self.calls = 0
 
-    @torch.inference_mode()
     def predict(self, obs):
-        features = {k: v.unsqueeze(0).to(self.device) for k, v in build_features(obs, self.config, self.lidar_rotation_matrix, self.route_distance, self.route_threshold).items()}
-        devices = [self.device.index or torch.cuda.current_device()] if self.device.type == "cuda" else []
-        with torch.random.fork_rng(devices=devices):
-            torch.manual_seed(self.seed + self.calls)
-            if self.device.type == "cuda":
-                torch.cuda.manual_seed_all(self.seed + self.calls)
-            output = self.model(features, trajectory_only=True)["trajectory"][0].detach().cpu().numpy()
+        trajectory = self.predict_batch([obs], [self.seed + self.calls])[0]
         self.calls += 1
-        if output.shape != (8, 3) or not np.isfinite(output).all():
-            raise ValueError("model returned invalid trajectory")
-        return output
+        return trajectory
+
+    @torch.inference_mode()
+    def predict_batch(self, observations, seeds):
+        """One input, independent diffusion noise and one output per requested server, in order."""
+        if not observations or len(observations) != len(seeds):
+            raise ValueError("expected one diffusion seed per observation")
+        rows = [build_features(obs, self.config, self.lidar_rotation_matrix, self.route_distance,
+                               self.route_threshold) for obs in observations]
+        features = {k: torch.stack([row[k] for row in rows]).to(self.device) for k in rows[0]}
+        shape = self.model._trajectory_head.plan_anchor.shape
+        features["plan_noise"] = torch.stack([
+            torch.randn(shape, device=self.device, generator=torch.Generator(device=self.device).manual_seed(seed))
+            for seed in seeds])
+        trajectories = self.model(features, trajectory_only=True)["trajectory"].cpu().numpy()
+        if trajectories.shape != (len(rows), 8, 3) or not np.isfinite(trajectories).all():
+            raise ValueError("model returned invalid trajectories")
+        return trajectories

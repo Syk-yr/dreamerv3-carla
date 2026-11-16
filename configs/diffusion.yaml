@@ -9,18 +9,25 @@ actors:
   hero:
     agent: navsim
 no_rendering: false
+port: 23750
+carla_quality: Epic
+carla_extra_args: '-RenderOffScreen -nosound -norhithread -ExecCmds="r.ShaderPipelineCache.Enabled 0"'
+agent:
+  navsim:
+    env_wrapper:
+      kwargs:
+        diagnostic_interval: 100
 navsim_run:
   checkpoint: /home/syk/workspace/HR/agent/navsim/diffusiondrive/checkpoint/diffusiondrive_navsim_88p1_PDMS
   anchor: /home/syk/workspace/HR/agent/navsim/diffusiondrive/checkpoint/kmeans_navsim_traj_20.npy
   device: cuda
   seed: 0
-  max_steps: 1000
   replan_interval: 0.5
   trajectory_interval: 0.5
   control_interval: 0.05
-  max_speed: 15.0
+  max_speed: 6.0
   trajectory_reference_offset: 0.0
   route_distance: 20.0
   route_threshold: 2.0
   start_server: true
-  output: outputs/navsim/town15.jsonl
+  output: outputs/navsim/run_${port}_${now:%Y%m%d_%H%M%S}.jsonl

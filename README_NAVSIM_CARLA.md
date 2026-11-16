@@ -1,61 +1,16 @@
-# NAVSIM DiffusionDrive in HR CARLA
+# 在 HR 中连续运行 DiffusionDrive
 
-This integration extracts DiffusionDrive inference into `agent/navsim/` and uses the existing
-`envs/carla_gym` observation-manager lifecycle. It is an implementation awaiting validation,
-not a claim of calibrated sensor equivalence or successful closed-loop operation.
+从 HR 根目录启动，按 Ctrl+C 停止。
 
-The entry point is `navsim_test.py` with `configs/test_navsim.yaml`. Sensor parameters are in
-`configs/agent/navsim/obs_configs/camera_lidar.yaml`. The default
-`camera_lidar_birdview` profile extends that configuration with HR's BEV and state observations;
-select `agent/navsim/obs_configs=camera_lidar` for camera and LiDAR without BEV. Other observation
-combinations can be declared in the same `obs_configs` format. The default uses an already running CARLA
-server on the configured port; `navsim_run.start_server=true` uses HR's server launcher, which
-can terminate the process occupying that port. Provide compatible checkpoint and anchor files:
-
-```sh
+```bash
 cd /home/syk/workspace/HR
-python navsim_test.py navsim_run.checkpoint=/absolute/path/model.ckpt navsim_run.anchor=/absolute/path/anchors.npy
+/home/syk/miniconda3/envs/dreamer/bin/python navsim_test.py
 ```
 
-The runtime needs CARLA and HR's environment dependencies plus PyTorch, NumPy, OpenCV,
-torchvision, timm and einops. The model's DDIM sampler is included locally; no runtime
-diffusers import is required. Compatibility of installed versions and checkpoint
-format has not been verified. The trained checkpoint and its original (20, 8, 2) anchor array
-are required; both are checked for consistency during model loading.
+默认读取 `configs/train_envs/lb_data.yaml`。当前两项配置分别在端口 `23750` 和 `23755` 运行 Town03 和 Town15。要跑两份相同地图，把两项的 `env_configs.carla_map` 设为同一个城镇即可。HR 按配置顺序从 `port` 起每个实例递增 5，启动时需使用空闲端口。连接已启动的专用服务器可加 `navsim_run.start_server=false`，端口顺序相同。
 
-The environment advances in synchronous 0.05-second ticks. Each camera and LiDAR observation
-must carry the same frame ID as the world snapshot. When a timestamp is present it is also
-checked against the simulation time; the supplied DiffusionDrive sensor config enables it.
-Out-of-order, missing or oversized frames fail rather than silently mixing observations. DiffusionDrive
-uses the latest frame only and the default planning period is 0.5 seconds. Its eight output
-poses correspond to 0.5 through 4.0 seconds after the observation. The tracker anchors each
-plan to that observation's CARLA world pose and re-samples it using elapsed simulation time;
-it brakes if the plan expires. Synchronous simulation does not advance during inference.
+每个服务器由一个环境进程控制。入口仅在初始化时调用一次 `envs.reset()`。到达终点、碰撞或其他 Valeo 终止条件触发后，`SubprocVecEnv` 在对应环境进程内自动重置。HR 从该地图的 `roundabout/<Town>/routes.xml` 随机取一条完整路线，允许重复。新车从重置后的第一帧重新规划，另一辆车沿用本回合的轨迹、控制器和规划节奏。两个环境同步步进，任一环境重置期间，另一环境会等待。
 
-The NAVSIM configuration uses `envs/gym_carla_rlbirdview.py` and the configured HR observation
-managers. The wrapper keeps the existing HR `state`/`image` output when BEV is configured;
-`get_raw_observation()` returns the same-frame named observations, including BEV and sensors,
-without copying them into the Dreamer replay. DiffusionDrive uses only its camera, LiDAR and
-ego-state inputs; the runner does not run a Dreamer model. Routes are selected by the existing
-HR environment and its task configuration; there is no NAVSIM-specific route selector.
-Sensor frames retain only
-the compact RGB data, and trajectory inference omits auxiliary detection and segmentation
-outputs. Neither reduced precision nor a different trajectory network is used. Actual peak
-memory and complete model equivalence have not been measured.
+父进程加载一份 DiffusionDrive，输入为每辆车各自同步的三路 RGB、LiDAR、车辆运动状态及路线指令。每个环境按自己的仿真时间每 0.5 秒重新规划，同时到期的观测合并为一个批次。模型为每辆车输出 8 个局部轨迹点，对应端口的控制器每 0.05 秒计算油门、转向和制动。路线完成率由原始模型及仿真场景决定。
 
-Before using the code for experiments, calibrate the camera intrinsics and extrinsics and the
-LiDAR geometry/point-cloud reference against the training data. The supplied sensor poses, FOV,
-LiDAR pattern and `trajectory_reference_offset` are initial assumptions, not verified
-NAVSIM calibration. CARLA LiDAR simulates individual scans, not nuPlan's combined sensors;
-its height origin and physical sampling are not yet established as equivalent. The route
-command uses a configurable geometric approximation, because HR's route points and NAVSIM's
-rear-axle route do not necessarily match. CARLA vehicle dynamics and HR's tracker also differ
-from NAVSIM's simulated LQR/bicycle tracking. Neither checkpoint equivalence nor CARLA
-performance has been evaluated.
-
-`navsim_run.trajectory_reference_offset` is the forward offset in metres from the CARLA actor
-origin to the reference point of the predicted trajectory. Set it only after confirming the
-checkpoint's pose convention. The LiDAR point cloud is rotated using its configured sensor
-rotation and converted from CARLA's right-positive coordinates to left-positive model
-coordinates. Its origin remains at the sensor; the vertical origin and mounting still need
-calibration. Avoid interpreting placeholder values as a confirmed match.
+逐帧日志在 `outputs/navsim/run_<起始端口>_<时间>.jsonl`，可按 `port`、`episode` 和 `vehicle_id` 核对轨迹、控制量及终止原因。默认每个端口每 100 个控制步保存一张鸟瞰诊断图，位于 `outputs/carla_diagnostics/sim<端口>-*/`。设置 `agent.navsim.env_wrapper.kwargs.diagnostic_interval=0` 可关闭截图。

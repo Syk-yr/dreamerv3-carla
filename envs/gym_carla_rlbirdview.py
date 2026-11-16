@@ -92,9 +92,7 @@ def prepare_carla_envs(envs):
 def start_carla_servers(cfg):
     """Start one CARLA server per entry of cfg.train_envs, once, in the parent.
 
-    Must run before the env workers are spawned, otherwise the workers would
-    start / kill (see CarlaServerManager.start -> kill_carla) each other's
-    simulators.
+    Workers only connect to the server assigned to their port.
     """
     agent_name = cfg.actors[cfg.ev_id].agent
     obs_configs = {
@@ -102,7 +100,7 @@ def start_carla_servers(cfg):
     }
     no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
-    extra_args = "-RenderOffScreen"
+    extra_args = cfg.get("carla_extra_args", "-RenderOffScreen")
     if not os.environ.get("DISPLAY"):
         print("[carla] no DISPLAY -> starting simulators with -RenderOffScreen", flush=True)
     manager = server_utils.CarlaServerManager(
@@ -116,15 +114,8 @@ def start_carla_servers(cfg):
     # Disable rendering on each default world before starting the next server.
     def on_ready(env_cfg):
         _wait_carla_ready(int(env_cfg['port']), no_rendering=no_rendering)
-    try:
-        manager.start(on_ready=on_ready)
-    except BaseException:
-        manager.stop()
-        raise
+    manager.start(on_ready=on_ready)
     _owned_server_managers.append(manager)
-    # Also clean up when training dies with an exception: orphaned simulators
-    # keep ~6GB RAM / 2.5GB VRAM each and the next start would have to fuser -k
-    # them anyway.
     return manager
 
 
@@ -425,17 +416,17 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.id = f"{timestamp}{self._id_suffix}-ep{self._episode_count}"
         return obs
 
-    def select_route(self, route_id, match_index=0):
-        if self._observation_mode != "sensors":
-            raise RuntimeError("select_route requires sensor observations")
-        matches = [i for i, task in enumerate(self.env.unwrapped._all_tasks)
-                   if str(task.get("route_id")) == str(route_id)]
-        if not 0 <= int(match_index) < len(matches):
-            raise ValueError(f"route {route_id!r} matched {len(matches)} tasks; invalid match index {match_index}")
-        index = matches[int(match_index)]
-        self.env.unwrapped.set_task_idx(index)
-        return {"route_id": str(route_id), "match_index": int(match_index), "task_index": index,
-                "matching_tasks": len(matches)}
+    def set_task_idx(self, task_idx):
+        """Fix an existing environment task before reset or prepare."""
+        if self._prepared_reset is not None:
+            raise RuntimeError("Select the task before prepare or reset")
+        if isinstance(task_idx, bool) or not isinstance(task_idx, (int, np.integer)):
+            raise TypeError("task index must be an integer")
+        task_idx = int(task_idx)
+        if not 0 <= task_idx < self.env.unwrapped.num_tasks:
+            raise ValueError(f"task index {task_idx} is out of range")
+        self.env.unwrapped.set_task_idx(task_idx)
+        self._fixed_task_index = task_idx
 
     def planner_control_to_action(self, control):
         if any(bool(getattr(control, k, False) if not isinstance(control, dict) else control.get(k, False))
@@ -489,7 +480,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         return {"time": float(snapshot.timestamp.elapsed_seconds), "frame": int(snapshot.frame),
                 "pose": np.array([transform.location.x + offset * math.cos(yaw),
                                   transform.location.y + offset * math.sin(yaw), yaw], dtype=np.float64),
-                "speed": float(math.hypot(velocity.x, velocity.y)), "vehicle": vehicle,
+                "speed": float(math.hypot(velocity.x, velocity.y)), "port": base._port, "vehicle_id": vehicle.id,
                 "task": {key: str(task[key]) for key in ('route_id', 'route_file', 'weather') if key in task}}
 
     def validate_simulation_timing(self, interval):
@@ -597,6 +588,8 @@ class RlBirdviewWrapper(gym.Wrapper):
         return obs
 
     def step(self, action):
+        if isinstance(action, dict) and "throttle" in action:
+            action = self.planner_control_to_action(action)
         self._prepared_reset = None
         self._raw_observation = None
         if not self._has_birdview:
@@ -612,7 +605,6 @@ class RlBirdviewWrapper(gym.Wrapper):
                 control = carla.VehicleControl(throttle=float(throttle), steer=float(steer), brake=float(brake))
             obs, reward, done, info = self.env.step({self._ev_id: control})
             obs = self._sensor_observation(obs)
-            self._capture_drift(obs, {})
             return obs, reward[self._ev_id], done[self._ev_id], info[self._ev_id]
         if isinstance(action, dict):
             action = action['action']
