@@ -82,7 +82,7 @@ DEFAULT_WEIGHTS = {
     "psi_tol_deg": 5.0,     # deg, free play in heading
     "psi_span_deg": 40.0,   # deg, penalty saturates at psi_tol_deg + psi_span_deg
     # ---- safe-speed profile ---------------------------------------------
-    "v_max": 7.6,           # m/s (~27 km/h), route speed limit
+    "v_max": 8.0,           # m/s (~27 km/h), route speed limit
     "v_min_curve": 2.5,     # m/s, never plan slower than this on a curve
     "a_lat_max": 2.0,       # m/s^2 allowed lateral acceleration
     "a_brake": 3.0,         # m/s^2 comfortable braking for the light/stop profile

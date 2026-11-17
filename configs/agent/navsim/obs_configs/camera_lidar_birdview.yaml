@@ -21,3 +21,8 @@ control:
 route:
   module: actor_state.route
   route_steps: 10
+velocity:
+  module: actor_state.velocity
+route_plan:
+  module: navigation.waypoint_plan
+  steps: 20

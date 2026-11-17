@@ -42,8 +42,3 @@ lidar_pc:
   lower_fov: -30.0
   sensor_tick: 0.0499995  # One scan per 0.05 s physics tick; avoid UE timer rounding.
   max_points: 100000
-velocity:
-  module: actor_state.velocity
-route_plan:
-  module: navigation.waypoint_plan
-  steps: 20

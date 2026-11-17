@@ -8,32 +8,6 @@ actors:
     agent: dreamer
     reward:
       entry_point: reward.valeo_action:ValeoAction
-      # 权重显式写在这里，改配置即可调参（默认值与 reward/valeo_action.py 一致）
-      kwargs:
-        # 效率
-        w_progress: 1.0
-        w_speed: 0.6
-        w_time: 0.05
-        # 安全
-        w_overspeed: 0.8
-        w_headway: 1.0
-        w_outside: 2.0
-        w_wrong_lane: 1.5
-        w_reverse: 0.5
-        w_red: 20.0
-        w_stop: 12.0
-        # 舒适
-        w_steer: 0.25
-        w_accel: 0.15
-        w_jerk: 0.10
-        w_lat_acc: 0.25
-        w_lateral: 0.60
-        w_heading: 0.30
-        # 安全速度规划
-        v_max: 7.6
-        ttc_min: 2.0
-        thw_min: 1.0
-        lead_horizon: 25.0
     terminal:
       entry_point: terminal.valeo:Valeo
       kwargs: 
@@ -44,13 +18,6 @@ actors:
         no_run_rl: false
         no_run_stop: false
         success_counts_timeout: false
-        # 终止奖励（与 reward 同量纲：1 步 ≈ +1.4）
-        w_collision: 100.0
-        w_off_route: 80.0
-        w_blocked: 40.0
-        w_stuck: 30.0
-        w_success: 120.0
-        w_timeout: 0.0
 
       
 ev_id: hero
