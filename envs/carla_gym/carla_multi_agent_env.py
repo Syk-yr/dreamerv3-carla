@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 class CarlaMultiAgentEnv(gym.Env):
     def __init__(self, carla_map, host, port, seed, no_rendering,
                  obs_configs, reward_configs, terminal_configs, all_tasks):
+        self.carla_fps = CARLA_FPS
         self._all_tasks = all_tasks
         self.obs_configs = obs_configs
         self.carla_map = carla_map
@@ -341,7 +342,11 @@ class CarlaMultiAgentEnv(gym.Env):
     def set_sync_mode(self, sync):
         settings = self._world.get_settings()
         settings.synchronous_mode = sync
-        settings.fixed_delta_seconds = 1.0 / CARLA_FPS
+        settings.fixed_delta_seconds = 1.0 / self.carla_fps
+        if self.carla_fps == 10:
+            settings.substepping = True
+            settings.max_substep_delta_time = 0.01
+            settings.max_substeps = 10
         settings.deterministic_ragdolls = True
         self._world.apply_settings(settings)
         self._tm.set_synchronous_mode(sync)

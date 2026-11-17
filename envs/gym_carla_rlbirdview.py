@@ -392,9 +392,9 @@ class RlBirdviewWrapper(gym.Wrapper):
         self._sensor_observation(obs_ma)
 
         snap_shot = self.env.world.get_snapshot()
-        self.env._timestamp = {
+        self.env.unwrapped._timestamp = {
             'step': 0,
-            'frame': 0,
+            'frame': snap_shot.frame,
             'relative_wall_time': 0.0,
             'wall_time': snap_shot.timestamp.platform_timestamp,
             'relative_simulation_time': 0.0,
@@ -518,7 +518,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         pid_info['waypoint'] =  obs['route']['route_points'][-3]
         pid_info['ev_pos'] =  obs['route']['ev_pos']
         pid_info['ev_heading'] = ev_heading
-        pid_info['forward_speed'] =  obs['speed']['forward_speed'][0]
+        pid_info['forward_speed'] = obs['speed']['forward_speed'].item()
         return pid_info
 
     @staticmethod

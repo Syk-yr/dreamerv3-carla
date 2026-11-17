@@ -97,7 +97,7 @@ def simulate(
             transition["success"] = info.get("success", 0.0)
             add_to_cache(cache, env.id, transition)
             if is_eval and d:
-                cache[envs[0].id]['done_info'] = info
+                cache[env.id]['done_info'] = info
 
         if done.any():
             indices = [index for index, d in enumerate(done) if d]

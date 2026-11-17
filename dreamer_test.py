@@ -47,7 +47,7 @@ def get_cfg(run_dir):
 
 @hydra.main(config_path='configs', config_name='train_dreamer.yaml')
 def main(cfg):
-    logdir = "/home/syk/workspace/HR/outputs/HR"
+    logdir = cfg.test_logdir
     config = get_cfg(logdir)
     config.logdir = logdir
     set_seed_everywhere(config.seed)
@@ -139,7 +139,7 @@ def main(cfg):
         logger,
         is_eval=True,
         limit=config.dataset_size,
-        episodes=500,
+        episodes=cfg.test_episodes,
         state=state,
     )
 

@@ -16,6 +16,21 @@ bash setup/install_env.sh
 
 ## Usage
 
+### HRSSM with a 10 Hz CARLA world
+
+```bash
+python dreamer.py --configs hrssm_10hz
+python dreamer_test.py test_logdir=/home/syk/workspace/HR/outputs/HR-10hz-native
+```
+
+The default training run also selects this preset. Each action advances the synchronous
+world by 0.1 s with physics substepping. Each replay row after reset contains one
+action, the resulting BEV and state, and one reward. The episode-relative CARLA
+timestamp `sim_time` starts at zero and advances by 0.1 s through the terminal row.
+BEV history indices, terminal thresholds expressed in steps, risk distances and
+imagination horizons now count 10 Hz frames. A horizon of 15 covers 1.5 s.
+Use the new run directory for this cadence. Evaluation reads the saved world rate.
+
 To train the model in the paper, you can:
 
 ### DMC tasks with default settings

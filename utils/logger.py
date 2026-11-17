@@ -80,10 +80,11 @@ class SimpleLogger:
 
 
 class FullLogger:
-    def __init__(self, logdir, videodir, step):
+    def __init__(self, logdir, videodir, step, video_fps=20):
         self._start_time = time.time()
         self._logdir = logdir
         self._videodir = videodir
+        self._video_fps = video_fps
         self._writer = SummaryWriter(log_dir=str(logdir), max_queue=1000)
         self._last_step = None
         self._last_time = None
@@ -126,11 +127,11 @@ class FullLogger:
                 value = np.clip(255 * value, 0, 255).astype(np.uint8)
             B, T, H, W, C = value.shape
             value = value.transpose(1, 4, 2, 0, 3).reshape((1, T, C, H, B * W))
-            self._writer.add_video(name, value, step, 16)
+            self._writer.add_video(name, value, step, self._video_fps)
             saved_video = value.transpose(0, 1, 3, 4, 2).reshape((T, H, B * W, C))
             
             self._all_videos[name] = saved_video if name not in self._all_videos.keys() else np.concatenate((self._all_videos[name], saved_video))
-            imageio.mimsave(self._videodir / f"{name}.mp4", self._all_videos[name], fps=30)
+            imageio.mimsave(self._videodir / f"{name}.mp4", self._all_videos[name], fps=self._video_fps)
             # video_path = self._videodir / f"{name}.mp4"
             # new_clip = ImageSequenceClip([image for image in saved_video], fps=16)
             # if video_path.exists():
@@ -163,4 +164,4 @@ class FullLogger:
             value = np.clip(255 * value, 0, 255).astype(np.uint8)
         B, T, H, W, C = value.shape
         value = value.transpose(1, 4, 2, 0, 3).reshape((1, T, C, H, B * W))
-        self._writer.add_video(name, value, step, 16)
+        self._writer.add_video(name, value, step, self._video_fps)

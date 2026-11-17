@@ -14,8 +14,8 @@ velocity:
 route:
   module: actor_state.route
   route_steps: 10
-# speed:
-#   module: actor_state.speed
+speed:
+  module: actor_state.speed
 # gnss:
 #   module: navigation.gnss
 # central_rgb:

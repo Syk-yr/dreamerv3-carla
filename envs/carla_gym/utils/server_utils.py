@@ -68,8 +68,9 @@ class CarlaServerManager():
         try:
             for cfg in self.env_configs:
                 self._check_ports(cfg["port"])
+                fps = int(cfg.get('env_configs', {}).get('carla_fps', CARLA_FPS))
                 cmd = (f'CUDA_VISIBLE_DEVICES={cfg["gpu"]} bash {self._carla_sh_str} '
-                       f'-fps={CARLA_FPS} -quality-level={self._quality} '
+                       f'-fps={fps} -quality-level={self._quality} '
                        f'-carla-rpc-port={cfg["port"]} {self._extra_args}')
                 log.info(cmd)
                 self._processes.append(subprocess.Popen(cmd, shell=True, start_new_session=True))
