@@ -2,3 +2,6 @@ __pycache__/
 log/
 outputs/
 tools/*
+agent/navsim/diffusiondrive/checkpoint/*
+agent/navsim/drift_planner/drift_assets/*
+agent/assets/*

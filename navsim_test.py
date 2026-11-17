@@ -1,4 +1,4 @@
-"""Run one DiffusionDrive policy on the CARLA servers configured in train_envs."""
+"""Run a NAVSIM planner on the CARLA servers configured in train_envs."""
 from contextlib import suppress
 import json
 import math
@@ -47,7 +47,9 @@ def drive(envs, ports, planner, run, period, write):
             trajectories = planner.predict_batch(inputs, seeds)
             for i, trajectory, seed in zip(due, trajectories, seeds):
                 controllers[i].set_plan(trajectory, states[i]["pose"], states[i]["time"])
-                records[i].update(trajectory=trajectory.tolist(), diffusion_seed=seed)
+                records[i].update(trajectory=trajectory.tolist())
+                if getattr(run, "planner", "diffusiondrive") == "diffusiondrive":
+                    records[i]["diffusion_seed"] = seed
 
         actions = []
         for controller, state in zip(controllers, states):
@@ -69,16 +71,23 @@ def drive(envs, ports, planner, run, period, write):
 
 @hydra.main(config_path="configs", config_name="diffusion", version_base="1.1")
 def main(cfg):
-    from agent.navsim.diffusiondrive.adapter import DiffusionDrivePlanner
-
     run = cfg.navsim_run
+    if getattr(run, "planner", "diffusiondrive") == "drift":
+        from agent.navsim.drift_planner.adapter import DriftPlanner as Planner
+    elif getattr(run, "planner", "diffusiondrive") == "diffusiondrive":
+        from agent.navsim.diffusiondrive.adapter import DiffusionDrivePlanner as Planner
+    else:
+        raise ValueError(f"Unknown planner {run.planner!r}")
     dt, replan = float(run.control_interval), float(run.replan_interval)
     if not (0 < dt <= replan and math.isclose(replan/dt, round(replan/dt), abs_tol=1e-7)):
         raise ValueError("replan_interval must be a positive multiple of control_interval")
-    if not math.isclose(float(run.trajectory_interval), DiffusionDrivePlanner.trajectory_interval):
+    if not math.isclose(float(run.trajectory_interval), Planner.trajectory_interval):
         raise ValueError("trajectory_interval does not match the model output sampling")
     checkpoint = hydra.utils.to_absolute_path(str(Path(run.checkpoint).expanduser()))
     anchor = hydra.utils.to_absolute_path(str(Path(run.anchor).expanduser()))
+    for path in (checkpoint, anchor):
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"Planner asset not found: {path}")
     output = Path(hydra.utils.to_absolute_path(str(Path(run.output).expanduser())))
     output.parent.mkdir(parents=True, exist_ok=True)
     manager = envs = None
@@ -92,9 +101,9 @@ def main(cfg):
         envs = SubprocVecEnv([make_env_fn(cfg, conf, evaluation=True) for conf in configs], start_method="spawn")
         envs.reset()  # Only the initial reset comes from this entry point.
         envs.env_method("validate_simulation_timing", dt)
-        planner = DiffusionDrivePlanner(checkpoint, anchor, device=str(run.device), seed=int(run.seed),
-                                        route_distance=float(run.route_distance), route_threshold=float(run.route_threshold),
-                                        lidar_rotation=cfg.agent[cfg.actors[cfg.ev_id].agent].obs_configs.lidar_pc.rotation)
+        planner = Planner(checkpoint, anchor, device=str(run.device), seed=int(run.seed),
+                          route_distance=float(run.route_distance), route_threshold=float(run.route_threshold),
+                          lidar_rotation=cfg.agent[cfg.actors[cfg.ev_id].agent].obs_configs.lidar_pc.rotation)
         ports = [int(conf["port"]) for conf in configs]
         with output.open("w", encoding="utf8", buffering=1) as log:
             def write(record):

@@ -1,0 +1,9 @@
+defaults:
+  - diffusion
+  - _self_
+
+navsim_run:
+  planner: drift
+  checkpoint: /home/syk/workspace/HR/agent/navsim/drift_planner/drift_assets/epoch99-step66500.ckpt
+  anchor: /home/syk/workspace/HR/agent/navsim/drift_planner/drift_assets/anchor_traj_20.pt
+  output: outputs/navsim/drift_${port}_${now:%Y%m%d_%H%M%S}.jsonl
