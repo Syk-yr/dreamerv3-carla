@@ -17,58 +17,57 @@
 
 from typing import Any, Callable, Mapping, Sequence
 
-import chex
+import dataclasses
+from dataclasses import dataclass
+import torch
 import dm_env
 from dm_env import specs
-import haiku as hk
-import jax
-import jax.numpy as jnp
 import numpy as np
 
-Array = jnp.ndarray
-ArraySpec = jax.ShapeDtypeStruct
+Array = torch.Tensor
+ArraySpec = specs.Array
 ActionSpec = specs.BoundedArray
 Specs = dict[str, specs.Array | ArraySpec]
 SpecsTree = ArraySpec | Sequence['SpecsTree'] | dict[str, 'SpecsTree']
-MetaState = dict[str, chex.ArrayTree | None]
-UpdateRuleLog = dict[str, chex.ArrayTree]
+MetaState = dict[str, Any | None]
+UpdateRuleLog = dict[str, Any]
 
-HaikuState = hk.State
-AgentOuts = dict[str, chex.ArrayTree]
-UpdateRuleOuts = dict[str, chex.ArrayTree]
-HyperParams = dict[str, chex.Array | float]
+NetworkState = dict[str, Any]
+AgentOuts = dict[str, Any]
+UpdateRuleOuts = dict[str, Any]
+HyperParams = dict[str, torch.Tensor | float]
 
-OptState = chex.ArrayTree
-AgentParams = chex.ArrayTree
-MetaParams = chex.ArrayTree
+OptState = Any
+AgentParams = Any
+MetaParams = Any
 MetaParamsEMA = dict[float, MetaParams]  # {decay: params}
 # State that can be directly updated by update rule.
-MetaState = dict[str, chex.ArrayTree | None]
-LogDict = dict[str, chex.Array]
-RNNState = chex.ArrayTree
+MetaState = dict[str, Any | None]
+LogDict = dict[str, torch.Tensor]
+RNNState = Any
 
 
 # (params, state, observations, should_reset) -> (agent_out, new_state)
 AgentStepFn = Callable[
-    [AgentParams, HaikuState, chex.ArrayTree, chex.Array | None],
-    tuple[AgentOuts, HaikuState],
+    [AgentParams, NetworkState, Any, torch.Tensor | None],
+    tuple[AgentOuts, NetworkState],
 ]
 AgentUnrollFn = Callable[
     [
         AgentParams,
-        HaikuState,
-        chex.ArrayTree,
-        chex.Array | None,
+        NetworkState,
+        Any,
+        torch.Tensor | None,
     ],
-    tuple[AgentOuts, HaikuState],
+    tuple[AgentOuts, NetworkState],
 ]
 SampleActionFn = Callable[
-    [chex.PRNGKey, MetaParams, AgentOuts],
-    tuple[chex.ArrayTree, chex.ArrayTree, chex.ArrayTree],
+    [int | torch.Generator, MetaParams, AgentOuts],
+    tuple[Any, Any, Any],
 ]
 
 
-@chex.dataclass
+@dataclass
 class ValueFnConfig:
   """Value function config."""
 
@@ -83,22 +82,22 @@ class ValueFnConfig:
   ema_eps: float = 1e-6
 
 
-@chex.dataclass
+@dataclass
 class ValueState:
   params: AgentParams
-  state: HaikuState
+  state: NetworkState
   opt_state: OptState
   adv_ema_state: 'EmaState'
   td_ema_state: 'EmaState'
 
 
-@chex.dataclass
+@dataclass
 class TransformConfig:
   source: str
-  transforms: Sequence[str | Callable[[Any], chex.Array]]
+  transforms: Sequence[str | Callable[[Any], torch.Tensor]]
 
 
-@chex.dataclass
+@dataclass
 class MetaNetInputOption:
   """Meta network input options."""
 
@@ -106,50 +105,50 @@ class MetaNetInputOption:
   action_conditional: Sequence[TransformConfig]
 
 
-@chex.dataclass(mappable_dataclass=False, frozen=True)
+@dataclass(frozen=True)
 class PolicyNetwork:
   """Collects useful callable transformations of underlying agent network."""
 
-  # hk-transformed functions.
+  # Functional PyTorch network calls.
   init: Callable[
       [
-          chex.PRNGKey,  # rng for params
-          chex.ArrayTree,  # obs
-          chex.Array | None,  # should_reset
+          int | torch.Generator,  # rng for params
+          Any,  # obs
+          torch.Tensor | None,  # should_reset
       ],
-      tuple[AgentParams, HaikuState],
+      tuple[AgentParams, NetworkState],
   ]
   one_step: AgentStepFn
   unroll: AgentUnrollFn
 
 
-@chex.dataclass
+@dataclass
 class EmaState:
   # The tree of first moments.
-  moment1: chex.ArrayTree
+  moment1: Any
   # The tree of second moments.
-  moment2: chex.ArrayTree
+  moment2: Any
   # The product of the all decays from the start of accumulating.
   decay_product: float
 
 
-@chex.dataclass
+@dataclass
 class EnvironmentTimestep:
-  observation: Mapping[str, chex.ArrayTree]
-  step_type: chex.Array
-  reward: chex.Array
+  observation: Mapping[str, Any]
+  step_type: torch.Tensor
+  reward: torch.Tensor
 
 
-@chex.dataclass
+@dataclass
 class ActorTimestep:
   """Actor timestep."""
 
-  observations: chex.ArrayTree
+  observations: Any
   actions: Any
   rewards: Any
   discounts: Any
   agent_outs: AgentOuts
-  states: HaikuState
+  states: NetworkState
   logits: Any
 
   @classmethod
@@ -167,14 +166,14 @@ class ActorTimestep:
   def to_env_timestep(self) -> 'EnvironmentTimestep':
     return EnvironmentTimestep(
         observation=self.observations,
-        step_type=jnp.where(
+        step_type=torch.where(
             self.discounts > 0, dm_env.StepType.MID, dm_env.StepType.LAST
         ),
         reward=self.rewards,
     )
 
 
-@chex.dataclass
+@dataclass
 class ActorRollout(ActorTimestep):
   """Stacked actor timesteps.
 
@@ -189,66 +188,64 @@ class ActorRollout(ActorTimestep):
 
   @classmethod
   def from_timestep(cls, timestep: ActorTimestep) -> 'ActorRollout':
-    return cls(**timestep)
+    return cls(**{f.name: getattr(timestep, f.name) for f in dataclasses.fields(timestep)})
 
-  def first_state(self, time_axis: int) -> HaikuState:
-    index = tuple([np.s_[:]] * (time_axis - 1) + [0])
-    return jax.tree.map(lambda x: x[index], self.states)
+  def first_state(self, time_axis: int) -> NetworkState:
+    from disco_rl import utils
+    return utils.tree_map(lambda x: x.select(time_axis, 0), self.states)
 
 
-@chex.dataclass
+@dataclass
 class ValueOuts:
   """Value function outputs."""
 
-  value: jax.typing.ArrayLike = 0.0  # Scalar value
-  target_value: jax.typing.ArrayLike = 0.0  # Scalar target value
-  rho: jax.typing.ArrayLike = 0.0  # Importance weight
-  adv: jax.typing.ArrayLike = 0.0  # Advantage
-  normalized_adv: jax.typing.ArrayLike = 0.0  # Normalised advantage
-  value_target: jax.typing.ArrayLike = 0.0  # Value target
-  td: jax.typing.ArrayLike = 0.0  # value_target - value
-  normalized_td: jax.typing.ArrayLike = 0.0  # Normalised TD
-  qv_adv: chex.ArrayTree | None = None  # Q - V
-  normalized_qv_adv: chex.ArrayTree | None = None  # Normalised Q - V
-  q_value: chex.ArrayTree | None = None  # Scalar Q-value
-  target_q_value: chex.ArrayTree | None = None  # Scalar target Q-value
-  q_target: chex.ArrayTree | None = None  # Q-value target
-  q_td: chex.ArrayTree | None = None  # q_target - q_a
-  normalized_q_td: chex.ArrayTree | None = None  # Normalised q_td
+  value: Any = 0.0  # Scalar value
+  target_value: Any = 0.0  # Scalar target value
+  rho: Any = 0.0  # Importance weight
+  adv: Any = 0.0  # Advantage
+  normalized_adv: Any = 0.0  # Normalised advantage
+  value_target: Any = 0.0  # Value target
+  td: Any = 0.0  # value_target - value
+  normalized_td: Any = 0.0  # Normalised TD
+  qv_adv: Any | None = None  # Q - V
+  normalized_qv_adv: Any | None = None  # Normalised Q - V
+  q_value: Any | None = None  # Scalar Q-value
+  target_q_value: Any | None = None  # Scalar target Q-value
+  q_target: Any | None = None  # Q-value target
+  q_td: Any | None = None  # q_target - q_a
+  normalized_q_td: Any | None = None  # Normalised q_td
 
 
-@chex.dataclass
+@dataclass
 class UpdateRuleInputs:
   """Update rule inputs."""
 
-  observations: chex.ArrayTree
-  actions: chex.Array
-  rewards: chex.Array
-  is_terminal: chex.Array  # whether the action was terminal
-  agent_out: chex.ArrayTree
+  observations: Any
+  actions: torch.Tensor
+  rewards: torch.Tensor
+  is_terminal: torch.Tensor  # whether the action was terminal
+  agent_out: Any
   behaviour_agent_out: AgentOuts | None = None
   value_out: ValueOuts | None = None
   # Inputs with pre-processing in update rule before meta-net (e.g. advantages)
-  extra_from_rule: chex.ArrayTree | None = None
+  extra_from_rule: Any | None = None
 
   @property
-  def should_reset_mask_fwd(self) -> chex.Array:
+  def should_reset_mask_fwd(self) -> torch.Tensor:
     """Returns `should_reset` mask for forward RNNs."""
     # Shifts is_terminal to the right by a step, mimicking step_type.is_first().
-    prepend_non_terminal = jnp.zeros_like(self.is_terminal[:1])
-    return jnp.concatenate(
+    prepend_non_terminal = torch.zeros_like(self.is_terminal[:1])
+    return torch.cat(
         (prepend_non_terminal, self.is_terminal),
-        axis=0,
-        dtype=self.is_terminal.dtype,
+        dim=0,
     )
 
   @property
-  def should_reset_mask_bwd(self) -> chex.Array:
+  def should_reset_mask_bwd(self) -> torch.Tensor:
     """Returns `should_reset` mask for backward RNNs."""
     # Appends one non-terminal step, for bootstrapping.
-    append_non_terminal = jnp.zeros_like(self.is_terminal[:1])
-    return jnp.concatenate(
+    append_non_terminal = torch.zeros_like(self.is_terminal[:1])
+    return torch.cat(
         (self.is_terminal, append_non_terminal),
-        axis=0,
-        dtype=self.is_terminal.dtype,
+        dim=0,
     )

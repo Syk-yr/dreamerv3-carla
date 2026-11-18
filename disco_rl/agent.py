@@ -13,307 +13,119 @@
 # limitations under the License.
 # ==============================================================================
 
-"""An agent that uses update rules to learn from the environment."""
-
-from absl import logging
-import chex
-import distrax
-import dm_env
-import haiku as hk
-import jax
-from jax import numpy as jnp
-from ml_collections import config_dict
+"""PyTorch agents with differentiable Disco inner-loop updates."""
+from dataclasses import dataclass
 import numpy as np
-import optax
-
-from disco_rl import optimizers
-from disco_rl import types
+import torch
+from ml_collections import config_dict
+from disco_rl import types, utils, optimizers
 from disco_rl.networks import nets
-from disco_rl.update_rules import actor_critic
-from disco_rl.update_rules import base as update_rules_base
-from disco_rl.update_rules import disco
-from disco_rl.update_rules import policy_gradient
+from disco_rl.update_rules import actor_critic, disco, policy_gradient
 
-
-@chex.dataclass(frozen=True)
+@dataclass(frozen=True)
 class LearnerState:
-  """Dataclass for the learner's state: params, and optimizer/update's state."""
-
-  params: hk.Params
-  opt_state: optax.OptState
-  meta_state: types.MetaState
+    params: dict
+    opt_state: optimizers.AdamState
+    meta_state: types.MetaState
 
 
 class Agent:
-  """A generic agent with an update rule.
+    def __init__(self, *, single_observation_spec, single_action_spec, agent_settings,
+                 batch_axis_name=None, device='cpu'):
+        self.settings = agent_settings
+        self.single_observation_spec = single_observation_spec
+        self.single_action_spec = single_action_spec
+        self._batch_axis_name = batch_axis_name
+        self.device = torch.device(device)
+        if single_action_spec.shape or not np.issubdtype(single_action_spec.dtype, np.integer):
+            raise ValueError('Agent requires a scalar discrete action spec.')
+        utils.get_num_actions_from_spec(single_action_spec)
+        rules = {'disco': disco.DiscoUpdateRule, 'actor_critic': actor_critic.ActorCritic,
+                 'policy_gradient': policy_gradient.PolicyGradientUpdate}
+        self.update_rule = rules[agent_settings.update_rule_name](**agent_settings.update_rule)
+        self._network = nets.get_network(agent_settings.net_settings.name,
+            action_spec=single_action_spec, out_spec=self.update_rule.flat_output_spec(single_action_spec),
+            model_out_spec=self.update_rule.model_output_spec(single_action_spec),
+            **agent_settings.net_settings.net_args)
+        self._optimizer = optimizers.Adam(self.settings.learning_rate, self.settings.max_abs_update)
 
-  Its API supports both evaluation and meta-training of the update rule.
+    def _dummy_obs(self, batch_size):
+        return utils.zeros_like_spec(self.single_observation_spec, (batch_size,), self.device)
 
-  Note that for evaluation/inference only, the update rule's application can be
-  simplified and encapsulated by using its __call__ method.
-  """
+    def _dummy_act(self, batch_size):
+        return torch.zeros(batch_size, dtype=torch.long, device=self.device)
 
-  update_rule: update_rules_base.UpdateRule
+    def _dummy_should_reset(self, batch_size):
+        return torch.zeros(batch_size, dtype=torch.bool, device=self.device)
 
-  def __init__(
-      self,
-      *,
-      single_observation_spec: types.Specs,
-      single_action_spec: types.ActionSpec,
-      agent_settings: config_dict.ConfigDict,
-      batch_axis_name: str | None,
-  ):
-    self.settings = agent_settings
-    self.single_observation_spec = single_observation_spec
-    self.single_action_spec = single_action_spec
-    self._batch_axis_name = batch_axis_name
+    def initial_actor_state(self, rng=None):
+        # The supplied policy torso is feedforward; its dynamics LSTM is action-conditional.
+        return {}
 
-    # This agent only supports scalar discrete action specs.
-    assert single_action_spec.dtype == np.int32
-    assert not single_action_spec.shape
+    def initial_learner_state(self, rng_key=0):
+        params, _ = self._network.init(rng_key, self._dummy_obs(1), self._dummy_should_reset(1))
+        meta_state = self.update_rule.init_meta_state(rng_key, params)
+        return LearnerState(params, self._optimizer.init(params), utils.to_tensor(meta_state, self.device))
 
-    # Create the update rule.
-    if agent_settings.update_rule_name == 'disco':
-      self.update_rule = disco.DiscoUpdateRule(**agent_settings.update_rule)
-    elif agent_settings.update_rule_name == 'actor_critic':
-      self.update_rule = actor_critic.ActorCritic(**agent_settings.update_rule)
-    elif agent_settings.update_rule_name == 'policy_gradient':
-      self.update_rule = policy_gradient.PolicyGradientUpdate(
-          **agent_settings.update_rule
-      )
-    else:
-      raise ValueError(
-          f'Unsupported update rule: {agent_settings.update_rule_name}'
-      )
-    logging.info('Update rule config %r', agent_settings.update_rule)
+    @torch.no_grad()
+    def actor_step(self, actor_params, rng, timestep, actor_state):
+        timestep = utils.to_tensor(timestep, self.device)
+        should_reset = timestep.step_type == 2
+        outs, next_state = self._network.one_step(actor_params, actor_state, timestep.observation, should_reset)
+        actions = torch.multinomial(outs['logits'].softmax(-1), 1,
+            generator=utils.make_generator(rng, self.device)).squeeze(-1)
+        return types.ActorTimestep(timestep.observation, actions, timestep.reward,
+            ~should_reset, outs, actor_state, outs['logits']), next_state
 
-    # Define the agent's neural network.
-    flat_out_spec = self.update_rule.flat_output_spec(self.single_action_spec)
-    model_out_spec = self.update_rule.model_output_spec(self.single_action_spec)
-    self._network = nets.get_network(
-        name=agent_settings.net_settings.name,
-        action_spec=self.single_action_spec,
-        out_spec=flat_out_spec,
-        model_out_spec=model_out_spec,
-        **agent_settings.net_settings.net_args,
-    )
+    def unroll_net(self, agent_net_params, agent_net_state, rollout):
+        reset = rollout.discounts == 0
+        return self._network.unroll(agent_net_params, agent_net_state, rollout.observations, reset)
 
-    # Define the optimiser.
-    self._optimizer = optax.chain(
-        optimizers.scale_by_adam_sg_denom(),
-        optax.clip(max_delta=self.settings.max_abs_update),
-        optax.scale(-self.settings.learning_rate),
-    )
+    def _inputs(self, rollout, agent_out):
+        return types.UpdateRuleInputs(observations=rollout.observations, actions=rollout.actions,
+            rewards=rollout.rewards[1:], is_terminal=rollout.discounts[1:] == 0,
+            behaviour_agent_out=rollout.agent_outs, agent_out=agent_out)
 
-  def _dummy_obs(self, batch_size: int) -> chex.ArrayTree:
-    """Create dummy observation for params and actor state initialisation."""
-    return jax.tree.map(
-        lambda v: np.zeros((batch_size,) + v.shape, dtype=v.dtype),
-        self.single_observation_spec,
-    )
+    def _loss(self, agent_net_params, agent_net_state, meta_state, rollout, meta_out, is_meta_training):
+        agent_out, new_state = self.unroll_net(agent_net_params, agent_net_state, rollout)
+        inputs = self._inputs(rollout, agent_out)
+        hp = self.settings.hyper_params.to_dict()
+        loss, log = self.update_rule.agent_loss(inputs, meta_out, hp, backprop=is_meta_training)
+        loss_no_meta, log_no_meta = self.update_rule.agent_loss_no_meta(inputs, meta_out, hp)
+        masks = rollout.discounts[:-1] > 0
+        total = ((loss+loss_no_meta)*masks).sum() / (masks.sum()+1e-8)
+        logs = {k: v.mean() for k, v in (log_no_meta | log).items()}
+        return total, (meta_state, new_state, dict(total_loss=total, **logs))
 
-  def _dummy_act(self, batch_size: int) -> chex.Array:
-    """Create dummy action for params and actor state initialisation."""
-    return np.zeros((batch_size,), dtype=self.single_action_spec.dtype)
-
-  def _dummy_should_reset(self, batch_size: int) -> chex.Array:
-    """Create dummy should_reset for params and actor state initialisation."""
-    return jnp.zeros([batch_size], dtype=bool)
-
-  def initial_actor_state(self, rng: chex.PRNGKey) -> types.HaikuState:
-    """Create (potentially empty) initial actor state."""
-    dummy_obs = self._dummy_obs(batch_size=1)
-    should_reset = self._dummy_should_reset(batch_size=1)
-    _, rnn_state = self._network.init(
-        rng,  # params init rng
-        dummy_obs,
-        should_reset,
-    )
-    return rnn_state
-
-  def initial_learner_state(self, rng_key: chex.PRNGKey) -> LearnerState:
-    """Create the initial learner state."""
-    net_rng, state_rng = jax.random.split(rng_key)
-    dummy_obs = self._dummy_obs(batch_size=1)
-    should_reset = self._dummy_should_reset(batch_size=1)
-    # Init params, optimiser state and the discovered update's state.
-    params, _ = self._network.init(net_rng, dummy_obs, should_reset)
-    opt_state = self._optimizer.init(params)
-    meta_state = self.update_rule.init_meta_state(rng=state_rng, params=params)
-    return LearnerState(
-        params=params, opt_state=opt_state, meta_state=meta_state
-    )
-
-  def actor_step(
-      self,
-      actor_params: hk.Params,
-      rng: chex.PRNGKey,
-      timestep: types.EnvironmentTimestep,
-      actor_state: hk.State,
-  ) -> tuple[types.ActorTimestep, hk.State]:
-    """Compute actions for the provided timestep."""
-    # Perform inference on the agent's network.
-    should_reset = timestep.step_type == dm_env.StepType.LAST
-    agent_outs, next_actor_state = self._network.one_step(
-        actor_params, actor_state, timestep.observation, should_reset
-    )
-    # Sample actions.
-    actions = distrax.Softmax(logits=agent_outs['logits']).sample(seed=rng)
-
-    # Return the actor timestep.
-    actor_timestep = types.ActorTimestep(
-        observations=timestep.observation,
-        actions=actions,
-        agent_outs=agent_outs,
-        rewards=timestep.reward,
-        discounts=jnp.logical_not(should_reset),
-        states=actor_state,
-        logits=agent_outs['logits'],
-    )
-    return actor_timestep, next_actor_state
-
-  def unroll_net(
-      self,
-      agent_net_params: hk.Params,
-      agent_net_state: hk.State,
-      rollout: types.ActorRollout,
-  ) -> tuple[types.AgentOuts, hk.State]:
-    """Unroll the agent's network."""
-    # Mask, with 0s only on timesteps of type LAST.
-    masks = rollout.discounts[:-1] > 0
-
-    # Shifts is_terminal to the right by a step.
-    prepend_non_terminal = jax.numpy.zeros_like(masks[:1])
-    should_reset = jnp.concatenate(
-        (prepend_non_terminal, masks), axis=0, dtype=masks.dtype
-    )
-
-    # Unroll the network.
-    agent_out, new_agent_net_state = self._network.unroll(
-        agent_net_params,
-        agent_net_state,
-        rollout.observations,
-        should_reset,
-    )
-    return agent_out, new_agent_net_state
-
-  def _loss(
-      self,
-      agent_net_params: hk.Params,
-      agent_net_state: hk.State,
-      meta_state: types.MetaState,
-      rollout: types.ActorRollout,
-      meta_out: types.UpdateRuleOuts,
-      is_meta_training: bool,
-  ) -> tuple[chex.Array, tuple[types.MetaState, hk.State, types.LogDict]]:
-    """Computes the loss according to the update rule."""
-    # Extract rewards and discounts.
-    reward = rollout.rewards[1:]
-    masks = rollout.discounts[:-1] > 0
-
-    # Unroll the network.
-    agent_out, new_agent_net_state = self.unroll_net(
-        agent_net_params, agent_net_state, rollout
-    )
-
-    # Construct inputs for the update rule.
-    discount = rollout.discounts[1:]
-    eta_inputs = types.UpdateRuleInputs(
-        observations=rollout.observations,  # [T, ...]
-        actions=rollout.actions,  # [T, ...]
-        rewards=reward,  # [T-1]
-        is_terminal=discount == 0,  # [T-1]
-        behaviour_agent_out=rollout.agent_outs,  # [T, ...]
-        agent_out=agent_out,  # [T, ...]
-        value_out=None,
-    )
-
-    # When not meta-training, this can be simplified by calling the update rule
-    # directly to get the combined loss. See the class docstring for details.
-    hyper_params = self.settings.hyper_params.to_dict()
-    loss_per_step, log = self.update_rule.agent_loss(
-        eta_inputs, meta_out, hyper_params, backprop=is_meta_training
-    )
-    loss_per_step_no_meta, log_no_meta = self.update_rule.agent_loss_no_meta(
-        eta_inputs, meta_out, hyper_params
-    )
-    disco_log = log_no_meta | log
-    total_loss_per_step = loss_per_step + loss_per_step_no_meta
-    total_loss = (total_loss_per_step * masks).sum() / (masks.sum() + 1e-8)
-
-    # Make logs.
-    log_dict = dict(total_loss=total_loss, **jax.tree.map(jnp.mean, disco_log))
-    return total_loss, (meta_state, new_agent_net_state, log_dict)
-
-  def learner_step(
-      self,
-      rng: chex.PRNGKey,
-      rollout: types.ActorRollout,
-      learner_state: LearnerState,
-      agent_net_state: hk.State,
-      update_rule_params: types.MetaParams,
-      is_meta_training: bool,
-  ) -> tuple[LearnerState, hk.State, types.LogDict]:
-    """Runs a training step across all learner devices for one rollout."""
-    reward = rollout.rewards[1:]
-    agent_out, _ = self.unroll_net(
-        learner_state.params, agent_net_state, rollout
-    )
-
-    # Compute the loss using the discovered update(s).
-    # Construct inputs for the discovered update.
-    eta_inputs = types.UpdateRuleInputs(
-        observations=rollout.observations,  # [T, ...]
-        actions=rollout.actions,  # [T, ...]
-        rewards=reward,  # [T-1]
-        is_terminal=rollout.discounts[1:] == 0,  # [T-1]
-        behaviour_agent_out=rollout.agent_outs,  # [T, ...]
-        agent_out=agent_out,  # [T, ...]
-        value_out=None,
-    )
-
-    # Apply the update network.
-    meta_out, new_meta_state = self.update_rule.unroll_meta_net(
-        meta_params=update_rule_params,
-        params=learner_state.params,
-        state=agent_net_state,
-        meta_state=learner_state.meta_state,
-        rollout=eta_inputs,
-        hyper_params=self.settings.hyper_params.to_dict(),
-        unroll_policy_fn=self._network.unroll,
-        rng=rng,
-        axis_name=self._batch_axis_name,
-    )
-
-    # Get gradient of the loss function using the latest rollout and parameters.
-    dloss_dparams = jax.grad(self._loss, has_aux=True)
-    grads, (_, last_agent_net_state, logging_dict) = dloss_dparams(
-        learner_state.params,
-        agent_net_state=agent_net_state,
-        meta_state=learner_state.meta_state,
-        rollout=rollout,
-        meta_out=meta_out,
-        is_meta_training=is_meta_training,
-    )
-    # Average gradients across the other learner devices involved in the `pmap`.
-    if self._batch_axis_name is not None:
-      grads = jax.lax.pmean(grads, axis_name=self._batch_axis_name)
-    # Use the optimizer to apply a suitable gradient transformation.
-    updates, new_opt_state = self._optimizer.update(
-        grads, learner_state.opt_state, learner_state.params
-    )
-    # Update parameters.
-    new_params = optax.apply_updates(learner_state.params, updates)
-
-    # Log the gradient and update norms.
-    logging_dict['global_gradient_norm'] = optax.global_norm(grads)
-    logging_dict['global_update_norm'] = optax.global_norm(updates)
-    logging_dict['meta_out'] = meta_out
-    # Return the updated learner state and logging outputs.
-    learner_state = LearnerState(
-        params=new_params, opt_state=new_opt_state, meta_state=new_meta_state
-    )
-    return learner_state, last_agent_net_state, logging_dict
+    def learner_step(self, rng, rollout, learner_state, agent_net_state, update_rule_params,
+                     is_meta_training=False, value_out=None):
+        rollout = utils.to_tensor(rollout, self.device)
+        agent_out, _ = self.unroll_net(learner_state.params, agent_net_state, rollout)
+        inputs = self._inputs(rollout, agent_out)
+        inputs.value_out = value_out
+        # Frozen update rules need no graph through the meta-network.
+        with torch.set_grad_enabled(is_meta_training):
+            meta_out, new_meta_state = self.update_rule.unroll_meta_net(
+                meta_params=update_rule_params, params=learner_state.params, state=agent_net_state,
+                meta_state=learner_state.meta_state, rollout=inputs,
+                hyper_params=self.settings.hyper_params.to_dict(), unroll_policy_fn=self._network.unroll,
+                rng=rng, axis_name=self._batch_axis_name)
+        # Separate differentiation variables keep meta targets fixed for the inner
+        # partial derivative, while preserving their dependence in outer gradients.
+        loss_params = {k: p.clone() for k, p in learner_state.params.items()}
+        loss, (_, last_state, logs) = self._loss(loss_params, agent_net_state,
+            learner_state.meta_state, rollout, meta_out, is_meta_training)
+        gradients = torch.autograd.grad(loss, tuple(loss_params.values()), create_graph=is_meta_training)
+        grads = {k: utils.mean_across_workers(g, self._batch_axis_name)
+                 for k, g in zip(loss_params, gradients)}
+        updates, opt_state = self._optimizer.update(grads, learner_state.opt_state, learner_state.params)
+        params = optimizers.apply_updates(learner_state.params, updates)
+        logs.update(global_gradient_norm=utils.global_norm(grads), global_update_norm=utils.global_norm(updates),
+                    meta_out=meta_out)
+        if not is_meta_training:
+            params = {k: p.detach().requires_grad_() for k, p in params.items()}
+            opt_state, new_meta_state, last_state = utils.detach((opt_state, new_meta_state, last_state))
+        return LearnerState(params, opt_state, new_meta_state), last_state, utils.detach(logs)
 
 
 def get_settings_disco():

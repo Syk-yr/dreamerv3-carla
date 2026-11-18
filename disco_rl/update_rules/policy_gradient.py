@@ -19,10 +19,8 @@ This is an example of the well-known Policy Gradient algorithm implemented
 as an update rule.
 """
 
-import chex
-import distrax
-from jax import numpy as jnp
 
+import torch
 from disco_rl import types
 from disco_rl import utils
 from disco_rl.update_rules import base
@@ -51,10 +49,10 @@ class PolicyGradientUpdate(base.UpdateRule):
     self._p_uniform_prior = p_uniform_prior
 
   def init_params(
-      self, rng: chex.PRNGKey
-  ) -> tuple[types.MetaParams, chex.ArrayTree]:
+      self, rng: int | torch.Generator
+  ) -> tuple[types.MetaParams, object]:
     del rng
-    return {'dummy': jnp.array(0.0)}, {}
+    return {'dummy': torch.tensor(0.0)}, {}
 
   def flat_output_spec(
       self, single_action_spec: types.ActionSpec
@@ -69,7 +67,7 @@ class PolicyGradientUpdate(base.UpdateRule):
 
   def init_meta_state(
       self,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       params: types.AgentParams,
   ) -> types.MetaState:
     del rng
@@ -79,12 +77,12 @@ class PolicyGradientUpdate(base.UpdateRule):
       self,
       meta_params: types.MetaParams,
       params: types.AgentParams,
-      state: types.HaikuState,
+      state: types.NetworkState,
       meta_state: types.MetaState,
       rollout: types.UpdateRuleInputs,
       hyper_params: types.HyperParams,
       unroll_policy_fn: types.AgentUnrollFn,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       axis_name: str | None = None,
   ) -> tuple[types.UpdateRuleOuts, types.MetaState]:
     """Prepare quantities for the loss (no meta network)."""
@@ -103,7 +101,7 @@ class PolicyGradientUpdate(base.UpdateRule):
       meta_out: types.UpdateRuleOuts,
       hyper_params: types.HyperParams,
       backprop: bool,
-  ) -> tuple[chex.Array, types.UpdateRuleLog]:
+  ) -> tuple[torch.Tensor, types.UpdateRuleLog]:
     """Construct policy and value loss."""
     del backprop, hyper_params
     actions = rollout.actions[:-1]
@@ -112,17 +110,16 @@ class PolicyGradientUpdate(base.UpdateRule):
     pg_loss_per_step = utils.differentiable_policy_gradient_loss(
         logits, actions, adv_t=meta_out['pi'], backprop=False
     )
-    entropy_loss_per_step = -distrax.Softmax(logits).entropy()
+    entropy_loss_per_step = -utils.entropy(logits)
 
     # Compute total loss.
-    chex.assert_rank((pg_loss_per_step, entropy_loss_per_step), 2)  # [T, B]
     total_loss_per_step = (
         self._pg_cost * pg_loss_per_step
         + self._entropy_cost * entropy_loss_per_step
     )
 
     log = dict(
-        entropy=-jnp.mean(entropy_loss_per_step),
-        pg_advs=jnp.mean(meta_out['pi']),
+        entropy=-torch.mean(entropy_loss_per_step),
+        pg_advs=torch.mean(meta_out['pi']),
     )
     return total_loss_per_step, log

@@ -18,7 +18,7 @@
 import abc
 from typing import Any, TypeVar
 
-import chex
+import torch
 
 from disco_rl import types
 from disco_rl import utils
@@ -36,13 +36,13 @@ class Environment(abc.ABC):
 
   @abc.abstractmethod
   def step(
-      self, states: _EnvState, actions: chex.ArrayTree
+      self, states: _EnvState, actions: torch.Tensor
   ) -> tuple[_EnvState, types.EnvironmentTimestep]:
     pass
 
   @abc.abstractmethod
   def reset(
-      self, rng_key: chex.PRNGKey
+      self, rng_key: int | torch.Generator
   ) -> tuple[Any, types.EnvironmentTimestep]:
     """Resets episodes."""
     pass

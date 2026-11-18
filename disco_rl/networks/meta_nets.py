@@ -13,358 +13,235 @@
 # limitations under the License.
 # ==============================================================================
 
-"""Meta networks used by update rules."""
-
-import functools
-from typing import Any, Callable, Mapping, Sequence
-
-import chex
-import haiku as hk
-from haiku import initializers as hk_init
-import jax
-from jax import lax
-from jax import numpy as jnp
-
-from disco_rl import types
-from disco_rl import utils
+"""Disco103 meta-networks and strict NumPy checkpoint conversion."""
+from pathlib import Path
+import numpy as np
+import torch
+from torch import nn
+from disco_rl import types, utils
+from disco_rl.networks.action_models import LSTMCell, LSTMState, mlp, init_linear
 from disco_rl.update_rules import input_transforms
 
 
-class MetaNet(hk.Module):
-  """Meta Network base class."""
-
-  def __call__(
-      self,
-      inputs: types.UpdateRuleInputs,
-      axis_name: str | None,
-  ) -> types.UpdateRuleOuts:
-    """Produces outputs needed for update rule's agent loss."""
-    raise NotImplementedError
-
-
-class LSTM(MetaNet):
-  """Meta network with LSTMs."""
-
-  def __init__(
-      self,
-      hidden_size: int,
-      embedding_size: Sequence[int],
-      prediction_size: int,
-      meta_rnn_kwargs: Mapping[str, Any],
-      input_option: types.MetaNetInputOption,
-      policy_channels: Sequence[int] = (16, 2),
-      policy_target_channels: Sequence[int] = (128,),
-      policy_target_stddev: float | None = None,
-      output_stddev: float | None = None,
-      aux_stddev: float | None = None,
-      state_stddev: float | None = None,
-      name: str | None = None,
-  ) -> None:
-    super().__init__(name=name)
-    self._hidden_size = hidden_size
-    self._embedding_size = embedding_size
-    self._prediction_size = prediction_size
-    self._input_option = input_option
-    self._output_init = _maybe_get_initializer(output_stddev)
-    self._aux_init = _maybe_get_initializer(aux_stddev)
-    self._state_init = _maybe_get_initializer(state_stddev)
-    self._policy_target_init = _maybe_get_initializer(policy_target_stddev)
-    self._policy_channels = policy_channels
-    self._policy_target_channels = policy_target_channels
-    self._meta_rnn_core: 'MetaLSTM' = MetaLSTM(
-        **meta_rnn_kwargs, input_option=input_option
-    )
-
-  def __call__(
-      self, inputs: types.UpdateRuleInputs, axis_name: str | None
-  ) -> types.UpdateRuleOuts:
-    # Initialize or extract the meta RNN core state.
-    initial_meta_rnn_state = self._meta_rnn_core.initial_state()
-    meta_rnn_state = hk.get_state(
-        'meta_rnn_state',
-        shape=jax.tree.map(lambda t: t.shape, initial_meta_rnn_state),
-        dtype=jax.tree.map(lambda t: t.dtype, initial_meta_rnn_state),
-        init=lambda *_: initial_meta_rnn_state,
-    )
-    assert isinstance(meta_rnn_state, hk.LSTMState)
-
-    # Inputs have shapes of [T+1, B, ...]
-    logits = inputs.agent_out['logits']
-    assert isinstance(logits, chex.Array)
-    _, batch_size, num_actions = logits.shape
-
-    # Construct inputs for the meta network.
-    y_net = _batch_mlp(self._embedding_size, num_dims=2)
-    z_net = _batch_mlp(self._embedding_size, num_dims=3)
-    policy_net = _conv1d_net(self._policy_channels)
-    x, policy_emb = _construct_input(
-        inputs,
-        y_net=y_net,
-        z_net=z_net,
-        policy_net=policy_net,
-        input_option=self._input_option,
-        axis_name=axis_name,
-    )
-
-    # Unroll the per-trajectory RNN core in reverse direction for bootstrapping.
-    per_trajectory_rnn_core = hk.ResetCore(hk.LSTM(self._hidden_size))
-    should_reset_bwd = inputs.should_reset_mask_bwd[:-1]  # [T, B]
-    x, _ = hk.dynamic_unroll(  # [T, B, H]
-        per_trajectory_rnn_core,
-        (x, should_reset_bwd),
-        per_trajectory_rnn_core.initial_state(batch_size=batch_size),
-        reverse=True,
-    )
-
-    # Perform multipl-ve interaction with the (per-lifetime) meta RNN's outputs.
-    x = _multiplicative_interaction(
-        x=x,
-        y=self._meta_rnn_core.output(meta_rnn_state),
-        initializer=self._state_init,
-    )
-
-    # Compute an additional input embedding for the meta network unrolling.
-    meta_input_emb = hk.BatchApply(hk.Linear(1, w_init=self._output_init))(
-        x
-    )  # [T, B, 1]
-
-    # Compute the y, z targets.
-    y_hat = hk.BatchApply(
-        hk.Linear(self._prediction_size, w_init=self._aux_init)
-    )(x)
-    z_hat = hk.BatchApply(
-        hk.Linear(self._prediction_size, w_init=self._aux_init)
-    )(x)
-
-    # Compute the policy target (pi).
-    w = jnp.repeat(jnp.expand_dims(x, 2), num_actions, axis=2)  # [T, B, A, H]
-    w = jnp.concatenate([w, policy_emb], axis=-1)  # [T, B, A, H+C]
-    w = _conv1d_net(self._policy_target_channels)(w)  # [T, B, A, O]
-    w = hk.BatchApply(hk.Linear(1, w_init=self._policy_target_init))(
-        w
-    )  # [T, B, A, 1]
-    pi_hat = jnp.squeeze(w, -1)  # [T, B, A]
-
-    # Set the meta network outputs.
-    meta_out = dict(pi=pi_hat, y=y_hat, z=z_hat, meta_input_emb=meta_input_emb)
-
-    # Unroll the meta RNN core and update its state.
-    new_meta_rnn_state = self._meta_rnn_core.unroll(
-        inputs, meta_out, meta_rnn_state, axis_name=axis_name
-    )
-    hk.set_state('meta_rnn_state', new_meta_rnn_state)
-
-    return meta_out
-
-
-class MetaLSTM(hk.Module):
-  """A meta LSTM that processes trajectories and meta targets throughout the agent's lifetime."""
-
-  def __init__(
-      self,
-      input_option: types.MetaNetInputOption,
-      policy_channels: Sequence[int],
-      embedding_size: Sequence[int],
-      pred_embedding_size: Sequence[int],
-      hidden_size: int,
-  ):
-    super().__init__()
-    self._input_option = input_option
-    self._hidden_size = hidden_size
-    self._embedding_size = embedding_size
-    self._policy_channels = policy_channels
-    self._pred_embedding_size = pred_embedding_size
-    self._core_constructor = lambda: hk.LSTM(self._hidden_size)
-
-  def unroll(
-      self,
-      inputs: types.UpdateRuleInputs,
-      meta_out: types.UpdateRuleOuts,
-      state: hk.LSTMState,
-      axis_name: str | None,
-  ) -> hk.LSTMState:
-    """Updates meta_state given a rollout and a rnn_state."""
-
-    # Get meta inputs.
-    y_net = _batch_mlp(self._pred_embedding_size, num_dims=2)
-    z_net = _batch_mlp(self._pred_embedding_size, num_dims=3)
-    policy_net = _conv1d_net(self._policy_channels)
-    meta_inputs, _ = _construct_input(  # [T, B, ...]
-        inputs,
-        y_net=y_net,
-        z_net=z_net,
-        policy_net=policy_net,
-        input_option=self._input_option,
-        axis_name=axis_name,
-    )
-    input_list = [
-        meta_inputs,
-        meta_out['meta_input_emb'],
-        y_net(jax.nn.softmax(meta_out['y'])),
-    ]
-
-    # Concatenate & embed all inputs.
-    x = jnp.concatenate(input_list, axis=-1)  # [T, B, ...]
-    x = _batch_mlp(self._embedding_size)(x)  # [T, B, E]
-
-    # Apply average pooling over batch-time dimensions.
-    x_avg = x.mean(axis=(0, 1))  # [E]
-    if axis_name is not None:
-      x_avg = jax.lax.pmean(x_avg, axis_name=axis_name)
-
-    # Unroll the meta RNN core and update its state.
-    core = self._core_constructor()
-    _, new_state = core(x_avg, state)
-    return new_state
-
-  def initial_state(self) -> hk.LSTMState:
-    """Returns an initial a rnn_state."""
-    return self._core_constructor().initial_state(batch_size=None)
-
-  def output(self, state: hk.LSTMState) -> chex.Array:
-    """Extracts an output vector from a rnn_state."""
-    return state.hidden  # pytype: disable=attribute-error  # numpy-scalars
-
-
-def _multi_level_extract_by_attr_or_key(x: Any, keys: str) -> Any:
-  """Returns `x[k0][k1]...[kn]` where `keys` is of the form `k0[/k1]`."""
-
-  # Note that the keys can also be attributes of `x`.
-  # A simple usage example: assert extract({'a': {'b': {'c': 3}}}, 'a/b/c') == 3
-
-  def _get_attr_or_key(x: Any, key: str, keys: str) -> Any:
-    if hasattr(x, key):
-      return getattr(x, key)
-    else:
-      try:
-        return x[key]
-      except:
-        raise KeyError(f'Input {x} has no attr or key {key}. {keys}') from None
-
-  processed_keys = []
-  for key in keys.split('/'):
-    if x is None:
-      raise ValueError(
-          f'x/{"/".join(processed_keys)} is `None`, cannot recurse up to'
-          f' x/{keys}'
-      )
-    x = _get_attr_or_key(x, key, keys)
-    processed_keys.append(key)
-  return x
-
-
-def _construct_input(
-    inputs: types.UpdateRuleInputs,
-    input_option: types.MetaNetInputOption,
-    y_net: Callable[[chex.Array], chex.Array],
-    z_net: Callable[[chex.Array], chex.Array],
-    policy_net: Callable[[chex.Array], chex.Array],
-    axis_name: str | None = None,
-) -> tuple[chex.Array, chex.Array | None]:
-  """Maps update rule inputs to a single vector."""
-  unroll_len, batch_size = inputs.is_terminal.shape
-
-  actions = jax.tree.map(lambda x: x[:-1], inputs.actions)  # [T, B]
-  policy = lax.stop_gradient(
-      jax.nn.softmax(inputs.agent_out['logits'])
-  )  # [T+1, B, A]
-  num_actions = policy.shape[2]
-
-  def preprocess_from_config(inputs, preproc_config, prefix_shape):
-    inputs_t = []
-    for input_config in preproc_config:
-      # Extract inputs according to the config.
-      x = _multi_level_extract_by_attr_or_key(inputs, input_config.source)
-
-      # Align extra input dims.
-      if (
-          input_config.source.startswith('extra_from_rule')
-          and 'target_out' not in input_config.source
-      ) or input_config.source == 'extra_from_rule/target_out/q':
-        x = jnp.expand_dims(x, axis=-1)
-
-      # Apply transforms.
-      for tx in input_config.transforms:
-        if tx == 'y_net':
-          x = y_net(x)
-        elif tx == 'z_net':
-          x = z_net(x)
-        else:
-          if tx not in input_transforms.TRANSFORMS:
-            raise KeyError(
-                f'Transform {tx} was not found in {input_config.transforms}.'
-            )
-          transform_fn = input_transforms.TRANSFORMS[tx]()
-          x = transform_fn(x, actions, policy, axis_name)
-
-      # Flatten to a vector.
-      x = jnp.reshape(x, (*prefix_shape, -1))
-      inputs_t.append(x)
-    return inputs_t
-
-  inputs_t = preprocess_from_config(
-      inputs, input_option.base, prefix_shape=(unroll_len, batch_size)
-  )
-
-  # Get action-conditional inputs, if required.
-  if input_option.action_conditional:
-    act_cond_inputs = preprocess_from_config(
-        inputs,
-        input_option.action_conditional,
-        prefix_shape=(unroll_len, batch_size, num_actions),
-    )
-    act_cond_inputs.append(
-        jnp.expand_dims(
-            jax.nn.one_hot(actions, num_actions, dtype=jnp.float32), axis=-1
-        )
-    )
-    act_cond_inputs = jnp.concatenate(act_cond_inputs, axis=-1)
-    act_cond_emb = policy_net(act_cond_inputs)  # [T, B, A, C]
-    act_cond_emb_avg = jnp.mean(act_cond_emb, axis=2)  # [T, B, C]
-    act_cond_emb_a = utils.batch_lookup(act_cond_emb, actions)  # [T, B, C]
-    inputs_t += [act_cond_emb_avg, act_cond_emb_a]
-  else:
-    act_cond_emb = None
-
-  chex.assert_rank(inputs_t, 3)
-  chex.assert_tree_shape_prefix(inputs_t, (unroll_len, batch_size))
-  return jnp.concatenate(inputs_t, axis=-1), act_cond_emb
-
-
-def _maybe_get_initializer(
-    stddev: float | None,
-) -> hk.initializers.Initializer | None:
-  return hk_init.TruncatedNormal(stddev=stddev) if stddev is not None else None
-
-
-def _multiplicative_interaction(
-    x: chex.Array, y: chex.Array, initializer: hk.initializers.Initializer
-) -> chex.Array:
-  """Returns out = x * Linear(y) if y is not None. Otherwise, returns x."""
-  if isinstance(y, chex.Array) and y.shape:  # not scalar
-    # Condition on rnn_state via multiplicative interaction.
-    y_embed = hk.Linear(x.shape[-1], w_init=initializer)(y)
-    return jnp.multiply(x, y_embed)
-  else:
+def _multi_level_extract_by_attr_or_key(x, keys):
+    for key in keys.split('/'):
+        if x is None:
+            raise ValueError(f'Missing input while reading {keys}.')
+        x = getattr(x, key) if hasattr(x, key) else x[key]
     return x
 
 
-def _batch_mlp(
-    hiddens: Sequence[int], num_dims: int = 2
-) -> Callable[[chex.Array], chex.Array]:
-  return hk.BatchApply(hk.nets.MLP(hiddens), num_dims=num_dims)
+def _construct_input(inputs, input_option, y_net, z_net, policy_net, axis_name=None, transforms=None):
+    time, batch = inputs.is_terminal.shape
+    actions = inputs.actions[:-1]
+    policy = inputs.agent_out['logits'].softmax(-1).detach()
+    num_actions = policy.shape[2]
+    def preprocess(configs, prefix, kind):
+        result = []
+        for i, config in enumerate(configs):
+            x = _multi_level_extract_by_attr_or_key(inputs, config.source)
+            if (config.source.startswith('extra_from_rule') and 'target_out' not in config.source) or config.source == 'extra_from_rule/target_out/q':
+                x = x.unsqueeze(-1)
+            for j, tx in enumerate(config.transforms):
+                if tx == 'y_net':
+                    x = y_net(x)
+                elif tx == 'z_net':
+                    x = z_net(x)
+                elif callable(tx):
+                    x = tx(x)
+                else:
+                    fn = transforms[f'{kind}_{i}_{j}'] if transforms is not None else input_transforms.TRANSFORMS[tx]()
+                    x = fn(x, actions, policy, axis_name)
+            result.append(x.reshape(*prefix, -1))
+        return result
+    base = preprocess(input_option.base, (time, batch), 'base')
+    action_emb = None
+    if input_option.action_conditional:
+        conditional = preprocess(input_option.action_conditional, (time, batch, num_actions), 'action')
+        conditional.append(torch.nn.functional.one_hot(actions.long(), num_actions).to(policy.dtype).unsqueeze(-1))
+        action_emb = policy_net(torch.cat(conditional, dim=-1))
+        base.extend((action_emb.mean(dim=2), utils.batch_lookup(action_emb, actions)))
+    return torch.cat(base, dim=-1), action_emb
 
 
-def _conv1d_block(x: chex.Array, n_channels: int) -> chex.Array:
-  x_avg = jnp.mean(x, axis=2, keepdims=True)  # [T, B, 1, C]
-  x_avg = jnp.repeat(x_avg, x.shape[2], axis=2)  # [T, B, A, C]
-  x = jnp.concatenate([x, x_avg], axis=-1)  # [T, B, A, 2C]
-  x = hk.BatchApply(hk.Conv1D(output_channels=n_channels, kernel_shape=1))(x)
-  x = jax.nn.relu(x)  # [T, B, A, C_new]
-  return x
+class ActionPoolNet(nn.Module):
+    """Kernel-one convolutions with a pooled action context."""
+    def __init__(self, input_size, channels):
+        super().__init__()
+        layers = []
+        for size in channels:
+            layer = nn.Linear(2 * input_size, size)
+            init_linear(layer)
+            layers.append(layer)
+            input_size = size
+        self.layers = nn.ModuleList(layers)
+
+    def forward(self, x):
+        for layer in self.layers:
+            average = x.mean(dim=2, keepdim=True).expand_as(x)
+            x = layer(torch.cat((x, average), dim=-1)).relu()
+        return x
 
 
-def _conv1d_net(channels: Sequence[int]) -> Callable[[chex.Array], chex.Array]:
-  return hk.Sequential(
-      [functools.partial(_conv1d_block, n_channels=c) for c in channels]
-  )
+class InputEncoder(nn.Module):
+    def __init__(self, input_option, prediction_size, embedding_size, policy_channels, example):
+        super().__init__()
+        self.input_option = input_option
+        self.y_net = mlp(prediction_size, embedding_size)
+        self.z_net = mlp(prediction_size, embedding_size)
+        self.transforms = {}
+        self.norms = nn.ModuleDict()
+        for kind, configs in (('base', input_option.base), ('action', input_option.action_conditional)):
+            for i, config in enumerate(configs):
+                for j, tx in enumerate(config.transforms):
+                    if tx in ('y_net', 'z_net') or callable(tx):
+                        continue
+                    fn = input_transforms.TRANSFORMS[tx]()
+                    key = f'{kind}_{i}_{j}'
+                    if isinstance(fn, nn.Module):
+                        self.norms[key] = fn
+                    self.transforms[key] = fn
+        with torch.no_grad():
+            x, action = _construct_input(example, input_option, self.y_net, self.z_net, lambda x: x)
+        if action is not None:
+            self.policy_net = ActionPoolNet(action.shape[-1], policy_channels)
+            self.output_size = x.shape[-1] - 2*action.shape[-1] + 2*policy_channels[-1]
+            self.action_size = policy_channels[-1]
+        else:
+            self.policy_net = nn.Identity()
+            self.output_size, self.action_size = x.shape[-1], 0
+
+    def forward(self, inputs, axis_name=None):
+        return _construct_input(inputs, self.input_option, self.y_net, self.z_net,
+                                self.policy_net, axis_name, self.transforms)
+
+
+class MetaNet(nn.Module):
+    pass
+
+
+class MetaLSTM(nn.Module):
+    def __init__(self, input_option, policy_channels, embedding_size, pred_embedding_size,
+                 hidden_size, prediction_size, example):
+        super().__init__()
+        self.encoder = InputEncoder(input_option, prediction_size, pred_embedding_size, policy_channels, example)
+        self.embedding = mlp(self.encoder.output_size + 1 + pred_embedding_size[-1], embedding_size)
+        self.core = LSTMCell(embedding_size[-1], hidden_size)
+
+    def initial_state(self):
+        return self.core.initial_state()
+
+    def output(self, state):
+        return state.hidden
+
+    def unroll(self, inputs, meta_out, state, axis_name=None):
+        x, _ = self.encoder(inputs, axis_name)
+        x = torch.cat((x, meta_out['meta_input_emb'], self.encoder.y_net(meta_out['y'].softmax(-1))), dim=-1)
+        pooled = utils.mean_across_workers(self.embedding(x).mean(dim=(0, 1)), axis_name)
+        return self.core(pooled, state)[1]
+
+
+class LSTM(MetaNet):
+    def __init__(self, hidden_size, embedding_size, prediction_size, meta_rnn_kwargs,
+                 input_option, input_example, policy_channels=(16, 2),
+                 policy_target_channels=(128,), policy_target_stddev=None,
+                 output_stddev=None, aux_stddev=None, state_stddev=None, name=None):
+        super().__init__()
+        del name
+        self.encoder = InputEncoder(input_option, prediction_size, embedding_size, policy_channels, input_example)
+        self.trajectory = LSTMCell(self.encoder.output_size, hidden_size)
+        self.meta_rnn = MetaLSTM(input_option=input_option, prediction_size=prediction_size,
+                                example=input_example, **meta_rnn_kwargs)
+        self.state_projection = nn.Linear(self.meta_rnn.core.hidden_size, hidden_size)
+        self.meta_input = nn.Linear(hidden_size, 1)
+        self.y_head = nn.Linear(hidden_size, prediction_size)
+        self.z_head = nn.Linear(hidden_size, prediction_size)
+        self.policy_target = ActionPoolNet(hidden_size+self.encoder.action_size, policy_target_channels)
+        self.pi_head = nn.Linear(policy_target_channels[-1], 1)
+        for layer, std in ((self.state_projection, state_stddev), (self.meta_input, output_stddev),
+                           (self.y_head, aux_stddev), (self.z_head, aux_stddev), (self.pi_head, policy_target_stddev)):
+            init_linear(layer, std)
+
+    def initial_state(self):
+        return self.meta_rnn.initial_state()
+
+    def forward(self, inputs, state=None, axis_name=None):
+        if state is None:
+            state = self.initial_state()
+        x, policy_emb = self.encoder(inputs, axis_name)
+        time, batch = x.shape[:2]
+        carry = self.trajectory.initial_state(batch)
+        reverse_outputs = []
+        for t in range(time-1, -1, -1):
+            reset = inputs.is_terminal[t].bool().unsqueeze(-1)
+            carry = LSTMState(*(torch.where(reset, torch.zeros_like(s), s) for s in carry))
+            output, carry = self.trajectory(x[t], carry)
+            reverse_outputs.append(output)
+        x = torch.stack(reverse_outputs[::-1]) * self.state_projection(state.hidden)
+        num_actions = inputs.agent_out['logits'].shape[-1]
+        action_x = x.unsqueeze(2).expand(-1, -1, num_actions, -1)
+        if policy_emb is not None:
+            action_x = torch.cat((action_x, policy_emb), dim=-1)
+        meta_out = dict(pi=self.pi_head(self.policy_target(action_x)).squeeze(-1),
+                        y=self.y_head(x), z=self.z_head(x), meta_input_emb=self.meta_input(x))
+        return meta_out, self.meta_rnn.unroll(inputs, meta_out, state, axis_name)
+
+    def checkpoint_mapping(self):
+        mapping = {}
+        def linear(source, destination, conv=False):
+            mapping[source+'/w'] = (destination+'.weight', conv)
+            mapping[source+'/b'] = (destination+'.bias', False)
+        def mlp_map(source, destination, module):
+            linears = [(str(i), m) for i, m in enumerate(module) if isinstance(m, nn.Linear)]
+            for i, (index, _) in enumerate(linears):
+                linear(f'{source}/~/linear_{i}', f'{destination}.{index}')
+        def pool_map(source, destination, module):
+            for i in range(len(module.layers)):
+                suffix = f'_{i}' if i else ''
+                linear(f'{source}/conv1_d{suffix}', f'{destination}.layers.{i}', True)
+        for i, dest in enumerate(('state_projection', 'meta_input', 'y_head', 'z_head', 'pi_head')):
+            linear('lstm/linear'+(f'_{i}' if i else ''), dest)
+        linear('lstm/lstm/linear', 'trajectory.linear')
+        mlp_map('lstm/mlp', 'encoder.y_net', self.encoder.y_net)
+        mlp_map('lstm/mlp_1', 'encoder.z_net', self.encoder.z_net)
+        pool_map('lstm/sequential', 'encoder.policy_net', self.encoder.policy_net)
+        pool_map('lstm/sequential_1', 'policy_target', self.policy_target)
+        prefix = 'lstm/~/meta_lstm/~unroll/'
+        linear(prefix+'lstm/linear', 'meta_rnn.core.linear')
+        mlp_map(prefix+'mlp', 'meta_rnn.encoder.y_net', self.meta_rnn.encoder.y_net)
+        mlp_map(prefix+'mlp_1', 'meta_rnn.encoder.z_net', self.meta_rnn.encoder.z_net)
+        mlp_map(prefix+'mlp_2', 'meta_rnn.embedding', self.meta_rnn.embedding)
+        pool_map(prefix+'sequential', 'meta_rnn.encoder.policy_net', self.meta_rnn.encoder.policy_net)
+        return mapping
+
+    def load_checkpoint(self, path):
+        path = Path(path)
+        if path.suffix == '.npz':
+            mapping = self.checkpoint_mapping()
+            expected = self.state_dict()
+            converted = {}
+            with np.load(path, allow_pickle=False) as archive:
+                missing, extra = set(mapping)-set(archive.files), set(archive.files)-set(mapping)
+                if missing or extra:
+                    raise ValueError(f'Checkpoint keys mismatch: missing={sorted(missing)}, unexpected={sorted(extra)}')
+                for source, (destination, conv) in mapping.items():
+                    array = archive[source]
+                    if conv:
+                        if array.ndim != 3 or array.shape[0] != 1:
+                            raise ValueError(f'Expected a kernel-one convolution: {source} {array.shape}')
+                        array = array[0]
+                    if source.endswith('/w'):
+                        array = array.T
+                    if array.shape != tuple(expected[destination].shape):
+                        raise ValueError(f'Shape mismatch for {source}: {array.shape} != {tuple(expected[destination].shape)}')
+                    if not np.issubdtype(array.dtype, np.floating) or not np.isfinite(array).all():
+                        raise ValueError(f'Invalid floating-point weights: {source}')
+                    converted[destination] = torch.as_tensor(array.copy()).to(expected[destination])
+            self.load_state_dict(converted, strict=True)
+        else:
+            state = torch.load(path, map_location='cpu', weights_only=True)
+            self.load_state_dict(state.get('meta_model', state), strict=True)
+        return self
+
+    def save_checkpoint(self, path):
+        torch.save({k: v.detach().cpu() for k, v in self.state_dict().items()}, path)

@@ -13,91 +13,56 @@
 # limitations under the License.
 # ==============================================================================
 
-"""Jittable environments."""
-
-import jax
-import jax.numpy as jnp
+"""Vectorized PyTorch Catch; historical module/class names remain importable."""
+import torch
 from ml_collections import config_dict
-
+from disco_rl import utils
 from disco_rl.environments.wrappers import batched_jittable_env
 
-
 class _SingleStreamCatch:
-  """Catch with lifetime reset."""
+    def __init__(self, rows=10, columns=5):
+        if rows < 2 or columns < 1:
+            raise ValueError('Catch needs at least two rows and one column.')
+        self._rows, self._columns = rows, columns
 
-  def __init__(self, rows: int = 10, columns: int = 5):
-    self._rows = rows
-    self._columns = columns
+    @property
+    def num_actions(self):
+        return 3
 
-  @property
-  def num_actions(self) -> int:
-    return 3
+    def initial_state(self, rng=None, batch_size=None, device='cpu'):
+        shape = () if batch_size is None else (batch_size,)
+        x = torch.randint(self._columns, shape, generator=utils.make_generator(rng, device), device=device)
+        return torch.stack((torch.zeros_like(x), x, torch.full_like(x, self._rows-1),
+                            torch.full_like(x, self._columns//2)), dim=-1)
 
-  def initial_state(self, rng):
-    ball_y = 0
-    ball_x = jax.random.randint(rng, (), 0, self._columns)
-    paddle_y = self._rows - 1
-    paddle_x = self._columns // 2
-    return jnp.array((ball_y, ball_x, paddle_y, paddle_x), dtype=jnp.int32)
+    def episode_reset(self, rng, state):
+        batch = state.shape[0] if state.ndim == 2 else None
+        return self.initial_state(rng, batch, state.device)
 
-  def episode_reset(self, rng, state):
-    del state
-    return self.initial_state(rng)
+    def step(self, rng, state, action):
+        x = (state[...,3]+action-1).clamp(0, self._columns-1)
+        return torch.stack((state[...,0]+1, state[...,1], state[...,2], x), dim=-1)
 
-  def step(self, rng, state, action):
-    del rng
-    paddle_x = jnp.clip(state[3] + action - 1, 0, self._columns - 1)
-    return jnp.array([state[0] + 1, state[1], state[2], paddle_x])
+    def is_terminal(self, state):
+        return state[...,0] == self._rows-1
 
-  def is_terminal(self, state):
-    return state[0] == self._rows - 1
+    def render(self, state):
+        y = torch.arange(self._rows, device=state.device).reshape(self._rows, 1)
+        x = torch.arange(self._columns, device=state.device)
+        ball = (y == state[...,0,None,None]) & (x == state[...,1,None,None])
+        paddle = (y == state[...,2,None,None]) & (x == state[...,3,None,None])
+        return (ball | paddle).float().unsqueeze(-1)
 
-  def render(self, state):
-    """Render the screen."""
-
-    def f(y, x):
-      return jax.lax.select(
-          jnp.bitwise_or(
-              jnp.bitwise_and(y == state[0], x == state[1]),
-              jnp.bitwise_and(y == state[2], x == state[3]),
-          ),
-          1.0,
-          0.0,
-      )
-
-    y_board = jnp.repeat(jnp.arange(self._rows), self._columns)
-    x_board = jnp.tile(jnp.arange(self._columns), self._rows)
-    return jax.vmap(f)(y_board, x_board).reshape((self._rows, self._columns, 1))
-
-  def reward(self, state):
-    return jax.lax.select(
-        state[0] == self._rows - 1,
-        jax.lax.select(state[1] == state[3], 1.0, -1.0),
-        0.0,
-    )
-
+    def reward(self, state):
+        caught = torch.where(state[...,1] == state[...,3], 1.0, -1.0)
+        return torch.where(self.is_terminal(state), caught, 0.0)
 
 class CatchJittableEnvironment(batched_jittable_env.BatchedJittableEnvironment):
-  """Catch environment."""
+    def __init__(self, batch_size, env_settings, device='cpu'):
+        super().__init__(_SingleStreamCatch, batch_size, env_settings, device=device)
 
-  def __init__(
-      self,
-      batch_size: int,
-      env_settings: config_dict.ConfigDict,
-  ) -> None:
+# Preferred name; the older class name is retained for callers.
+CatchTorchEnvironment = CatchJittableEnvironment
 
-    super().__init__(
-        _SingleStreamCatch,
-        batch_size,
-        env_settings,
-    )
-
-
-def get_config_catch() -> config_dict.ConfigDict:
-  """Returns default config for CatchEnvironment."""
-  return config_dict.ConfigDict(
-      dict(
-          rows=8,
-          columns=8,
-      )
-  )
+def get_config_catch():
+    return config_dict.ConfigDict(dict(rows=8, columns=8))

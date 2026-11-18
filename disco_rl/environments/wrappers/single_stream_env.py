@@ -17,7 +17,7 @@
 
 from typing import Any
 
-import chex
+import torch
 import dm_env
 import numpy as np
 
@@ -44,7 +44,7 @@ class SingleStreamEnv(base.Environment):
     self._env = env
 
   def reset(
-      self, rng_key: chex.PRNGKey
+      self, rng_key: int | torch.Generator
   ) -> tuple[UnusedEnvState | None, types.EnvironmentTimestep]:
     """Resets the environment."""
     del rng_key

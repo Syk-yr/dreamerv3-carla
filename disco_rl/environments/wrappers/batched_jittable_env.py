@@ -13,104 +13,57 @@
 # limitations under the License.
 # ==============================================================================
 
-"""Wrapper for batched jittable environments."""
-
-import chex
-import dm_env
-from dm_env import specs as dm_specs
-import jax
-import jax.numpy as jnp
-from ml_collections import config_dict as configdict
+"""Batch tensor-native environments on CPU or CUDA."""
+from dataclasses import dataclass
 import numpy as np
-
-from disco_rl import types
+import torch
+from dm_env import specs
+from disco_rl import types, utils
 from disco_rl.environments import base
 
-
-def _to_env_timestep(
-    obs: chex.Array, reward: chex.Array, is_terminal: chex.Array
-) -> types.EnvironmentTimestep:
-  return types.EnvironmentTimestep(
-      step_type=jax.lax.select(
-          is_terminal, dm_env.StepType.LAST, dm_env.StepType.MID
-      ),
-      reward=reward.astype(jnp.float32),
-      observation=obs.astype(jnp.float32),
-  )
-
-
-@chex.dataclass(mappable_dataclass=False)
+@dataclass
 class EnvState:
-  state: chex.ArrayTree
-  rng: chex.PRNGKey
+    state: torch.Tensor
+    rng: torch.Generator
+
+
+def _to_env_timestep(obs, reward, is_terminal):
+    return types.EnvironmentTimestep(observation={'observation': obs.float()},
+        reward=reward.float(), step_type=torch.where(is_terminal, 2, 1))
 
 
 class BatchedJittableEnvironment(base.Environment):
-  """Wrapper for making a batched jitted disco env."""
+    def __init__(self, env_class, batch_size, env_settings, device='cpu'):
+        if batch_size < 1:
+            raise ValueError('batch_size must be positive.')
+        self.batch_size, self.device = batch_size, torch.device(device)
+        self._env = env_class(**dict(env_settings))
+        self._single_action_spec = specs.BoundedArray((), np.int32, 0, self._env.num_actions-1)
+        obs = self._env.render(self._env.initial_state(0))
+        self._single_observation_spec = {'observation': specs.Array(tuple(obs.shape), np.float32)}
 
-  def __init__(
-      self,
-      env_class,
-      batch_size: int,
-      env_settings: configdict.ConfigDict,
-  ):
-    self.batch_size = batch_size
-    self._env = env_class(**env_settings.to_dict())
-    self._single_action_spec = dm_specs.BoundedArray(
-        (), np.int32, 0, self._env.num_actions - 1
-    )
+    def reset(self, rng_key=0):
+        rng = utils.make_generator(rng_key, self.device)
+        if rng is None:
+            rng = torch.Generator(device=self.device).seed()
+            rng = utils.make_generator(rng, self.device)
+        state = self._env.initial_state(rng, self.batch_size, self.device)
+        timestep = _to_env_timestep(self._env.render(state), self._env.reward(state), self._env.is_terminal(state))
+        timestep.step_type = torch.zeros(self.batch_size, dtype=torch.long, device=self.device)
+        return EnvState(state, rng), timestep
 
-    dummy_state = self._env.initial_state(jax.random.PRNGKey(0))
-    obs = self._env.render(dummy_state)
-    self._single_observation_spec = {
-        'observation': dm_specs.Array(shape=obs.shape, dtype=obs.dtype)
-    }
+    def step(self, state, actions):
+        actions = torch.as_tensor(actions, device=self.device)
+        if actions.shape != (self.batch_size,) or torch.any((actions < 0) | (actions >= self._env.num_actions)):
+            raise ValueError('Invalid batched actions.')
+        new_state = self._env.step(state.rng, state.state, actions)
+        terminal, reward = self._env.is_terminal(new_state), self._env.reward(new_state)
+        initial = self._env.episode_reset(state.rng, new_state)
+        next_state = torch.where(terminal.unsqueeze(-1), initial, new_state)
+        return EnvState(next_state, state.rng), _to_env_timestep(self._env.render(next_state), reward, terminal)
 
-    self._batched_env_step = jax.vmap(self._single_env_step)
-    self._batched_env_reset = jax.vmap(self._single_env_reset)
+    def single_action_spec(self):
+        return self._single_action_spec
 
-  def _single_env_step(
-      self, env_state: EnvState, action: chex.Array
-  ) -> tuple[EnvState, types.EnvironmentTimestep]:
-    new_rng, rng_step = jax.random.split(env_state.rng)
-    new_state = self._env.step(rng_step, env_state.state, action)
-    is_terminal = self._env.is_terminal(new_state)
-    reward = self._env.reward(new_state)
-
-    # Use initial states for terminated episodes while keeping other data.
-    init_state = self._env.episode_reset(rng_step, new_state)
-    next_state = jax.tree.map(
-        lambda reset_x, x: jax.lax.select(is_terminal, reset_x, x),
-        init_state,
-        new_state,
-    )
-
-    return EnvState(state=next_state, rng=new_rng), _to_env_timestep(
-        self._env.render(next_state), reward, is_terminal
-    )
-
-  def _single_env_reset(
-      self, rng_key: chex.PRNGKey
-  ) -> tuple[EnvState, types.EnvironmentTimestep]:
-    new_rng, reset_rng = jax.random.split(rng_key)
-    state = self._env.initial_state(reset_rng)
-    return EnvState(state=state, rng=new_rng), _to_env_timestep(
-        self._env.render(state),
-        self._env.reward(state),
-        self._env.is_terminal(state),
-    )
-
-  def step(  # pytype: disable=signature-mismatch  # numpy-scalars
-      self, state: EnvState, actions: chex.Array
-  ) -> tuple[EnvState, types.EnvironmentTimestep]:
-    return self._batched_env_step(state, actions)
-
-  def reset(self, rng_key: chex.PRNGKey) -> tuple[EnvState, types.EnvironmentTimestep]:  # pytype: disable=signature-mismatch  # numpy-scalars
-    rngs = jax.random.split(rng_key, self.batch_size)
-    return self._batched_env_reset(rngs)
-
-  def single_action_spec(self) -> types.ActionSpec:
-    return self._single_action_spec
-
-  def single_observation_spec(self) -> types.Specs:
-    return self._single_observation_spec
+    def single_observation_spec(self):
+        return self._single_observation_spec

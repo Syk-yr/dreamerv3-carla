@@ -19,12 +19,9 @@ This is an example of the well-known Actor-Critic algorithm implemented as an
 update rule.
 """
 
-import chex
-import distrax
-import jax
-from jax import numpy as jnp
 import numpy as np
 
+import torch
 from disco_rl import types
 from disco_rl import utils
 from disco_rl.update_rules import base
@@ -80,10 +77,10 @@ class ActorCritic(base.UpdateRule):
     )
 
   def init_params(
-      self, rng: chex.PRNGKey
-  ) -> tuple[types.MetaParams, chex.ArrayTree]:
+      self, rng: int | torch.Generator
+  ) -> tuple[types.MetaParams, object]:
     del rng
-    return {'dummy': jnp.array(0.0)}, {}
+    return {'dummy': torch.tensor(0.0)}, {}
 
   def flat_output_spec(
       self, single_action_spec: types.ActionSpec
@@ -119,7 +116,7 @@ class ActorCritic(base.UpdateRule):
 
   def init_meta_state(
       self,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       params: types.AgentParams,
   ) -> types.MetaState:
     del rng
@@ -132,12 +129,12 @@ class ActorCritic(base.UpdateRule):
       self,
       meta_params: types.MetaParams,
       params: types.AgentParams,
-      state: types.HaikuState,
+      state: types.NetworkState,
       meta_state: types.MetaState,
       rollout: types.UpdateRuleInputs,
       hyper_params: types.HyperParams,
       unroll_policy_fn: types.AgentUnrollFn,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       axis_name: str | None = None,
   ) -> tuple[types.UpdateRuleOuts, types.MetaState]:
     """Prepare quantities for the loss (no meta network)."""
@@ -171,9 +168,7 @@ class ActorCritic(base.UpdateRule):
         normalized_tds=value_outs.normalized_td,
         tds=value_outs.td,
     )
-    new_meta_state = meta_state
-    meta_state['adv_ema_state'] = adv_ema_state
-    meta_state['td_ema_state'] = td_ema_state
+    new_meta_state = meta_state | dict(adv_ema_state=adv_ema_state, td_ema_state=td_ema_state)
 
     return meta_out, new_meta_state
 
@@ -183,7 +178,7 @@ class ActorCritic(base.UpdateRule):
       meta_out: types.UpdateRuleOuts,
       hyper_params: types.HyperParams,
       backprop: bool,
-  ) -> tuple[chex.Array, types.UpdateRuleLog]:
+  ) -> tuple[torch.Tensor, types.UpdateRuleLog]:
     """Construct policy and value loss."""
     del backprop
     actions = rollout.actions[:-1]
@@ -200,14 +195,14 @@ class ActorCritic(base.UpdateRule):
 
     value_loss_per_step = value_utils.value_loss_from_td(
         rollout.agent_out['v'][:-1],
-        jax.lax.stop_gradient(value_tds),
+        utils.detach(value_tds),
         nonlinear_transform=self._nonlinear_value_transform,
         categorical_value=self._categorical_value,
         max_abs_value=self._max_abs_value,
     )
 
     # Entropy loss.
-    entropy_loss_per_step = -distrax.Softmax(logits).entropy()
+    entropy_loss_per_step = -utils.entropy(logits)
 
     # PG loss: R * log(prod(p_i)) = R * Sum(log(p_i)).
     pg_loss_per_step = utils.differentiable_policy_gradient_loss(
@@ -215,9 +210,6 @@ class ActorCritic(base.UpdateRule):
     )
 
     # Compute total loss.
-    chex.assert_rank(  # [T, B]
-        (pg_loss_per_step, value_loss_per_step, entropy_loss_per_step), 2
-    )
     total_loss_per_step = (
         hyper_params['pg_cost'] * pg_loss_per_step
         + hyper_params['value_cost'] * value_loss_per_step
@@ -225,11 +217,11 @@ class ActorCritic(base.UpdateRule):
     )
 
     logs = dict(
-        logits=jnp.mean(logits),
-        entropy=-jnp.mean(entropy_loss_per_step),
-        pg_advs=jnp.mean(pg_advs),
-        raw_advs=jnp.mean(meta_out['raw_advs']),
-        avg_value=jnp.mean(meta_out['values']),
+        logits=torch.mean(logits),
+        entropy=-torch.mean(entropy_loss_per_step),
+        pg_advs=torch.mean(pg_advs),
+        raw_advs=torch.mean(meta_out['raw_advs']),
+        avg_value=torch.mean(meta_out['values']),
     )
 
     return total_loss_per_step, logs

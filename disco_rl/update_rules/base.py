@@ -15,11 +15,9 @@
 
 """Base class for update rules. See `UpdateRule`'s docstrings."""
 
-import chex
 from dm_env import specs as dm_env_specs
-import jax
-import jax.numpy as jnp
 
+import torch
 from disco_rl import types
 from disco_rl import utils
 
@@ -88,18 +86,18 @@ class UpdateRule:
         shape=(3,), dtype=int, minimum=0, maximum=3
     )
     num_actions = utils.get_num_actions_from_spec(dummy_action_spec)
-    dummy_actions = jnp.zeros(bootstrapped_shape, dtype=jnp.int32)
+    dummy_actions = torch.zeros(bootstrapped_shape, dtype=torch.int32)
     agent_out_shapes = self.agent_output_spec(dummy_action_spec)
 
-    agent_out = jax.tree.map(
-        lambda s: jnp.zeros(bootstrapped_shape + s.shape), agent_out_shapes
+    agent_out = utils.tree_map(
+        lambda s: torch.zeros(bootstrapped_shape + s.shape), agent_out_shapes
     )
 
     dummy_input = types.UpdateRuleInputs(
-        observations=jnp.zeros(bootstrapped_shape),
+        observations=torch.zeros(bootstrapped_shape),
         actions=dummy_actions,
-        rewards=jnp.zeros(unroll_batch_shape),
-        is_terminal=jnp.ones(unroll_batch_shape, dtype=jnp.bool_),
+        rewards=torch.zeros(unroll_batch_shape),
+        is_terminal=torch.ones(unroll_batch_shape, dtype=torch.bool),
         agent_out=agent_out,
     )
 
@@ -116,12 +114,12 @@ class UpdateRule:
       q_bootstrapped_shape = (t + 1, b, num_actions, 1)
 
       dummy_input.extra_from_rule = dict(
-          adv=jnp.zeros(value_unroll_batch_shape),
-          normalized_adv=jnp.zeros(value_unroll_batch_shape),
-          v_scalar=jnp.zeros(value_bootstrapped_shape),
-          q=jnp.zeros(q_bootstrapped_shape),
-          qv_adv=jnp.zeros(q_bootstrapped_shape),
-          normalized_qv_adv=jnp.zeros(q_bootstrapped_shape),
+          adv=torch.zeros(value_unroll_batch_shape),
+          normalized_adv=torch.zeros(value_unroll_batch_shape),
+          v_scalar=torch.zeros(value_bootstrapped_shape),
+          q=torch.zeros(q_bootstrapped_shape),
+          qv_adv=torch.zeros(q_bootstrapped_shape),
+          normalized_qv_adv=torch.zeros(q_bootstrapped_shape),
           target_out=target_out,
       )
 
@@ -132,28 +130,28 @@ class UpdateRule:
       bootstrapped_q_shape = (t + 1, b, num_actions, num_discounts)
       value_bootstrapped_shape = (t + 1, b, num_discounts)
       dummy_input.value_out = types.ValueOuts(
-          value=jnp.ones(value_bootstrapped_shape),
-          target_value=jnp.ones(value_bootstrapped_shape),
-          rho=jnp.ones(unroll_batch_shape),
-          adv=jnp.ones(value_unroll_batch_shape),
-          normalized_adv=jnp.ones(value_unroll_batch_shape),
-          td=jnp.ones(value_unroll_batch_shape),
-          normalized_td=jnp.ones(value_unroll_batch_shape),
-          value_target=jnp.ones(value_unroll_batch_shape),
-          qv_adv=jax.tree.map(jnp.ones, bootstrapped_q_shape),
-          normalized_qv_adv=jax.tree.map(jnp.ones, bootstrapped_q_shape),
-          q_target=jax.tree.map(jnp.ones, q_shape),
-          q_value=jax.tree.map(jnp.ones, q_shape),
-          target_q_value=jax.tree.map(jnp.ones, q_shape),
-          q_td=jax.tree.map(jnp.ones, q_shape),
-          normalized_q_td=jax.tree.map(jnp.ones, q_shape),
+          value=torch.ones(value_bootstrapped_shape),
+          target_value=torch.ones(value_bootstrapped_shape),
+          rho=torch.ones(unroll_batch_shape),
+          adv=torch.ones(value_unroll_batch_shape),
+          normalized_adv=torch.ones(value_unroll_batch_shape),
+          td=torch.ones(value_unroll_batch_shape),
+          normalized_td=torch.ones(value_unroll_batch_shape),
+          value_target=torch.ones(value_unroll_batch_shape),
+          qv_adv=torch.ones(bootstrapped_q_shape),
+          normalized_qv_adv=torch.ones(bootstrapped_q_shape),
+          q_target=torch.ones(q_shape),
+          q_value=torch.ones(q_shape),
+          target_q_value=torch.ones(q_shape),
+          q_td=torch.ones(q_shape),
+          normalized_q_td=torch.ones(q_shape),
       )
 
     return dummy_input
 
   def init_params(
-      self, rng: chex.PRNGKey
-  ) -> tuple[types.MetaParams, chex.ArrayTree]:
+      self, rng: int | torch.Generator
+  ) -> tuple[types.MetaParams, object]:
     """Initialize meta-parameters.
 
     Args:
@@ -205,7 +203,7 @@ class UpdateRule:
 
   def init_meta_state(
       self,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       params: types.AgentParams,
   ) -> types.MetaState:
     """The agent initial meta state.
@@ -223,12 +221,12 @@ class UpdateRule:
       self,
       meta_params: types.MetaParams,
       params: types.AgentParams,
-      state: types.HaikuState,
+      state: types.NetworkState,
       meta_state: types.MetaState,
       rollout: types.UpdateRuleInputs,
       hyper_params: types.HyperParams,
       unroll_policy_fn: types.AgentStepFn,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       axis_name: str | None,
   ) -> tuple[types.UpdateRuleOuts, types.MetaState]:
     """Unroll the meta network to prepare for the agent's loss.
@@ -242,7 +240,7 @@ class UpdateRule:
       hyper_params: hyper_params for the agent loss.
       unroll_policy_fn: agent's policy unroll function.
       rng: random key.
-      axis_name: an axis name to use in collective ops, if runs under `pmap`.
+      axis_name: an axis name to use in collective ops, if runs under torch.distributed.
 
     Returns:
       The output of meta network. [T, B, ...]
@@ -256,7 +254,7 @@ class UpdateRule:
       meta_out: types.UpdateRuleOuts,
       hyper_params: types.HyperParams,
       backprop: bool,
-  ) -> tuple[chex.Array, types.UpdateRuleLog]:
+  ) -> tuple[torch.Tensor, types.UpdateRuleLog]:
     """The agent loss.
 
     Args:
@@ -275,7 +273,7 @@ class UpdateRule:
       rollout: types.UpdateRuleInputs,
       meta_out: types.UpdateRuleOuts | None,
       hyper_params: types.HyperParams,
-  ) -> tuple[chex.Array, types.UpdateRuleLog]:
+  ) -> tuple[torch.Tensor, types.UpdateRuleLog]:
     """An optional part of the agent loss which shouldn't receive metagradients.
 
     Args:
@@ -287,21 +285,21 @@ class UpdateRule:
       Loss per step (a tensor) and logs.
     """
     del meta_out, hyper_params
-    return jnp.zeros_like(rollout.rewards), {}
+    return torch.zeros_like(rollout.rewards), {}
 
   def __call__(
       self,
       meta_params: types.MetaParams,
       params: types.AgentParams,
-      state: types.HaikuState,
+      state: types.NetworkState,
       rollout: types.UpdateRuleInputs,
       hyper_params: types.HyperParams,
       meta_state: types.MetaState,
       unroll_policy_fn: types.AgentUnrollFn,
-      rng: chex.PRNGKey,
+      rng: int | torch.Generator,
       axis_name: str | None,
       backprop: bool = False,
-  ) -> tuple[chex.Array, types.MetaState, types.UpdateRuleLog]:
+  ) -> tuple[torch.Tensor, types.MetaState, types.UpdateRuleLog]:
     """The agent loss from rollout and agent output.
 
     Args:
@@ -313,7 +311,7 @@ class UpdateRule:
       meta_state: meta state of the agent.
       unroll_policy_fn: agent's policy unroll function.
       rng: random key.
-      axis_name: an axis name to use in collective ops, if runs under `pmap`.
+      axis_name: an axis name to use in collective ops, if runs under torch.distributed.
       backprop: whether to make the loss differentiable wrt meta_params or not.
 
     Returns:
