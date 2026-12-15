@@ -30,5 +30,12 @@ class SharedFuturePredictor(nn.Module):
         self.out_norm = nn.LayerNorm(d_model)
         self.realized_head = nn.Linear(d_model, int(config.get("realized_emb_dim", 384)))
 
-    def forward(self, proposal_tokens: torch.Tensor, scene_features: torch.Tensor) -> torch.Tensor:
-        return self.out_norm(self.predictor(proposal_tokens, scene_features))
+    def forward(
+        self,
+        proposal_tokens: torch.Tensor,
+        scene_features: torch.Tensor,
+        diag_grad_self_attn: bool = False,
+    ) -> torch.Tensor:
+        return self.out_norm(
+            self.predictor(proposal_tokens, scene_features, diag_grad_self_attn=diag_grad_self_attn)
+        )

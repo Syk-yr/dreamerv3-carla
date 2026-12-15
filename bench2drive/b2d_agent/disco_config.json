@@ -1,0 +1,19 @@
+{
+  "mode": "train",
+  "ckpt": "bench2drive/b2d_agent/weights/w4s_b2d_route_tp_ep14.ckpt",
+  "disco_ckpt": "disco_rl/checkpoint/disco_103.npz",
+  "vocab_npz": "bench2drive/b2d_shapes.npz",
+  "save_ckpt": "bench2drive/runs/disco_rl/w4s_disco_latest.ckpt",
+  "drivable_dir": "bench2drive/data/drivable",
+  "resume": true,
+  "warmup_steps": 200,
+  "unroll_length": 16,
+  "batch_size": 4,
+  "explore_temp": 0.5,
+  "explore_topk": 8,
+  "path_a_repeats": 2,
+  "lr_scorer": 5e-5,
+  "lr_disco_heads": 3e-4,
+  "lr_generator": 1e-5,
+  "save_every_updates": 10
+}

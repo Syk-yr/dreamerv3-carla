@@ -295,13 +295,21 @@ class ImgEncoder(torch.nn.Module):
                 img_size=(config.image_size[1], config.image_size[0]),
                 num_classes=0,
                 in_chans=in_chans)
-        except:
-            self.model = timm.create_model(
-                model_name,
-                pretrained=True,
-                img_size=(config.image_size[1], config.image_size[0]),
-                num_classes=0,
-                in_chans=in_chans)
+        except Exception:
+            try:
+                self.model = timm.create_model(
+                    model_name,
+                    pretrained=True,
+                    img_size=(config.image_size[1], config.image_size[0]),
+                    num_classes=0,
+                    in_chans=in_chans)
+            except Exception:
+                self.model = timm.create_model(
+                    model_name,
+                    pretrained=False,
+                    img_size=(config.image_size[1], config.image_size[0]),
+                    num_classes=0,
+                    in_chans=in_chans)
         np.load = np_load_old
         
         self.model.__class__ = timm_ViT

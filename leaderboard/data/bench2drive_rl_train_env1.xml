@@ -1,0 +1,2254 @@
+<?xml version='1.0' encoding='utf-8'?>
+<routes>
+   <route id="35623" road_id="417" town="Town12">
+      <waypoints>
+         <position x="817.4" y="3915.1" z="370.7" />
+         <position x="815.4" y="3914.9" z="370.7" />
+         <position x="813.4" y="3914.8" z="370.7" />
+         <position x="811.4" y="3914.6" z="370.7" />
+         <position x="809.4" y="3914.5" z="370.7" />
+         <position x="807.4" y="3914.4" z="370.7" />
+         <position x="805.4" y="3914.2" z="370.8" />
+         <position x="803.4" y="3914.1" z="370.8" />
+         <position x="801.4" y="3914.0" z="370.8" />
+         <position x="799.4" y="3913.8" z="370.8" />
+         <position x="797.4" y="3913.7" z="370.8" />
+         <position x="782.6" y="3933.6" z="370.8" />
+         <position x="782.6" y="3935.6" z="370.8" />
+         <position x="782.6" y="3937.6" z="370.8" />
+         <position x="782.6" y="3939.6" z="370.8" />
+         <position x="782.6" y="3941.6" z="370.8" />
+         <position x="782.6" y="3943.6" z="370.8" />
+         <position x="782.6" y="3945.6" z="370.8" />
+         <position x="782.6" y="3947.6" z="370.8" />
+         <position x="782.6" y="3949.6" z="370.8" />
+         <position x="782.6" y="3951.6" z="370.7" />
+         <position x="782.6" y="3953.6" z="370.7" />
+         <position x="782.6" y="3955.6" z="370.7" />
+         <position x="782.6" y="3957.6" z="370.7" />
+         <position x="782.5" y="3959.6" z="370.7" />
+         <position x="782.5" y="3961.6" z="370.7" />
+      </waypoints>
+      <scenarios>
+         <scenario name="CrossingBicycleFlow_1" type="CrossingBicycleFlow">
+            <trigger_point x="813.4" y="3914.8" yaw="184.4" z="370.7" />
+            <start_actor_flow x="853.9" y="3928.4" z="370.5" />
+            <end_actor_flow x="904.3" y="3936.4" z="370.1" />
+            <flow_speed value="11" />
+            <source_dist_interval from="11" to="29" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="36360" road_id="940" town="Town12">
+      <waypoints>
+         <position x="2428.6" y="4998.6" z="368.2" />
+         <position x="2430.6" y="4998.9" z="368.2" />
+         <position x="2432.5" y="4999.2" z="368.2" />
+         <position x="2434.5" y="4999.5" z="368.3" />
+         <position x="2436.5" y="4999.9" z="368.3" />
+         <position x="2438.4" y="5000.2" z="368.3" />
+         <position x="2440.4" y="5000.5" z="368.3" />
+         <position x="2442.4" y="5000.9" z="368.3" />
+         <position x="2444.3" y="5001.2" z="368.3" />
+         <position x="2446.3" y="5001.5" z="368.3" />
+         <position x="2448.3" y="5001.9" z="368.3" />
+         <position x="2450.3" y="5002.2" z="368.3" />
+         <position x="2473.0" y="4984.8" z="368.2" />
+         <position x="2473.3" y="4982.9" z="368.2" />
+         <position x="2473.7" y="4980.9" z="368.2" />
+         <position x="2474.0" y="4978.9" z="368.2" />
+         <position x="2474.3" y="4976.9" z="368.2" />
+         <position x="2474.6" y="4975.0" z="368.2" />
+         <position x="2475.0" y="4973.0" z="368.1" />
+         <position x="2475.3" y="4971.0" z="368.1" />
+         <position x="2475.6" y="4969.1" z="368.1" />
+         <position x="2475.9" y="4967.1" z="368.1" />
+         <position x="2476.3" y="4965.1" z="368.1" />
+         <position x="2476.6" y="4963.1" z="368.1" />
+         <position x="2476.9" y="4961.2" z="368.0" />
+         <position x="2477.2" y="4959.2" z="368.0" />
+         <position x="2477.6" y="4957.2" z="368.0" />
+      </waypoints>
+      <scenarios>
+         <scenario name="CrossingBicycleFlow_1" type="CrossingBicycleFlow">
+            <trigger_point x="2433.5" y="4999.4" yaw="8.9" z="368.3" />
+            <start_actor_flow x="2225.1" y="4984.9" z="366.8" />
+            <end_actor_flow x="2177.1" y="4985.1" z="366.2" />
+            <flow_speed value="9" />
+            <source_dist_interval from="5" to="26" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="17749" road_id="282" town="Town12">
+      <waypoints>
+         <position x="-210.0" y="4619.5" z="373.4" />
+         <position x="-212.0" y="4619.5" z="373.5" />
+         <position x="-214.0" y="4619.6" z="373.5" />
+         <position x="-216.0" y="4619.6" z="373.5" />
+         <position x="-218.0" y="4619.6" z="373.5" />
+         <position x="-220.0" y="4619.6" z="373.5" />
+         <position x="-222.0" y="4619.6" z="373.5" />
+         <position x="-224.0" y="4619.6" z="373.5" />
+         <position x="-226.0" y="4619.6" z="373.5" />
+         <position x="-228.0" y="4619.6" z="373.5" />
+         <position x="-230.0" y="4619.6" z="373.5" />
+         <position x="-232.0" y="4619.6" z="373.6" />
+         <position x="-234.0" y="4619.6" z="373.6" />
+         <position x="-236.0" y="4619.6" z="373.6" />
+         <position x="-238.0" y="4619.6" z="373.6" />
+         <position x="-240.0" y="4619.6" z="373.6" />
+         <position x="-242.0" y="4619.6" z="373.6" />
+         <position x="-244.0" y="4619.6" z="373.6" />
+         <position x="-246.0" y="4619.6" z="373.6" />
+         <position x="-248.0" y="4619.6" z="373.7" />
+         <position x="-250.0" y="4619.6" z="373.7" />
+         <position x="-252.0" y="4619.6" z="373.7" />
+         <position x="-254.0" y="4619.6" z="373.7" />
+         <position x="-256.0" y="4619.6" z="373.7" />
+         <position x="-258.0" y="4619.6" z="373.7" />
+         <position x="-260.0" y="4619.7" z="373.7" />
+         <position x="-262.0" y="4619.7" z="373.7" />
+         <position x="-264.0" y="4619.7" z="373.8" />
+         <position x="-266.0" y="4619.7" z="373.8" />
+         <position x="-268.0" y="4619.7" z="373.8" />
+         <position x="-270.0" y="4619.7" z="373.8" />
+         <position x="-272.0" y="4619.7" z="373.8" />
+         <position x="-274.0" y="4619.7" z="373.8" />
+         <position x="-276.0" y="4619.7" z="373.9" />
+         <position x="-278.0" y="4619.7" z="373.9" />
+         <position x="-280.0" y="4619.7" z="373.9" />
+         <position x="-282.0" y="4619.7" z="373.9" />
+         <position x="-284.0" y="4619.7" z="373.9" />
+         <position x="-286.0" y="4619.7" z="373.9" />
+         <position x="-288.0" y="4619.7" z="373.9" />
+         <position x="-290.0" y="4619.7" z="374.0" />
+         <position x="-292.0" y="4619.7" z="374.0" />
+         <position x="-294.0" y="4619.7" z="374.0" />
+         <position x="-296.0" y="4619.7" z="374.0" />
+         <position x="-298.0" y="4619.7" z="374.0" />
+         <position x="-300.0" y="4619.7" z="374.0" />
+         <position x="-302.0" y="4619.7" z="374.1" />
+         <position x="-304.0" y="4619.7" z="374.1" />
+         <position x="-306.0" y="4619.8" z="374.1" />
+         <position x="-308.0" y="4619.8" z="374.1" />
+         <position x="-310.0" y="4619.8" z="374.1" />
+         <position x="-312.0" y="4619.8" z="374.1" />
+         <position x="-314.0" y="4619.8" z="374.1" />
+         <position x="-316.0" y="4619.8" z="374.2" />
+         <position x="-318.0" y="4619.8" z="374.2" />
+         <position x="-320.0" y="4619.8" z="374.2" />
+         <position x="-322.0" y="4619.8" z="374.2" />
+         <position x="-324.0" y="4619.8" z="374.2" />
+         <position x="-326.0" y="4619.8" z="374.2" />
+         <position x="-328.0" y="4619.8" z="374.3" />
+         <position x="-330.0" y="4619.8" z="374.3" />
+         <position x="-332.0" y="4619.8" z="374.3" />
+         <position x="-334.0" y="4619.8" z="374.3" />
+         <position x="-336.0" y="4619.8" z="374.3" />
+         <position x="-338.0" y="4619.8" z="374.3" />
+         <position x="-340.0" y="4619.8" z="374.4" />
+         <position x="-342.0" y="4619.8" z="374.4" />
+         <position x="-344.0" y="4619.8" z="374.4" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="33" />
+            <direction value="right" />
+            <blocker_model value="static.prop.busstoplb" />
+            <crossing_angle value="15" />
+            <trigger_point x="-220.0" y="4619.6" yaw="179.9" z="373.5" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="17853" road_id="582" town="Town12">
+      <waypoints>
+         <position x="-1541.5" y="3434.4" z="355.0" />
+         <position x="-1542.0" y="3432.4" z="354.9" />
+         <position x="-1542.4" y="3430.5" z="354.9" />
+         <position x="-1542.8" y="3428.5" z="354.9" />
+         <position x="-1543.2" y="3426.6" z="354.8" />
+         <position x="-1543.6" y="3424.6" z="354.8" />
+         <position x="-1544.0" y="3422.7" z="354.7" />
+         <position x="-1544.4" y="3420.7" z="354.7" />
+         <position x="-1544.7" y="3418.8" z="354.7" />
+         <position x="-1545.1" y="3416.8" z="354.6" />
+         <position x="-1545.5" y="3414.8" z="354.6" />
+         <position x="-1545.8" y="3412.9" z="354.5" />
+         <position x="-1546.2" y="3410.9" z="354.5" />
+         <position x="-1546.5" y="3408.9" z="354.4" />
+         <position x="-1546.8" y="3407.0" z="354.4" />
+         <position x="-1547.1" y="3405.0" z="354.4" />
+         <position x="-1547.5" y="3403.0" z="354.3" />
+         <position x="-1547.8" y="3401.0" z="354.3" />
+         <position x="-1548.1" y="3399.1" z="354.2" />
+         <position x="-1548.3" y="3397.1" z="354.2" />
+         <position x="-1548.6" y="3395.1" z="354.2" />
+         <position x="-1548.9" y="3393.2" z="354.1" />
+         <position x="-1549.2" y="3391.2" z="354.1" />
+         <position x="-1549.4" y="3389.2" z="354.0" />
+         <position x="-1549.7" y="3387.2" z="354.0" />
+         <position x="-1549.9" y="3385.2" z="353.9" />
+         <position x="-1550.1" y="3383.2" z="353.9" />
+         <position x="-1550.4" y="3381.3" z="353.8" />
+         <position x="-1550.6" y="3379.3" z="353.8" />
+         <position x="-1550.8" y="3377.3" z="353.8" />
+         <position x="-1551.0" y="3375.3" z="353.7" />
+         <position x="-1551.2" y="3373.4" z="353.7" />
+         <position x="-1551.4" y="3371.4" z="353.6" />
+         <position x="-1551.5" y="3369.3" z="353.6" />
+         <position x="-1551.7" y="3367.4" z="353.5" />
+         <position x="-1551.9" y="3365.4" z="353.5" />
+         <position x="-1552.0" y="3363.4" z="353.4" />
+         <position x="-1552.2" y="3361.4" z="353.4" />
+         <position x="-1552.3" y="3359.4" z="353.4" />
+         <position x="-1552.4" y="3357.4" z="353.3" />
+         <position x="-1552.6" y="3355.5" z="353.3" />
+         <position x="-1552.7" y="3353.4" z="353.2" />
+         <position x="-1552.8" y="3351.4" z="353.2" />
+         <position x="-1552.9" y="3349.5" z="353.1" />
+         <position x="-1553.0" y="3347.5" z="353.1" />
+         <position x="-1553.0" y="3345.5" z="353.0" />
+         <position x="-1553.1" y="3343.5" z="353.0" />
+         <position x="-1553.2" y="3341.5" z="352.9" />
+         <position x="-1553.2" y="3339.5" z="352.9" />
+         <position x="-1553.3" y="3337.5" z="352.8" />
+         <position x="-1553.3" y="3335.5" z="352.8" />
+         <position x="-1553.4" y="3333.5" z="352.7" />
+         <position x="-1553.4" y="3331.5" z="352.7" />
+         <position x="-1553.4" y="3329.5" z="352.6" />
+         <position x="-1553.4" y="3327.5" z="352.6" />
+         <position x="-1553.4" y="3325.6" z="352.5" />
+         <position x="-1553.4" y="3323.6" z="352.5" />
+         <position x="-1553.4" y="3321.6" z="352.4" />
+         <position x="-1553.4" y="3319.6" z="352.4" />
+         <position x="-1553.4" y="3317.6" z="352.3" />
+         <position x="-1553.4" y="3315.6" z="352.3" />
+         <position x="-1553.4" y="3313.6" z="352.2" />
+         <position x="-1553.4" y="3311.6" z="352.2" />
+         <position x="-1553.4" y="3309.6" z="352.1" />
+         <position x="-1553.4" y="3307.6" z="352.1" />
+         <position x="-1553.4" y="3305.6" z="352.0" />
+         <position x="-1553.4" y="3303.6" z="352.0" />
+         <position x="-1553.4" y="3301.6" z="351.9" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="47" />
+            <direction value="right" />
+            <blocker_model value="static.prop.advertisement" />
+            <crossing_angle value="8" />
+            <trigger_point x="-1544.4" y="3420.7" yaw="259.1" z="354.7" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="20.0" precipitation="30.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="30.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="20.0" precipitation="30.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="30.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="17892" road_id="190" town="Town12">
+      <waypoints>
+         <position x="3281.5" y="4549.4" z="366.6" />
+         <position x="3283.5" y="4549.7" z="366.6" />
+         <position x="3285.5" y="4550.0" z="366.6" />
+         <position x="3287.5" y="4550.4" z="366.6" />
+         <position x="3289.4" y="4550.7" z="366.6" />
+         <position x="3291.4" y="4551.0" z="366.7" />
+         <position x="3293.4" y="4551.3" z="366.7" />
+         <position x="3295.4" y="4551.6" z="366.7" />
+         <position x="3297.3" y="4552.0" z="366.7" />
+         <position x="3299.3" y="4552.3" z="366.8" />
+         <position x="3301.3" y="4552.6" z="366.8" />
+         <position x="3303.3" y="4552.9" z="366.8" />
+         <position x="3305.2" y="4553.2" z="366.8" />
+         <position x="3307.2" y="4553.5" z="366.9" />
+         <position x="3309.2" y="4553.9" z="366.9" />
+         <position x="3311.2" y="4554.2" z="366.9" />
+         <position x="3313.1" y="4554.5" z="366.9" />
+         <position x="3315.1" y="4554.8" z="366.9" />
+         <position x="3317.1" y="4555.1" z="367.0" />
+         <position x="3319.1" y="4555.5" z="367.0" />
+         <position x="3321.0" y="4555.8" z="367.0" />
+         <position x="3323.0" y="4556.1" z="367.0" />
+         <position x="3325.0" y="4556.4" z="367.1" />
+         <position x="3326.9" y="4556.7" z="367.1" />
+         <position x="3328.9" y="4557.1" z="367.1" />
+         <position x="3330.9" y="4557.4" z="367.1" />
+         <position x="3332.9" y="4557.7" z="367.1" />
+         <position x="3334.8" y="4558.0" z="367.2" />
+         <position x="3336.8" y="4558.3" z="367.2" />
+         <position x="3338.8" y="4558.7" z="367.2" />
+         <position x="3340.8" y="4559.0" z="367.2" />
+         <position x="3342.7" y="4559.3" z="367.2" />
+         <position x="3344.7" y="4559.6" z="367.3" />
+         <position x="3346.7" y="4559.9" z="367.3" />
+         <position x="3348.7" y="4560.3" z="367.3" />
+         <position x="3350.6" y="4560.6" z="367.3" />
+         <position x="3352.6" y="4560.9" z="367.3" />
+         <position x="3354.6" y="4561.2" z="367.4" />
+         <position x="3356.6" y="4561.5" z="367.4" />
+         <position x="3358.5" y="4561.8" z="367.4" />
+         <position x="3360.5" y="4562.2" z="367.4" />
+         <position x="3362.5" y="4562.5" z="367.4" />
+         <position x="3364.5" y="4562.8" z="367.5" />
+         <position x="3366.4" y="4563.1" z="367.5" />
+         <position x="3368.4" y="4563.4" z="367.5" />
+         <position x="3370.4" y="4563.8" z="367.5" />
+         <position x="3372.4" y="4564.1" z="367.5" />
+         <position x="3374.3" y="4564.4" z="367.5" />
+         <position x="3376.3" y="4564.7" z="367.6" />
+         <position x="3378.3" y="4565.0" z="367.6" />
+         <position x="3380.3" y="4565.4" z="367.6" />
+         <position x="3382.2" y="4565.7" z="367.6" />
+         <position x="3384.2" y="4566.0" z="367.6" />
+         <position x="3386.2" y="4566.3" z="367.6" />
+         <position x="3388.2" y="4566.6" z="367.7" />
+         <position x="3390.1" y="4567.0" z="367.7" />
+         <position x="3392.1" y="4567.3" z="367.7" />
+         <position x="3394.1" y="4567.6" z="367.7" />
+         <position x="3396.1" y="4567.9" z="367.7" />
+         <position x="3398.0" y="4568.2" z="367.7" />
+         <position x="3400.0" y="4568.5" z="367.7" />
+         <position x="3402.0" y="4568.9" z="367.8" />
+         <position x="3403.9" y="4569.2" z="367.8" />
+         <position x="3405.9" y="4569.5" z="367.8" />
+         <position x="3407.9" y="4569.8" z="367.8" />
+         <position x="3409.9" y="4570.1" z="367.8" />
+         <position x="3411.8" y="4570.5" z="367.8" />
+         <position x="3413.8" y="4570.8" z="367.8" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="34" />
+            <direction value="right" />
+            <blocker_model value="static.prop.foodcart" />
+            <crossing_angle value="0" />
+            <trigger_point x="3291.4" y="4551.0" yaw="9.2" z="366.7" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="17921" road_id="664" town="Town12">
+      <waypoints>
+         <position x="3007.8" y="5793.4" z="369.5" />
+         <position x="3005.9" y="5793.1" z="369.5" />
+         <position x="3003.9" y="5792.8" z="369.5" />
+         <position x="3001.9" y="5792.5" z="369.5" />
+         <position x="2999.9" y="5792.1" z="369.5" />
+         <position x="2998.0" y="5791.8" z="369.5" />
+         <position x="2996.0" y="5791.5" z="369.5" />
+         <position x="2994.0" y="5791.2" z="369.5" />
+         <position x="2992.0" y="5790.9" z="369.5" />
+         <position x="2990.1" y="5790.5" z="369.5" />
+         <position x="2988.1" y="5790.2" z="369.5" />
+         <position x="2986.1" y="5789.9" z="369.5" />
+         <position x="2984.2" y="5789.6" z="369.5" />
+         <position x="2982.2" y="5789.2" z="369.5" />
+         <position x="2980.2" y="5788.9" z="369.5" />
+         <position x="2978.2" y="5788.6" z="369.5" />
+         <position x="2976.3" y="5788.3" z="369.5" />
+         <position x="2974.3" y="5787.9" z="369.5" />
+         <position x="2972.3" y="5787.6" z="369.5" />
+         <position x="2970.3" y="5787.3" z="369.5" />
+         <position x="2968.4" y="5787.0" z="369.5" />
+         <position x="2966.4" y="5786.6" z="369.5" />
+         <position x="2964.4" y="5786.3" z="369.5" />
+         <position x="2962.4" y="5786.0" z="369.5" />
+         <position x="2960.5" y="5785.7" z="369.5" />
+         <position x="2958.5" y="5785.4" z="369.5" />
+         <position x="2956.5" y="5785.0" z="369.5" />
+         <position x="2954.5" y="5784.7" z="369.5" />
+         <position x="2952.6" y="5784.4" z="369.5" />
+         <position x="2950.6" y="5784.1" z="369.5" />
+         <position x="2948.6" y="5783.7" z="369.5" />
+         <position x="2946.7" y="5783.4" z="369.5" />
+         <position x="2944.7" y="5783.1" z="369.5" />
+         <position x="2942.7" y="5782.8" z="369.5" />
+         <position x="2940.7" y="5782.4" z="369.5" />
+         <position x="2938.8" y="5782.1" z="369.5" />
+         <position x="2936.8" y="5781.8" z="369.5" />
+         <position x="2934.8" y="5781.5" z="369.5" />
+         <position x="2932.8" y="5781.1" z="369.5" />
+         <position x="2930.9" y="5780.8" z="369.5" />
+         <position x="2928.9" y="5780.5" z="369.5" />
+         <position x="2926.9" y="5780.2" z="369.5" />
+         <position x="2924.9" y="5779.9" z="369.5" />
+         <position x="2923.0" y="5779.5" z="369.6" />
+         <position x="2921.0" y="5779.2" z="369.6" />
+         <position x="2919.0" y="5778.9" z="369.6" />
+         <position x="2917.0" y="5778.6" z="369.6" />
+         <position x="2915.1" y="5778.2" z="369.6" />
+         <position x="2913.1" y="5777.9" z="369.6" />
+         <position x="2911.1" y="5777.6" z="369.6" />
+         <position x="2909.2" y="5777.3" z="369.6" />
+         <position x="2907.2" y="5776.9" z="369.6" />
+         <position x="2905.2" y="5776.6" z="369.6" />
+         <position x="2903.2" y="5776.3" z="369.6" />
+         <position x="2901.3" y="5776.0" z="369.6" />
+         <position x="2899.3" y="5775.6" z="369.6" />
+         <position x="2897.3" y="5775.3" z="369.6" />
+         <position x="2895.3" y="5775.0" z="369.6" />
+         <position x="2893.4" y="5774.7" z="369.6" />
+         <position x="2891.4" y="5774.4" z="369.6" />
+         <position x="2889.4" y="5774.0" z="369.6" />
+         <position x="2887.4" y="5773.7" z="369.6" />
+         <position x="2885.5" y="5773.4" z="369.6" />
+         <position x="2883.5" y="5773.1" z="369.6" />
+         <position x="2881.5" y="5772.7" z="369.6" />
+         <position x="2879.5" y="5772.4" z="369.6" />
+         <position x="2877.6" y="5772.1" z="369.6" />
+         <position x="2875.6" y="5771.8" z="369.6" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="38" />
+            <direction value="right" />
+            <blocker_model value="static.prop.busstoplb" />
+            <crossing_angle value="2" />
+            <trigger_point x="2996.0" y="5791.5" yaw="189.3" z="369.5" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="17965" road_id="25" town="Town12">
+      <waypoints>
+         <position x="3555.2" y="3881.5" z="367.0" />
+         <position x="3553.2" y="3881.2" z="367.0" />
+         <position x="3551.2" y="3880.9" z="367.0" />
+         <position x="3549.2" y="3880.5" z="367.0" />
+         <position x="3547.3" y="3880.2" z="366.9" />
+         <position x="3545.3" y="3879.9" z="366.9" />
+         <position x="3543.3" y="3879.6" z="366.9" />
+         <position x="3541.4" y="3879.3" z="366.9" />
+         <position x="3539.4" y="3878.9" z="366.9" />
+         <position x="3537.4" y="3878.6" z="366.8" />
+         <position x="3535.4" y="3878.3" z="366.8" />
+         <position x="3533.5" y="3878.0" z="366.8" />
+         <position x="3531.5" y="3877.6" z="366.8" />
+         <position x="3529.5" y="3877.3" z="366.7" />
+         <position x="3527.5" y="3877.0" z="366.7" />
+         <position x="3525.6" y="3876.7" z="366.7" />
+         <position x="3523.6" y="3876.4" z="366.7" />
+         <position x="3521.6" y="3876.0" z="366.7" />
+         <position x="3519.6" y="3875.7" z="366.6" />
+         <position x="3517.7" y="3875.4" z="366.6" />
+         <position x="3515.7" y="3875.1" z="366.6" />
+         <position x="3513.7" y="3874.7" z="366.6" />
+         <position x="3511.7" y="3874.4" z="366.5" />
+         <position x="3509.8" y="3874.1" z="366.5" />
+         <position x="3507.8" y="3873.8" z="366.5" />
+         <position x="3505.8" y="3873.5" z="366.4" />
+         <position x="3503.9" y="3873.1" z="366.4" />
+         <position x="3501.9" y="3872.8" z="366.4" />
+         <position x="3499.9" y="3872.5" z="366.4" />
+         <position x="3497.9" y="3872.2" z="366.3" />
+         <position x="3496.0" y="3871.8" z="366.3" />
+         <position x="3494.0" y="3871.5" z="366.3" />
+         <position x="3492.0" y="3871.2" z="366.2" />
+         <position x="3490.0" y="3870.9" z="366.2" />
+         <position x="3488.1" y="3870.6" z="366.2" />
+         <position x="3486.1" y="3870.2" z="366.2" />
+         <position x="3484.1" y="3869.9" z="366.1" />
+         <position x="3482.1" y="3869.6" z="366.1" />
+         <position x="3480.2" y="3869.3" z="366.1" />
+         <position x="3478.2" y="3868.9" z="366.0" />
+         <position x="3476.2" y="3868.6" z="366.0" />
+         <position x="3474.2" y="3868.3" z="366.0" />
+         <position x="3472.3" y="3868.0" z="365.9" />
+         <position x="3470.3" y="3867.7" z="365.9" />
+         <position x="3468.3" y="3867.3" z="365.9" />
+         <position x="3466.3" y="3867.0" z="365.9" />
+         <position x="3464.4" y="3866.7" z="365.8" />
+         <position x="3462.4" y="3866.4" z="365.8" />
+         <position x="3460.4" y="3866.0" z="365.8" />
+         <position x="3458.5" y="3865.7" z="365.7" />
+         <position x="3456.5" y="3865.4" z="365.7" />
+         <position x="3454.5" y="3865.1" z="365.7" />
+         <position x="3452.5" y="3864.8" z="365.6" />
+         <position x="3450.6" y="3864.4" z="365.6" />
+         <position x="3448.6" y="3864.1" z="365.6" />
+         <position x="3446.6" y="3863.8" z="365.5" />
+         <position x="3444.6" y="3863.5" z="365.5" />
+         <position x="3442.7" y="3863.1" z="365.5" />
+         <position x="3440.7" y="3862.8" z="365.4" />
+         <position x="3438.7" y="3862.5" z="365.4" />
+         <position x="3436.7" y="3862.2" z="365.4" />
+         <position x="3434.8" y="3861.9" z="365.3" />
+         <position x="3432.8" y="3861.5" z="365.3" />
+         <position x="3430.8" y="3861.2" z="365.3" />
+         <position x="3428.8" y="3860.9" z="365.2" />
+         <position x="3426.9" y="3860.6" z="365.2" />
+         <position x="3424.9" y="3860.2" z="365.2" />
+         <position x="3422.9" y="3859.9" z="365.1" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="36" />
+            <direction value="right" />
+            <blocker_model value="static.prop.container" />
+            <crossing_angle value="11" />
+            <trigger_point x="3544.3" y="3879.7" yaw="189.3" z="366.9" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="18027" road_id="745" town="Town12">
+      <waypoints>
+         <position x="1654.5" y="4163.8" z="360.9" />
+         <position x="1652.5" y="4163.5" z="360.9" />
+         <position x="1650.5" y="4163.2" z="361.0" />
+         <position x="1648.6" y="4162.9" z="361.0" />
+         <position x="1646.6" y="4162.6" z="361.0" />
+         <position x="1644.6" y="4162.2" z="361.0" />
+         <position x="1642.6" y="4161.9" z="361.0" />
+         <position x="1640.7" y="4161.6" z="361.0" />
+         <position x="1638.7" y="4161.3" z="361.0" />
+         <position x="1636.7" y="4161.0" z="361.0" />
+         <position x="1634.7" y="4160.6" z="361.1" />
+         <position x="1632.8" y="4160.3" z="361.1" />
+         <position x="1630.8" y="4160.0" z="361.1" />
+         <position x="1628.8" y="4159.7" z="361.1" />
+         <position x="1626.8" y="4159.4" z="361.1" />
+         <position x="1624.9" y="4159.0" z="361.1" />
+         <position x="1622.9" y="4158.7" z="361.1" />
+         <position x="1620.9" y="4158.4" z="361.1" />
+         <position x="1618.9" y="4158.1" z="361.2" />
+         <position x="1617.0" y="4157.7" z="361.2" />
+         <position x="1615.0" y="4157.4" z="361.2" />
+         <position x="1613.0" y="4157.1" z="361.2" />
+         <position x="1611.1" y="4156.8" z="361.2" />
+         <position x="1609.1" y="4156.5" z="361.2" />
+         <position x="1607.1" y="4156.1" z="361.2" />
+         <position x="1605.1" y="4155.8" z="361.2" />
+         <position x="1603.2" y="4155.5" z="361.2" />
+         <position x="1601.2" y="4155.2" z="361.3" />
+         <position x="1599.2" y="4154.9" z="361.3" />
+         <position x="1597.2" y="4154.5" z="361.3" />
+         <position x="1595.3" y="4154.2" z="361.3" />
+         <position x="1593.3" y="4153.9" z="361.3" />
+         <position x="1591.3" y="4153.6" z="361.3" />
+         <position x="1589.3" y="4153.3" z="361.3" />
+         <position x="1587.4" y="4152.9" z="361.3" />
+         <position x="1585.4" y="4152.6" z="361.4" />
+         <position x="1583.4" y="4152.3" z="361.4" />
+         <position x="1581.4" y="4152.0" z="361.4" />
+         <position x="1579.5" y="4151.6" z="361.4" />
+         <position x="1577.5" y="4151.3" z="361.4" />
+         <position x="1575.5" y="4151.0" z="361.4" />
+         <position x="1573.5" y="4150.7" z="361.4" />
+         <position x="1571.6" y="4150.4" z="361.4" />
+         <position x="1569.6" y="4150.0" z="361.5" />
+         <position x="1567.6" y="4149.7" z="361.5" />
+         <position x="1565.6" y="4149.4" z="361.5" />
+         <position x="1563.7" y="4149.1" z="361.5" />
+         <position x="1561.7" y="4148.8" z="361.5" />
+         <position x="1559.7" y="4148.4" z="361.5" />
+         <position x="1557.8" y="4148.1" z="361.5" />
+         <position x="1555.8" y="4147.8" z="361.5" />
+         <position x="1553.8" y="4147.5" z="361.5" />
+         <position x="1551.8" y="4147.2" z="361.6" />
+         <position x="1549.9" y="4146.8" z="361.6" />
+         <position x="1547.9" y="4146.5" z="361.6" />
+         <position x="1545.9" y="4146.2" z="361.6" />
+         <position x="1543.9" y="4145.9" z="361.6" />
+         <position x="1542.0" y="4145.5" z="361.6" />
+         <position x="1540.0" y="4145.2" z="361.6" />
+         <position x="1538.0" y="4144.9" z="361.6" />
+         <position x="1536.0" y="4144.6" z="361.7" />
+         <position x="1534.1" y="4144.3" z="361.7" />
+         <position x="1532.1" y="4143.9" z="361.7" />
+         <position x="1530.1" y="4143.6" z="361.7" />
+         <position x="1528.1" y="4143.3" z="361.7" />
+         <position x="1526.2" y="4143.0" z="361.7" />
+         <position x="1524.2" y="4142.7" z="361.7" />
+         <position x="1522.2" y="4142.3" z="361.7" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="43" />
+            <direction value="right" />
+            <blocker_model value="static.prop.container" />
+            <crossing_angle value="8" />
+            <trigger_point x="1644.6" y="4162.2" yaw="189.2" z="361.0" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="18073" road_id="191" town="Town12">
+      <waypoints>
+         <position x="3673.4" y="4609.7" z="368.0" />
+         <position x="3671.4" y="4609.4" z="368.0" />
+         <position x="3669.4" y="4609.1" z="368.0" />
+         <position x="3667.4" y="4608.7" z="368.0" />
+         <position x="3665.5" y="4608.4" z="368.1" />
+         <position x="3663.5" y="4608.1" z="368.1" />
+         <position x="3661.5" y="4607.8" z="368.1" />
+         <position x="3659.6" y="4607.5" z="368.1" />
+         <position x="3657.6" y="4607.1" z="368.1" />
+         <position x="3655.6" y="4606.8" z="368.1" />
+         <position x="3653.6" y="4606.5" z="368.1" />
+         <position x="3651.7" y="4606.2" z="368.1" />
+         <position x="3649.7" y="4605.9" z="368.1" />
+         <position x="3647.7" y="4605.6" z="368.1" />
+         <position x="3645.7" y="4605.2" z="368.1" />
+         <position x="3643.8" y="4604.9" z="368.1" />
+         <position x="3641.8" y="4604.6" z="368.1" />
+         <position x="3639.8" y="4604.3" z="368.1" />
+         <position x="3637.8" y="4604.0" z="368.1" />
+         <position x="3635.9" y="4603.6" z="368.1" />
+         <position x="3633.9" y="4603.3" z="368.1" />
+         <position x="3631.9" y="4603.0" z="368.1" />
+         <position x="3629.9" y="4602.7" z="368.1" />
+         <position x="3628.0" y="4602.4" z="368.1" />
+         <position x="3626.0" y="4602.0" z="368.1" />
+         <position x="3624.0" y="4601.7" z="368.1" />
+         <position x="3622.0" y="4601.4" z="368.1" />
+         <position x="3620.1" y="4601.1" z="368.1" />
+         <position x="3618.1" y="4600.8" z="368.1" />
+         <position x="3616.1" y="4600.4" z="368.1" />
+         <position x="3614.1" y="4600.1" z="368.1" />
+         <position x="3612.2" y="4599.8" z="368.1" />
+         <position x="3610.2" y="4599.5" z="368.1" />
+         <position x="3608.2" y="4599.2" z="368.1" />
+         <position x="3606.2" y="4598.9" z="368.1" />
+         <position x="3604.3" y="4598.5" z="368.1" />
+         <position x="3602.3" y="4598.2" z="368.1" />
+         <position x="3600.3" y="4597.9" z="368.1" />
+         <position x="3598.3" y="4597.6" z="368.1" />
+         <position x="3596.4" y="4597.3" z="368.1" />
+         <position x="3594.4" y="4596.9" z="368.1" />
+         <position x="3592.4" y="4596.6" z="368.1" />
+         <position x="3590.4" y="4596.3" z="368.1" />
+         <position x="3588.5" y="4596.0" z="368.1" />
+         <position x="3586.5" y="4595.7" z="368.1" />
+         <position x="3584.5" y="4595.3" z="368.1" />
+         <position x="3582.6" y="4595.0" z="368.1" />
+         <position x="3580.6" y="4594.7" z="368.1" />
+         <position x="3578.6" y="4594.4" z="368.1" />
+         <position x="3576.6" y="4594.1" z="368.1" />
+         <position x="3574.7" y="4593.7" z="368.1" />
+         <position x="3572.7" y="4593.4" z="368.1" />
+         <position x="3570.7" y="4593.1" z="368.1" />
+         <position x="3568.7" y="4592.8" z="368.1" />
+         <position x="3566.8" y="4592.5" z="368.1" />
+         <position x="3564.8" y="4592.1" z="368.1" />
+         <position x="3562.8" y="4591.8" z="368.1" />
+         <position x="3560.8" y="4591.5" z="368.0" />
+         <position x="3558.9" y="4591.2" z="368.0" />
+         <position x="3556.9" y="4590.9" z="368.0" />
+         <position x="3554.9" y="4590.6" z="368.0" />
+         <position x="3552.9" y="4590.2" z="368.0" />
+         <position x="3551.0" y="4589.9" z="368.0" />
+         <position x="3549.0" y="4589.6" z="368.0" />
+         <position x="3547.0" y="4589.3" z="368.0" />
+         <position x="3545.0" y="4589.0" z="368.0" />
+         <position x="3543.1" y="4588.6" z="368.0" />
+         <position x="3541.1" y="4588.3" z="368.0" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="39" />
+            <direction value="right" />
+            <blocker_model value="static.prop.busstoplb" />
+            <crossing_angle value="9" />
+            <trigger_point x="3660.5" y="4607.6" yaw="189.2" z="368.1" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="18160" road_id="50" town="Town12">
+      <waypoints>
+         <position x="1751.9" y="5854.3" z="367.2" />
+         <position x="1751.9" y="5856.3" z="367.2" />
+         <position x="1751.9" y="5858.3" z="367.2" />
+         <position x="1751.9" y="5860.3" z="367.2" />
+         <position x="1751.9" y="5862.3" z="367.2" />
+         <position x="1751.9" y="5864.3" z="367.2" />
+         <position x="1751.9" y="5866.3" z="367.2" />
+         <position x="1751.9" y="5868.3" z="367.2" />
+         <position x="1751.9" y="5870.3" z="367.2" />
+         <position x="1751.9" y="5872.3" z="367.2" />
+         <position x="1751.9" y="5874.3" z="367.2" />
+         <position x="1751.9" y="5876.3" z="367.2" />
+         <position x="1751.9" y="5878.3" z="367.2" />
+         <position x="1751.9" y="5880.3" z="367.2" />
+         <position x="1751.9" y="5882.3" z="367.2" />
+         <position x="1751.9" y="5884.3" z="367.2" />
+         <position x="1751.9" y="5886.3" z="367.1" />
+         <position x="1751.9" y="5888.3" z="367.1" />
+         <position x="1751.9" y="5890.3" z="367.1" />
+         <position x="1751.9" y="5892.3" z="367.1" />
+         <position x="1751.9" y="5894.3" z="367.1" />
+         <position x="1751.9" y="5896.3" z="367.1" />
+         <position x="1751.9" y="5898.3" z="367.1" />
+         <position x="1751.9" y="5900.3" z="367.1" />
+         <position x="1751.9" y="5902.3" z="367.1" />
+         <position x="1751.9" y="5904.3" z="367.1" />
+         <position x="1751.9" y="5906.3" z="367.1" />
+         <position x="1751.9" y="5908.3" z="367.1" />
+         <position x="1751.9" y="5910.3" z="367.1" />
+         <position x="1751.9" y="5912.3" z="367.1" />
+         <position x="1752.0" y="5914.3" z="367.0" />
+         <position x="1752.0" y="5916.3" z="367.0" />
+         <position x="1752.0" y="5918.3" z="367.0" />
+         <position x="1752.0" y="5920.3" z="367.0" />
+         <position x="1752.0" y="5922.3" z="367.0" />
+         <position x="1752.0" y="5924.3" z="367.0" />
+         <position x="1752.0" y="5926.3" z="367.0" />
+         <position x="1752.0" y="5928.3" z="367.0" />
+         <position x="1752.0" y="5930.3" z="367.0" />
+         <position x="1752.0" y="5932.3" z="367.0" />
+         <position x="1752.0" y="5934.3" z="367.0" />
+         <position x="1752.0" y="5936.3" z="367.0" />
+         <position x="1752.0" y="5938.3" z="367.0" />
+         <position x="1752.0" y="5940.3" z="367.0" />
+         <position x="1752.0" y="5942.3" z="367.0" />
+         <position x="1752.0" y="5944.3" z="367.0" />
+         <position x="1752.0" y="5946.3" z="367.0" />
+         <position x="1752.0" y="5948.3" z="366.9" />
+         <position x="1752.0" y="5950.3" z="366.9" />
+         <position x="1752.0" y="5952.3" z="366.9" />
+         <position x="1752.0" y="5954.3" z="366.9" />
+         <position x="1752.0" y="5956.3" z="366.9" />
+         <position x="1752.0" y="5958.3" z="366.9" />
+         <position x="1752.0" y="5960.3" z="366.9" />
+         <position x="1752.0" y="5962.3" z="366.9" />
+         <position x="1752.0" y="5964.3" z="366.9" />
+         <position x="1752.0" y="5966.3" z="366.9" />
+         <position x="1752.0" y="5968.3" z="366.9" />
+         <position x="1752.0" y="5970.3" z="366.9" />
+         <position x="1752.0" y="5972.3" z="366.9" />
+         <position x="1752.0" y="5974.3" z="366.9" />
+         <position x="1752.0" y="5976.3" z="366.9" />
+         <position x="1752.0" y="5978.3" z="366.9" />
+         <position x="1752.0" y="5980.3" z="366.9" />
+         <position x="1752.0" y="5982.3" z="366.9" />
+         <position x="1752.0" y="5984.3" z="366.9" />
+         <position x="1752.0" y="5986.3" z="366.9" />
+         <position x="1752.0" y="5988.3" z="366.9" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="34" />
+            <direction value="right" />
+            <blocker_model value="static.prop.foodcart" />
+            <crossing_angle value="4" />
+            <trigger_point x="1751.9" y="5866.3" yaw="89.9" z="367.2" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="80.0" precipitation="60.0" precipitation_deposits="60.0" wetness="80.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+         <weather route_percentage="100" cloudiness="80.0" precipitation="60.0" precipitation_deposits="60.0" wetness="80.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+      </weathers>
+   </route>
+   <route id="18174" road_id="716" town="Town12">
+      <waypoints>
+         <position x="950.7" y="5286.5" z="371.6" />
+         <position x="948.7" y="5286.5" z="371.6" />
+         <position x="946.7" y="5286.6" z="371.6" />
+         <position x="944.7" y="5286.6" z="371.6" />
+         <position x="942.7" y="5286.6" z="371.6" />
+         <position x="940.7" y="5286.6" z="371.6" />
+         <position x="938.7" y="5286.6" z="371.6" />
+         <position x="936.7" y="5286.6" z="371.6" />
+         <position x="934.7" y="5286.6" z="371.6" />
+         <position x="932.7" y="5286.7" z="371.6" />
+         <position x="930.7" y="5286.7" z="371.6" />
+         <position x="928.7" y="5286.7" z="371.6" />
+         <position x="926.7" y="5286.7" z="371.6" />
+         <position x="924.7" y="5286.7" z="371.6" />
+         <position x="922.7" y="5286.7" z="371.6" />
+         <position x="920.7" y="5286.7" z="371.6" />
+         <position x="918.7" y="5286.8" z="371.6" />
+         <position x="916.7" y="5286.8" z="371.6" />
+         <position x="914.7" y="5286.8" z="371.6" />
+         <position x="912.7" y="5286.8" z="371.6" />
+         <position x="910.7" y="5286.8" z="371.6" />
+         <position x="908.7" y="5286.8" z="371.6" />
+         <position x="906.7" y="5286.8" z="371.6" />
+         <position x="904.7" y="5286.9" z="371.6" />
+         <position x="902.7" y="5286.9" z="371.6" />
+         <position x="900.7" y="5286.9" z="371.6" />
+         <position x="898.7" y="5286.9" z="371.6" />
+         <position x="896.7" y="5286.9" z="371.6" />
+         <position x="894.7" y="5286.9" z="371.6" />
+         <position x="892.7" y="5286.9" z="371.6" />
+         <position x="890.7" y="5287.0" z="371.6" />
+         <position x="888.7" y="5287.0" z="371.6" />
+         <position x="886.7" y="5287.0" z="371.6" />
+         <position x="884.7" y="5287.0" z="371.6" />
+         <position x="882.7" y="5287.0" z="371.6" />
+         <position x="880.7" y="5287.0" z="371.6" />
+         <position x="878.7" y="5287.0" z="371.6" />
+         <position x="876.7" y="5287.1" z="371.6" />
+         <position x="874.7" y="5287.1" z="371.6" />
+         <position x="872.7" y="5287.1" z="371.6" />
+         <position x="870.7" y="5287.1" z="371.6" />
+         <position x="868.7" y="5287.1" z="371.6" />
+         <position x="866.7" y="5287.1" z="371.6" />
+         <position x="864.7" y="5287.1" z="371.6" />
+         <position x="862.7" y="5287.2" z="371.6" />
+         <position x="860.7" y="5287.2" z="371.6" />
+         <position x="858.7" y="5287.2" z="371.6" />
+         <position x="856.7" y="5287.2" z="371.6" />
+         <position x="854.7" y="5287.2" z="371.6" />
+         <position x="852.7" y="5287.2" z="371.6" />
+         <position x="850.7" y="5287.2" z="371.6" />
+         <position x="848.7" y="5287.2" z="371.6" />
+         <position x="846.7" y="5287.3" z="371.6" />
+         <position x="844.7" y="5287.3" z="371.6" />
+         <position x="842.7" y="5287.3" z="371.6" />
+         <position x="840.7" y="5287.3" z="371.6" />
+         <position x="838.7" y="5287.3" z="371.6" />
+         <position x="836.7" y="5287.3" z="371.6" />
+         <position x="834.7" y="5287.3" z="371.6" />
+         <position x="832.7" y="5287.4" z="371.6" />
+         <position x="830.7" y="5287.4" z="371.6" />
+         <position x="828.7" y="5287.4" z="371.6" />
+         <position x="826.7" y="5287.4" z="371.6" />
+         <position x="824.7" y="5287.4" z="371.6" />
+         <position x="822.7" y="5287.4" z="371.6" />
+         <position x="820.7" y="5287.4" z="371.6" />
+         <position x="818.7" y="5287.5" z="371.6" />
+         <position x="816.7" y="5287.5" z="371.6" />
+      </waypoints>
+      <scenarios>
+         <scenario name="DynamicObjectCrossing_1" type="DynamicObjectCrossing">
+            <distance value="40" />
+            <direction value="right" />
+            <blocker_model value="static.prop.container" />
+            <crossing_angle value="12" />
+            <trigger_point x="937.7" y="5286.6" yaw="179.6" z="371.6" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="11658" road_id="967" town="Town12">
+      <waypoints>
+         <position x="1029.7" y="4451.8" z="366.3" />
+         <position x="1030.0" y="4449.8" z="366.3" />
+         <position x="1030.4" y="4447.9" z="366.3" />
+         <position x="1030.7" y="4445.9" z="366.3" />
+         <position x="1031.0" y="4443.9" z="366.3" />
+         <position x="1031.4" y="4441.9" z="366.3" />
+         <position x="1031.7" y="4440.0" z="366.2" />
+         <position x="1032.0" y="4438.0" z="366.2" />
+         <position x="1032.3" y="4436.0" z="366.2" />
+         <position x="1032.7" y="4434.0" z="366.2" />
+         <position x="1033.0" y="4432.1" z="366.2" />
+         <position x="1033.3" y="4430.1" z="366.1" />
+         <position x="1018.9" y="4413.0" z="366.1" />
+         <position x="1016.9" y="4412.6" z="366.1" />
+         <position x="1014.9" y="4412.3" z="366.1" />
+         <position x="1013.0" y="4412.0" z="366.1" />
+         <position x="1011.0" y="4411.7" z="366.1" />
+         <position x="1009.0" y="4411.3" z="366.1" />
+         <position x="1007.1" y="4411.0" z="366.1" />
+         <position x="1005.1" y="4410.7" z="366.1" />
+         <position x="1003.1" y="4410.4" z="366.1" />
+         <position x="1001.1" y="4410.0" z="366.1" />
+         <position x="999.2" y="4409.7" z="366.1" />
+         <position x="997.2" y="4409.4" z="366.2" />
+         <position x="995.2" y="4409.1" z="366.2" />
+         <position x="993.2" y="4408.7" z="366.2" />
+      </waypoints>
+      <scenarios>
+         <scenario name="EnterActorFlow_1" type="EnterActorFlow">
+            <trigger_point x="1030.5" y="4446.9" yaw="279.5" z="366.3" />
+            <start_actor_flow x="1055.5" y="4419.0" z="366.0" />
+            <end_actor_flow x="1008.1" y="4411.2" z="366.1" />
+            <flow_speed value="19" />
+            <source_dist_interval from="17" to="37" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="100.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="100.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="100.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="100.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="27392" road_id="200" town="Town11">
+      <waypoints>
+         <position x="6520.1" y="-1344.4" z="51.4" />
+         <position x="6521.9" y="-1343.5" z="51.4" />
+         <position x="6523.7" y="-1342.7" z="51.4" />
+         <position x="6525.5" y="-1341.8" z="51.4" />
+         <position x="6527.3" y="-1340.9" z="51.4" />
+         <position x="6529.0" y="-1340.0" z="51.4" />
+         <position x="6530.8" y="-1339.1" z="51.4" />
+         <position x="6532.6" y="-1338.2" z="51.4" />
+         <position x="6534.4" y="-1337.3" z="51.4" />
+         <position x="6536.1" y="-1336.4" z="51.4" />
+         <position x="6537.9" y="-1335.5" z="51.4" />
+         <position x="6539.7" y="-1334.5" z="51.4" />
+         <position x="6541.5" y="-1333.6" z="51.4" />
+         <position x="6546.3" y="-1315.9" z="50.8" />
+         <position x="6545.3" y="-1314.2" z="50.7" />
+         <position x="6544.3" y="-1312.4" z="50.6" />
+         <position x="6543.4" y="-1310.7" z="50.5" />
+         <position x="6542.4" y="-1308.9" z="50.5" />
+         <position x="6541.5" y="-1307.2" z="50.4" />
+         <position x="6540.5" y="-1305.4" z="50.3" />
+         <position x="6539.5" y="-1303.6" z="50.2" />
+         <position x="6538.6" y="-1301.9" z="50.2" />
+         <position x="6537.6" y="-1300.1" z="50.1" />
+         <position x="6536.7" y="-1298.4" z="50.0" />
+         <position x="6535.7" y="-1296.6" z="50.0" />
+         <position x="6534.8" y="-1294.9" z="49.9" />
+         <position x="6533.8" y="-1293.1" z="49.9" />
+      </waypoints>
+      <scenarios>
+         <scenario name="EnterActorFlow_1" type="EnterActorFlow">
+            <trigger_point x="6524.6" y="-1342.2" yaw="26.1" z="51.4" />
+            <start_actor_flow x="6574.1" y="-1321.8" z="51.8" />
+            <end_actor_flow x="6541.8" y="-1307.7" z="50.4" />
+            <flow_speed value="15" />
+            <source_dist_interval from="29" to="31" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="20.0" precipitation="30.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="30.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="20.0" precipitation="30.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="30.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="3816" road_id="1165" town="Town13">
+      <waypoints>
+         <position x="-3395.7" y="5900.8" z="166.1" />
+         <position x="-3397.7" y="5900.8" z="166.1" />
+         <position x="-3399.7" y="5900.8" z="166.1" />
+         <position x="-3401.7" y="5900.7" z="166.1" />
+         <position x="-3403.7" y="5900.7" z="166.2" />
+         <position x="-3405.7" y="5900.7" z="166.2" />
+         <position x="-3407.7" y="5900.7" z="166.2" />
+         <position x="-3409.7" y="5900.7" z="166.2" />
+         <position x="-3411.7" y="5900.6" z="166.3" />
+         <position x="-3413.7" y="5900.6" z="166.3" />
+         <position x="-3415.7" y="5900.6" z="166.3" />
+         <position x="-3517.5" y="5899.6" z="167.7" />
+         <position x="-3519.5" y="5899.5" z="167.7" />
+         <position x="-3521.5" y="5899.5" z="167.7" />
+         <position x="-3523.5" y="5899.5" z="167.7" />
+         <position x="-3525.5" y="5899.5" z="167.8" />
+         <position x="-3527.5" y="5899.5" z="167.8" />
+         <position x="-3529.5" y="5899.4" z="167.8" />
+         <position x="-3531.5" y="5899.4" z="167.9" />
+         <position x="-3533.5" y="5899.4" z="167.9" />
+         <position x="-3535.5" y="5899.4" z="167.9" />
+         <position x="-3537.5" y="5899.4" z="167.9" />
+         <position x="-3539.5" y="5899.3" z="168.0" />
+         <position x="-3541.5" y="5899.3" z="168.0" />
+         <position x="-3543.5" y="5899.3" z="168.0" />
+         <position x="-3545.5" y="5899.3" z="168.1" />
+      </waypoints>
+      <scenarios>
+         <scenario name="HighwayCutIn_1" type="HighwayCutIn">
+            <trigger_point x="-3396.7" y="5900.8" yaw="-179.4" z="166.1" />
+            <other_actor_location x="-3421.6" y="5911.6" z="166.5" />
+            <end_location x="-3527.5" y="5899.5" z="167.8" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="60.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="60.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+      </weathers>
+   </route>
+   <route id="23697" road_id="798" town="Town12">
+      <waypoints>
+         <position x="-2517.3" y="4399.7" z="366.9" />
+         <position x="-2517.3" y="4397.7" z="366.9" />
+         <position x="-2517.2" y="4395.7" z="366.9" />
+         <position x="-2517.2" y="4393.7" z="366.9" />
+         <position x="-2517.2" y="4391.7" z="366.8" />
+         <position x="-2517.1" y="4389.7" z="366.8" />
+         <position x="-2517.1" y="4387.7" z="366.8" />
+         <position x="-2517.0" y="4385.8" z="366.8" />
+         <position x="-2516.9" y="4383.8" z="366.7" />
+         <position x="-2516.9" y="4381.8" z="366.7" />
+         <position x="-2516.8" y="4379.8" z="366.7" />
+         <position x="-2516.7" y="4377.8" z="366.7" />
+         <position x="-2512.4" y="4308.9" z="365.9" />
+         <position x="-2512.2" y="4306.9" z="365.9" />
+         <position x="-2512.0" y="4304.9" z="365.8" />
+         <position x="-2511.8" y="4302.9" z="365.8" />
+         <position x="-2511.6" y="4300.9" z="365.8" />
+         <position x="-2511.4" y="4298.9" z="365.8" />
+         <position x="-2511.2" y="4296.9" z="365.7" />
+         <position x="-2511.0" y="4295.0" z="365.7" />
+         <position x="-2510.8" y="4293.0" z="365.7" />
+         <position x="-2510.6" y="4291.0" z="365.7" />
+         <position x="-2510.4" y="4289.0" z="365.6" />
+         <position x="-2510.2" y="4287.0" z="365.6" />
+         <position x="-2509.9" y="4285.0" z="365.6" />
+         <position x="-2509.7" y="4283.0" z="365.6" />
+      </waypoints>
+      <scenarios>
+         <scenario name="HighwayCutIn_1" type="HighwayCutIn">
+            <trigger_point x="-2517.2" y="4395.7" yaw="-88.8" z="366.9" />
+            <other_actor_location x="-2529.8" y="4372.4" z="366.5" />
+            <end_location x="-2511.4" y="4298.9" z="365.8" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="6673" road_id="564" town="Town12">
+      <waypoints>
+         <position x="3065.0" y="5644.9" z="369.1" />
+         <position x="3064.7" y="5646.8" z="369.1" />
+         <position x="3064.4" y="5648.8" z="369.1" />
+         <position x="3064.1" y="5650.8" z="369.1" />
+         <position x="3063.8" y="5652.8" z="369.1" />
+         <position x="3063.5" y="5654.7" z="369.1" />
+         <position x="3063.1" y="5656.7" z="369.1" />
+         <position x="3062.8" y="5658.7" z="369.1" />
+         <position x="3062.5" y="5660.7" z="369.1" />
+         <position x="3062.2" y="5662.6" z="369.1" />
+         <position x="3061.9" y="5664.6" z="369.1" />
+         <position x="3061.5" y="5666.6" z="369.1" />
+         <position x="3061.2" y="5668.6" z="369.2" />
+         <position x="3072.5" y="5689.3" z="369.2" />
+         <position x="3074.5" y="5689.6" z="369.1" />
+         <position x="3076.5" y="5690.0" z="369.1" />
+         <position x="3078.5" y="5690.3" z="369.1" />
+         <position x="3080.4" y="5690.6" z="369.1" />
+         <position x="3082.4" y="5690.9" z="369.1" />
+         <position x="3084.4" y="5691.3" z="369.1" />
+         <position x="3086.4" y="5691.6" z="369.1" />
+         <position x="3088.3" y="5691.9" z="369.1" />
+         <position x="3090.3" y="5692.2" z="369.1" />
+         <position x="3092.3" y="5692.5" z="369.1" />
+         <position x="3094.3" y="5692.9" z="369.1" />
+         <position x="3096.2" y="5693.2" z="369.1" />
+         <position x="3098.2" y="5693.5" z="369.1" />
+      </waypoints>
+      <scenarios>
+         <scenario name="OppositeVehicleRunningRedLight_1" type="OppositeVehicleRunningRedLight">
+            <trigger_point x="3064.1" y="5650.8" yaw="99.2" z="369.1" />
+            <direction value="opposite" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+         <weather route_percentage="100" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+      </weathers>
+   </route>
+   <route id="9102" road_id="394" town="Town12">
+      <waypoints>
+         <position x="2616.1" y="1599.4" z="349.0" />
+         <position x="2618.1" y="1599.4" z="349.0" />
+         <position x="2620.1" y="1599.4" z="348.9" />
+         <position x="2622.1" y="1599.4" z="348.8" />
+         <position x="2624.1" y="1599.4" z="348.7" />
+         <position x="2626.1" y="1599.4" z="348.7" />
+         <position x="2628.1" y="1599.4" z="348.6" />
+         <position x="2630.1" y="1599.4" z="348.5" />
+         <position x="2632.1" y="1599.4" z="348.4" />
+         <position x="2634.1" y="1599.4" z="348.4" />
+         <position x="2636.1" y="1599.4" z="348.3" />
+         <position x="2638.1" y="1599.4" z="348.2" />
+         <position x="2654.7" y="1582.7" z="348.1" />
+         <position x="2654.7" y="1580.7" z="348.2" />
+         <position x="2654.7" y="1578.7" z="348.3" />
+         <position x="2654.7" y="1576.7" z="348.4" />
+         <position x="2654.7" y="1574.7" z="348.4" />
+         <position x="2654.7" y="1572.7" z="348.5" />
+         <position x="2654.7" y="1570.7" z="348.6" />
+         <position x="2654.7" y="1568.7" z="348.7" />
+         <position x="2654.7" y="1566.7" z="348.7" />
+         <position x="2654.7" y="1564.7" z="348.8" />
+         <position x="2654.7" y="1562.7" z="348.9" />
+         <position x="2654.7" y="1560.7" z="349.0" />
+         <position x="2654.7" y="1558.7" z="349.1" />
+         <position x="2654.7" y="1556.7" z="349.1" />
+         <position x="2654.7" y="1554.7" z="349.2" />
+      </waypoints>
+      <scenarios>
+         <scenario name="OppositeVehicleTakingPriority_1" type="OppositeVehicleTakingPriority">
+            <trigger_point x="2622.1" y="1599.4" yaw="359.9" z="348.8" />
+            <direction value="right" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+      </weathers>
+   </route>
+   <route id="9196" road_id="736" town="Town12">
+      <waypoints>
+         <position x="499.8" y="4511.0" z="370.2" />
+         <position x="497.8" y="4511.0" z="370.2" />
+         <position x="495.8" y="4511.0" z="370.2" />
+         <position x="493.8" y="4511.0" z="370.2" />
+         <position x="491.8" y="4511.0" z="370.2" />
+         <position x="489.8" y="4511.0" z="370.2" />
+         <position x="487.8" y="4511.0" z="370.2" />
+         <position x="485.8" y="4511.1" z="370.2" />
+         <position x="483.8" y="4511.1" z="370.2" />
+         <position x="481.8" y="4511.1" z="370.2" />
+         <position x="479.8" y="4511.1" z="370.3" />
+         <position x="463.2" y="4525.3" z="370.3" />
+         <position x="463.2" y="4527.3" z="370.3" />
+         <position x="463.2" y="4529.3" z="370.3" />
+         <position x="463.2" y="4531.3" z="370.3" />
+         <position x="463.2" y="4533.3" z="370.3" />
+         <position x="463.2" y="4535.3" z="370.3" />
+         <position x="463.2" y="4537.3" z="370.3" />
+         <position x="463.3" y="4539.3" z="370.3" />
+         <position x="463.3" y="4541.3" z="370.3" />
+         <position x="463.3" y="4543.3" z="370.3" />
+         <position x="463.3" y="4545.3" z="370.3" />
+         <position x="463.3" y="4547.3" z="370.3" />
+         <position x="463.3" y="4549.3" z="370.3" />
+         <position x="463.3" y="4551.3" z="370.3" />
+         <position x="463.3" y="4553.3" z="370.3" />
+      </waypoints>
+      <scenarios>
+         <scenario name="OppositeVehicleTakingPriority_1" type="OppositeVehicleTakingPriority">
+            <trigger_point x="496.8" y="4511.0" yaw="179.9" z="370.2" />
+            <direction value="right" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="9218" road_id="845" town="Town12">
+      <waypoints>
+         <position x="3601.2" y="2446.4" z="362.5" />
+         <position x="3601.2" y="2444.4" z="362.5" />
+         <position x="3601.2" y="2442.4" z="362.4" />
+         <position x="3601.2" y="2440.4" z="362.4" />
+         <position x="3601.2" y="2438.4" z="362.3" />
+         <position x="3601.2" y="2436.4" z="362.2" />
+         <position x="3601.2" y="2434.4" z="362.2" />
+         <position x="3601.2" y="2432.4" z="362.1" />
+         <position x="3601.2" y="2430.4" z="362.1" />
+         <position x="3601.2" y="2428.4" z="362.0" />
+         <position x="3601.2" y="2426.4" z="362.0" />
+         <position x="3601.2" y="2424.4" z="361.9" />
+         <position x="3601.2" y="2422.4" z="361.9" />
+         <position x="3584.5" y="2405.8" z="361.4" />
+         <position x="3582.5" y="2405.8" z="361.4" />
+         <position x="3580.5" y="2405.8" z="361.4" />
+         <position x="3578.5" y="2405.8" z="361.4" />
+         <position x="3576.5" y="2405.8" z="361.4" />
+         <position x="3574.5" y="2405.8" z="361.4" />
+         <position x="3572.5" y="2405.8" z="361.4" />
+         <position x="3570.5" y="2405.8" z="361.4" />
+         <position x="3568.5" y="2405.8" z="361.4" />
+         <position x="3566.5" y="2405.8" z="361.4" />
+         <position x="3564.5" y="2405.8" z="361.4" />
+         <position x="3562.5" y="2405.8" z="361.4" />
+         <position x="3560.5" y="2405.9" z="361.4" />
+         <position x="3558.5" y="2405.9" z="361.3" />
+         <position x="3556.5" y="2405.9" z="361.3" />
+      </waypoints>
+      <scenarios>
+         <scenario name="OppositeVehicleTakingPriority_1" type="OppositeVehicleTakingPriority">
+            <trigger_point x="3601.2" y="2437.4" yaw="-89.9" z="362.3" />
+            <direction value="right" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="9395" road_id="731" town="Town12">
+      <waypoints>
+         <position x="-554.3" y="5984.0" z="366.0" />
+         <position x="-555.7" y="5982.6" z="366.1" />
+         <position x="-557.1" y="5981.2" z="366.1" />
+         <position x="-558.6" y="5979.8" z="366.2" />
+         <position x="-560.0" y="5978.4" z="366.3" />
+         <position x="-561.4" y="5977.0" z="366.4" />
+         <position x="-562.9" y="5975.6" z="366.4" />
+         <position x="-564.3" y="5974.2" z="366.5" />
+         <position x="-565.7" y="5972.8" z="366.6" />
+         <position x="-567.1" y="5971.4" z="366.6" />
+         <position x="-568.6" y="5970.0" z="366.7" />
+         <position x="-570.0" y="5968.6" z="366.8" />
+         <position x="-590.3" y="5968.7" z="367.0" />
+         <position x="-591.7" y="5970.1" z="367.0" />
+         <position x="-593.1" y="5971.5" z="367.0" />
+         <position x="-594.5" y="5972.9" z="366.9" />
+         <position x="-595.9" y="5974.4" z="366.9" />
+         <position x="-597.3" y="5975.8" z="366.9" />
+         <position x="-598.7" y="5977.2" z="366.9" />
+         <position x="-600.1" y="5978.7" z="366.9" />
+         <position x="-601.5" y="5980.1" z="366.8" />
+         <position x="-602.9" y="5981.6" z="366.8" />
+         <position x="-604.2" y="5983.1" z="366.8" />
+         <position x="-605.6" y="5984.5" z="366.8" />
+         <position x="-606.9" y="5986.0" z="366.7" />
+         <position x="-608.3" y="5987.5" z="366.7" />
+         <position x="-609.6" y="5989.0" z="366.7" />
+         <position x="-611.0" y="5990.5" z="366.7" />
+      </waypoints>
+      <scenarios>
+         <scenario name="OppositeVehicleTakingPriority_1" type="OppositeVehicleTakingPriority">
+            <trigger_point x="-557.1" y="5981.2" yaw="224.4" z="366.1" />
+            <direction value="right" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+         <weather route_percentage="100" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+      </weathers>
+   </route>
+   <route id="24519" road_id="20" town="Town05">
+      <waypoints>
+         <position x="151.6" y="36.3" z="0.0" />
+         <position x="151.6" y="38.3" z="0.0" />
+         <position x="151.6" y="40.3" z="0.0" />
+         <position x="151.6" y="42.3" z="0.0" />
+         <position x="151.6" y="44.3" z="0.0" />
+         <position x="151.6" y="46.3" z="0.0" />
+         <position x="151.6" y="48.3" z="0.0" />
+         <position x="151.6" y="50.3" z="0.0" />
+         <position x="151.6" y="52.3" z="0.0" />
+         <position x="151.6" y="54.3" z="0.0" />
+         <position x="151.6" y="56.3" z="0.0" />
+         <position x="151.6" y="58.3" z="0.0" />
+         <position x="151.6" y="60.3" z="0.0" />
+         <position x="151.6" y="62.3" z="0.0" />
+         <position x="151.6" y="64.3" z="0.0" />
+         <position x="151.6" y="66.3" z="0.0" />
+         <position x="151.6" y="68.3" z="0.0" />
+         <position x="151.6" y="70.3" z="0.0" />
+         <position x="151.6" y="72.3" z="0.0" />
+         <position x="151.6" y="74.3" z="0.0" />
+         <position x="151.6" y="76.3" z="0.0" />
+         <position x="151.6" y="78.3" z="0.0" />
+         <position x="151.6" y="80.3" z="0.0" />
+         <position x="151.6" y="82.3" z="0.0" />
+         <position x="151.6" y="84.3" z="0.0" />
+         <position x="151.6" y="86.3" z="0.0" />
+         <position x="151.6" y="88.2" z="0.0" />
+         <position x="151.5" y="90.1" z="0.0" />
+         <position x="151.3" y="92.0" z="0.0" />
+         <position x="151.1" y="94.0" z="0.0" />
+         <position x="150.8" y="95.9" z="0.0" />
+         <position x="150.4" y="97.7" z="0.0" />
+         <position x="149.9" y="99.6" z="0.0" />
+         <position x="149.3" y="101.5" z="0.0" />
+         <position x="148.7" y="103.3" z="0.0" />
+         <position x="148.0" y="105.1" z="0.0" />
+         <position x="147.2" y="106.9" z="0.0" />
+         <position x="146.4" y="108.6" z="0.0" />
+         <position x="145.5" y="110.3" z="0.0" />
+         <position x="144.5" y="112.0" z="0.0" />
+         <position x="143.5" y="113.6" z="0.0" />
+         <position x="142.4" y="115.2" z="0.0" />
+         <position x="141.2" y="116.7" z="0.0" />
+         <position x="140.0" y="118.2" z="0.0" />
+         <position x="138.7" y="119.6" z="0.0" />
+         <position x="137.3" y="121.0" z="0.0" />
+         <position x="135.9" y="122.3" z="0.0" />
+         <position x="134.5" y="123.6" z="0.0" />
+         <position x="133.0" y="124.8" z="0.0" />
+         <position x="131.4" y="125.9" z="0.0" />
+         <position x="129.8" y="127.0" z="0.0" />
+         <position x="128.2" y="128.0" z="0.0" />
+         <position x="126.5" y="129.0" z="0.0" />
+         <position x="124.8" y="129.9" z="0.0" />
+         <position x="123.0" y="130.7" z="0.0" />
+         <position x="121.2" y="131.4" z="0.0" />
+         <position x="119.4" y="132.2" z="0.0" />
+         <position x="117.5" y="132.9" z="0.0" />
+         <position x="115.7" y="133.6" z="0.0" />
+         <position x="113.8" y="134.3" z="0.0" />
+         <position x="112.0" y="134.9" z="0.0" />
+         <position x="110.1" y="135.6" z="0.0" />
+         <position x="108.2" y="136.2" z="0.0" />
+         <position x="106.3" y="136.8" z="0.0" />
+         <position x="104.4" y="137.3" z="0.0" />
+         <position x="102.5" y="137.8" z="0.0" />
+         <position x="100.6" y="138.3" z="0.0" />
+         <position x="98.7" y="138.8" z="0.0" />
+      </waypoints>
+      <scenarios>
+         <scenario name="ParkingCrossingPedestrian_1" type="ParkingCrossingPedestrian">
+            <distance value="45" />
+            <direction value="right" />
+            <crossing_angle value="0" />
+            <trigger_point x="151.6" y="46.3" yaw="89.9" z="0.0" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+      </weathers>
+   </route>
+   <route id="24693" road_id="99" town="Town15">
+      <waypoints>
+         <position x="427.4" y="195.0" z="117.2" />
+         <position x="428.9" y="196.3" z="117.2" />
+         <position x="430.4" y="197.6" z="117.2" />
+         <position x="432.0" y="198.9" z="117.3" />
+         <position x="433.5" y="200.2" z="117.3" />
+         <position x="435.0" y="201.5" z="117.3" />
+         <position x="436.6" y="202.7" z="117.4" />
+         <position x="438.1" y="204.0" z="117.4" />
+         <position x="439.6" y="205.3" z="117.4" />
+         <position x="441.2" y="206.6" z="117.4" />
+         <position x="442.7" y="207.9" z="117.4" />
+         <position x="444.2" y="209.2" z="117.5" />
+         <position x="445.8" y="210.4" z="117.5" />
+         <position x="447.3" y="211.7" z="117.5" />
+         <position x="448.8" y="213.0" z="117.5" />
+         <position x="450.3" y="214.3" z="117.6" />
+         <position x="451.9" y="215.6" z="117.6" />
+         <position x="453.4" y="216.9" z="117.6" />
+         <position x="454.9" y="218.2" z="117.6" />
+         <position x="456.5" y="219.4" z="117.7" />
+         <position x="458.0" y="220.7" z="117.7" />
+         <position x="459.5" y="222.0" z="117.7" />
+         <position x="461.1" y="223.3" z="117.8" />
+         <position x="462.6" y="224.6" z="117.8" />
+         <position x="464.1" y="225.9" z="117.8" />
+         <position x="465.7" y="227.1" z="117.9" />
+         <position x="467.2" y="228.4" z="117.9" />
+         <position x="468.7" y="229.7" z="117.9" />
+         <position x="470.3" y="231.0" z="118.0" />
+         <position x="471.8" y="232.3" z="118.0" />
+         <position x="473.3" y="233.6" z="118.0" />
+         <position x="474.9" y="234.8" z="118.1" />
+         <position x="476.4" y="236.1" z="118.1" />
+         <position x="477.9" y="237.4" z="118.2" />
+         <position x="479.5" y="238.7" z="118.2" />
+         <position x="481.0" y="240.0" z="118.2" />
+         <position x="482.5" y="241.3" z="118.3" />
+         <position x="484.1" y="242.6" z="118.3" />
+         <position x="485.6" y="243.8" z="118.3" />
+         <position x="487.1" y="245.1" z="118.3" />
+         <position x="488.7" y="246.4" z="118.4" />
+         <position x="490.2" y="247.7" z="118.4" />
+         <position x="491.7" y="249.0" z="118.4" />
+         <position x="493.3" y="250.3" z="118.4" />
+         <position x="494.8" y="251.5" z="118.4" />
+         <position x="496.3" y="252.8" z="118.4" />
+         <position x="497.9" y="254.1" z="118.4" />
+         <position x="499.4" y="255.4" z="118.4" />
+         <position x="500.9" y="256.7" z="118.4" />
+         <position x="502.5" y="258.0" z="118.4" />
+         <position x="504.0" y="259.3" z="118.4" />
+         <position x="505.5" y="260.5" z="118.4" />
+         <position x="507.1" y="261.8" z="118.4" />
+         <position x="508.6" y="263.1" z="118.4" />
+         <position x="510.1" y="264.4" z="118.4" />
+         <position x="511.7" y="265.7" z="118.4" />
+         <position x="513.2" y="267.0" z="118.4" />
+         <position x="514.7" y="268.2" z="118.4" />
+         <position x="516.3" y="269.5" z="118.4" />
+         <position x="517.8" y="270.8" z="118.4" />
+         <position x="519.3" y="272.1" z="118.4" />
+         <position x="520.9" y="273.4" z="118.4" />
+         <position x="522.4" y="274.7" z="118.4" />
+         <position x="523.9" y="276.0" z="118.3" />
+         <position x="525.5" y="277.2" z="118.3" />
+         <position x="527.0" y="278.5" z="118.3" />
+         <position x="528.5" y="279.8" z="118.3" />
+         <position x="530.1" y="281.1" z="118.3" />
+      </waypoints>
+      <scenarios>
+         <scenario name="ParkingCrossingPedestrian_1" type="ParkingCrossingPedestrian">
+            <distance value="37" />
+            <direction value="right" />
+            <crossing_angle value="7" />
+            <trigger_point x="436.6" y="202.7" yaw="40.0" z="117.4" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+      </weathers>
+   </route>
+   <route id="18344" road_id="528" town="Town12">
+      <waypoints>
+         <position x="984.2" y="5034.4" z="371.5" />
+         <position x="984.2" y="5036.4" z="371.5" />
+         <position x="984.2" y="5038.4" z="371.5" />
+         <position x="984.2" y="5040.4" z="371.5" />
+         <position x="984.2" y="5042.4" z="371.5" />
+         <position x="984.2" y="5044.4" z="371.5" />
+         <position x="984.2" y="5046.4" z="371.5" />
+         <position x="984.2" y="5048.4" z="371.5" />
+         <position x="984.2" y="5050.4" z="371.5" />
+         <position x="984.2" y="5052.4" z="371.5" />
+         <position x="984.2" y="5054.4" z="371.5" />
+         <position x="984.2" y="5056.4" z="371.5" />
+         <position x="984.2" y="5058.4" z="371.5" />
+         <position x="984.2" y="5060.4" z="371.5" />
+         <position x="984.2" y="5062.4" z="371.5" />
+         <position x="984.2" y="5064.4" z="371.5" />
+         <position x="984.2" y="5066.4" z="371.5" />
+         <position x="984.2" y="5068.4" z="371.5" />
+         <position x="984.1" y="5070.4" z="371.6" />
+         <position x="984.1" y="5072.4" z="371.6" />
+         <position x="984.1" y="5074.4" z="371.6" />
+         <position x="984.1" y="5076.4" z="371.6" />
+         <position x="984.1" y="5078.4" z="371.6" />
+         <position x="984.1" y="5080.4" z="371.6" />
+         <position x="984.1" y="5082.4" z="371.6" />
+         <position x="984.1" y="5084.4" z="371.6" />
+         <position x="984.1" y="5086.4" z="371.6" />
+         <position x="984.1" y="5088.4" z="371.6" />
+         <position x="984.1" y="5090.4" z="371.6" />
+         <position x="984.1" y="5092.4" z="371.6" />
+         <position x="984.1" y="5094.4" z="371.6" />
+         <position x="984.1" y="5096.4" z="371.6" />
+         <position x="984.1" y="5098.4" z="371.6" />
+         <position x="984.1" y="5100.4" z="371.6" />
+         <position x="984.1" y="5102.4" z="371.6" />
+         <position x="984.1" y="5104.4" z="371.6" />
+         <position x="984.1" y="5106.4" z="371.6" />
+         <position x="984.1" y="5108.4" z="371.6" />
+         <position x="984.1" y="5110.4" z="371.6" />
+         <position x="984.1" y="5112.4" z="371.6" />
+         <position x="984.1" y="5114.4" z="371.6" />
+         <position x="984.1" y="5116.4" z="371.6" />
+         <position x="984.1" y="5118.4" z="371.6" />
+         <position x="984.1" y="5120.4" z="371.6" />
+         <position x="984.1" y="5122.4" z="371.6" />
+         <position x="984.1" y="5124.4" z="371.6" />
+         <position x="984.0" y="5126.4" z="371.6" />
+         <position x="984.0" y="5128.4" z="371.6" />
+         <position x="984.0" y="5130.4" z="371.6" />
+         <position x="984.0" y="5132.4" z="371.6" />
+         <position x="984.0" y="5134.4" z="371.6" />
+         <position x="984.0" y="5136.4" z="371.6" />
+         <position x="984.0" y="5138.4" z="371.6" />
+         <position x="984.0" y="5140.4" z="371.6" />
+         <position x="984.0" y="5142.4" z="371.6" />
+         <position x="984.0" y="5144.4" z="371.6" />
+         <position x="984.0" y="5146.4" z="371.6" />
+         <position x="984.0" y="5148.4" z="371.6" />
+         <position x="984.0" y="5150.4" z="371.6" />
+         <position x="984.0" y="5152.4" z="371.6" />
+         <position x="984.0" y="5154.4" z="371.6" />
+         <position x="984.0" y="5156.4" z="371.6" />
+         <position x="984.0" y="5158.4" z="371.6" />
+         <position x="984.0" y="5160.4" z="371.6" />
+         <position x="984.0" y="5162.4" z="371.6" />
+         <position x="984.0" y="5164.4" z="371.6" />
+         <position x="984.0" y="5166.4" z="371.6" />
+         <position x="984.0" y="5168.4" z="371.6" />
+      </waypoints>
+      <scenarios>
+         <scenario name="ParkingCutIn_1" type="ParkingCutIn">
+            <direction value="right" />
+            <trigger_point x="984.2" y="5048.4" yaw="90.1" z="371.5" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="100.0" precipitation="100.0" precipitation_deposits="90.0" wetness="0.0" wind_intensity="100.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="7.0" />
+         <weather route_percentage="100" cloudiness="100.0" precipitation="100.0" precipitation_deposits="90.0" wetness="0.0" wind_intensity="100.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="7.0" />
+      </weathers>
+   </route>
+   <route id="13674" road_id="604" town="Town12">
+      <waypoints>
+         <position x="2976.0" y="4772.2" z="366.8" />
+         <position x="2976.4" y="4770.2" z="366.8" />
+         <position x="2976.7" y="4768.2" z="366.8" />
+         <position x="2977.0" y="4766.3" z="366.8" />
+         <position x="2977.4" y="4764.3" z="366.7" />
+         <position x="2977.7" y="4762.3" z="366.7" />
+         <position x="2978.0" y="4760.4" z="366.7" />
+         <position x="2978.4" y="4758.4" z="366.7" />
+         <position x="2978.7" y="4756.4" z="366.7" />
+         <position x="2979.0" y="4754.4" z="366.6" />
+         <position x="2979.4" y="4752.5" z="366.6" />
+         <position x="2979.7" y="4750.5" z="366.6" />
+         <position x="2980.0" y="4748.5" z="366.6" />
+         <position x="2965.6" y="4731.4" z="366.4" />
+         <position x="2963.6" y="4731.1" z="366.4" />
+         <position x="2961.7" y="4730.7" z="366.4" />
+         <position x="2959.7" y="4730.4" z="366.4" />
+         <position x="2957.7" y="4730.1" z="366.4" />
+         <position x="2955.7" y="4729.8" z="366.4" />
+         <position x="2953.8" y="4729.5" z="366.3" />
+         <position x="2951.8" y="4729.1" z="366.3" />
+         <position x="2949.8" y="4728.8" z="366.3" />
+         <position x="2947.8" y="4728.5" z="366.3" />
+         <position x="2945.9" y="4728.2" z="366.3" />
+         <position x="2943.9" y="4727.9" z="366.3" />
+         <position x="2941.9" y="4727.5" z="366.3" />
+         <position x="2939.9" y="4727.2" z="366.3" />
+      </waypoints>
+      <scenarios>
+         <scenario name="PedestrianCrossing_1" type="PedestrianCrossing">
+            <trigger_point x="2977.2" y="4765.3" yaw="279.6" z="366.8" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+         <weather route_percentage="100" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+      </weathers>
+   </route>
+   <route id="14382" road_id="730" town="Town12">
+      <waypoints>
+         <position x="-604.9" y="5987.9" z="366.7" />
+         <position x="-603.6" y="5986.4" z="366.8" />
+         <position x="-602.2" y="5984.9" z="366.8" />
+         <position x="-600.8" y="5983.5" z="366.8" />
+         <position x="-599.5" y="5982.0" z="366.8" />
+         <position x="-598.1" y="5980.6" z="366.9" />
+         <position x="-596.7" y="5979.1" z="366.9" />
+         <position x="-595.3" y="5977.7" z="366.9" />
+         <position x="-593.9" y="5976.3" z="366.9" />
+         <position x="-592.6" y="5974.9" z="366.9" />
+         <position x="-591.1" y="5973.4" z="367.0" />
+         <position x="-589.7" y="5972.0" z="367.0" />
+         <position x="-588.3" y="5970.6" z="367.0" />
+         <position x="-570.0" y="5952.4" z="367.3" />
+         <position x="-568.6" y="5951.0" z="367.4" />
+         <position x="-567.2" y="5949.6" z="367.4" />
+         <position x="-565.8" y="5948.2" z="367.4" />
+         <position x="-564.3" y="5946.8" z="367.4" />
+         <position x="-562.9" y="5945.4" z="367.5" />
+         <position x="-561.5" y="5944.0" z="367.5" />
+         <position x="-560.1" y="5942.6" z="367.5" />
+         <position x="-558.7" y="5941.1" z="367.5" />
+         <position x="-557.3" y="5939.7" z="367.6" />
+         <position x="-555.8" y="5938.3" z="367.6" />
+         <position x="-554.4" y="5936.9" z="367.6" />
+         <position x="-553.0" y="5935.5" z="367.6" />
+         <position x="-551.6" y="5934.1" z="367.6" />
+      </waypoints>
+      <scenarios>
+         <scenario name="PedestrianCrossing_1" type="PedestrianCrossing">
+            <trigger_point x="-601.5" y="5984.2" yaw="313.0" z="366.8" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="20.0" precipitation="30.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="30.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="20.0" precipitation="30.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="30.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="3502" road_id="945" town="Town13">
+      <waypoints>
+         <position x="738.7" y="6197.0" z="162.5" />
+         <position x="736.8" y="6196.2" z="162.6" />
+         <position x="734.9" y="6195.5" z="162.6" />
+         <position x="733.1" y="6194.8" z="162.7" />
+         <position x="731.2" y="6194.1" z="162.7" />
+         <position x="729.3" y="6193.3" z="162.7" />
+         <position x="727.4" y="6192.6" z="162.8" />
+         <position x="725.6" y="6191.9" z="162.8" />
+         <position x="723.7" y="6191.2" z="162.9" />
+         <position x="721.8" y="6190.5" z="162.9" />
+         <position x="719.9" y="6189.8" z="162.9" />
+         <position x="718.1" y="6189.1" z="163.0" />
+         <position x="716.2" y="6188.4" z="163.0" />
+         <position x="714.3" y="6187.7" z="163.0" />
+         <position x="712.4" y="6187.0" z="163.1" />
+         <position x="710.5" y="6186.3" z="163.1" />
+         <position x="708.6" y="6185.6" z="163.1" />
+         <position x="706.8" y="6184.9" z="163.2" />
+         <position x="704.9" y="6184.2" z="163.2" />
+         <position x="703.0" y="6183.5" z="163.3" />
+         <position x="701.1" y="6182.8" z="163.3" />
+         <position x="699.2" y="6182.1" z="163.3" />
+         <position x="697.3" y="6181.4" z="163.4" />
+         <position x="695.4" y="6180.8" z="163.4" />
+         <position x="693.6" y="6180.1" z="163.4" />
+         <position x="691.7" y="6179.4" z="163.5" />
+         <position x="689.8" y="6178.8" z="163.5" />
+         <position x="687.9" y="6178.1" z="163.5" />
+         <position x="686.0" y="6177.4" z="163.6" />
+         <position x="684.1" y="6176.8" z="163.6" />
+         <position x="682.2" y="6176.1" z="163.6" />
+         <position x="680.3" y="6175.4" z="163.7" />
+         <position x="678.4" y="6174.8" z="163.7" />
+         <position x="676.5" y="6174.1" z="163.7" />
+         <position x="674.6" y="6173.5" z="163.8" />
+         <position x="672.7" y="6172.8" z="163.8" />
+         <position x="670.8" y="6172.2" z="163.8" />
+         <position x="668.9" y="6171.5" z="163.8" />
+         <position x="667.0" y="6170.9" z="163.9" />
+         <position x="665.1" y="6170.3" z="163.9" />
+         <position x="663.2" y="6169.6" z="163.9" />
+         <position x="661.3" y="6169.0" z="164.0" />
+         <position x="659.4" y="6168.4" z="164.0" />
+         <position x="657.5" y="6167.7" z="164.0" />
+         <position x="655.6" y="6167.1" z="164.1" />
+         <position x="653.7" y="6166.5" z="164.1" />
+         <position x="651.8" y="6165.9" z="164.1" />
+         <position x="649.8" y="6165.3" z="164.1" />
+         <position x="647.9" y="6164.6" z="164.2" />
+         <position x="646.0" y="6164.0" z="164.2" />
+         <position x="644.1" y="6163.4" z="164.2" />
+         <position x="642.2" y="6162.8" z="164.2" />
+         <position x="640.3" y="6162.2" z="164.3" />
+         <position x="638.4" y="6161.6" z="164.3" />
+         <position x="636.5" y="6161.0" z="164.3" />
+         <position x="634.5" y="6160.4" z="164.4" />
+         <position x="632.6" y="6159.8" z="164.4" />
+         <position x="630.7" y="6159.2" z="164.4" />
+         <position x="628.8" y="6158.6" z="164.4" />
+         <position x="626.9" y="6158.0" z="164.5" />
+         <position x="625.0" y="6157.5" z="164.5" />
+         <position x="623.0" y="6156.9" z="164.5" />
+         <position x="621.1" y="6156.3" z="164.5" />
+         <position x="619.2" y="6155.7" z="164.6" />
+         <position x="617.3" y="6155.1" z="164.6" />
+         <position x="615.3" y="6154.6" z="164.6" />
+         <position x="613.4" y="6154.0" z="164.6" />
+         <position x="611.5" y="6153.4" z="164.6" />
+      </waypoints>
+      <scenarios>
+         <scenario name="StaticCutIn_1" type="StaticCutIn">
+            <distance value="43" />
+            <direction value="right" />
+            <trigger_point x="727.4" y="6192.6" yaw="-159.0" z="162.8" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="22331" road_id="713" town="Town12">
+      <waypoints>
+         <position x="1632.7" y="6065.4" z="367.8" />
+         <position x="1630.7" y="6065.5" z="367.8" />
+         <position x="1628.7" y="6065.5" z="367.8" />
+         <position x="1626.7" y="6065.5" z="367.8" />
+         <position x="1624.7" y="6065.5" z="367.8" />
+         <position x="1622.7" y="6065.5" z="367.8" />
+         <position x="1620.7" y="6065.5" z="367.7" />
+         <position x="1618.7" y="6065.5" z="367.7" />
+         <position x="1616.7" y="6065.6" z="367.7" />
+         <position x="1614.7" y="6065.6" z="367.7" />
+         <position x="1612.7" y="6065.6" z="367.7" />
+         <position x="1610.7" y="6065.6" z="367.6" />
+         <position x="1608.7" y="6065.6" z="367.6" />
+         <position x="1606.7" y="6065.6" z="367.6" />
+         <position x="1604.7" y="6065.6" z="367.6" />
+         <position x="1602.7" y="6065.6" z="367.6" />
+         <position x="1600.7" y="6065.7" z="367.5" />
+         <position x="1598.7" y="6065.7" z="367.5" />
+         <position x="1596.7" y="6065.7" z="367.5" />
+         <position x="1594.7" y="6065.7" z="367.5" />
+         <position x="1592.7" y="6065.7" z="367.5" />
+         <position x="1590.7" y="6065.7" z="367.4" />
+         <position x="1588.7" y="6065.7" z="367.4" />
+         <position x="1586.7" y="6065.8" z="367.4" />
+         <position x="1584.7" y="6065.8" z="367.4" />
+         <position x="1582.7" y="6065.8" z="367.4" />
+         <position x="1580.7" y="6065.8" z="367.4" />
+         <position x="1578.7" y="6065.8" z="367.4" />
+         <position x="1576.7" y="6065.8" z="367.3" />
+         <position x="1574.7" y="6065.8" z="367.3" />
+         <position x="1572.7" y="6065.8" z="367.3" />
+         <position x="1570.7" y="6065.9" z="367.3" />
+         <position x="1568.7" y="6065.9" z="367.3" />
+         <position x="1566.7" y="6065.9" z="367.3" />
+         <position x="1564.7" y="6065.9" z="367.3" />
+         <position x="1562.7" y="6065.9" z="367.4" />
+         <position x="1560.7" y="6065.9" z="367.4" />
+         <position x="1558.7" y="6065.9" z="367.4" />
+         <position x="1556.7" y="6066.0" z="367.4" />
+         <position x="1554.7" y="6066.0" z="367.4" />
+         <position x="1552.7" y="6066.0" z="367.4" />
+         <position x="1550.7" y="6066.0" z="367.4" />
+         <position x="1548.7" y="6066.0" z="367.4" />
+         <position x="1546.7" y="6066.0" z="367.4" />
+         <position x="1544.7" y="6066.0" z="367.4" />
+         <position x="1542.7" y="6066.1" z="367.4" />
+         <position x="1540.7" y="6066.1" z="367.5" />
+         <position x="1538.7" y="6066.1" z="367.5" />
+         <position x="1536.7" y="6066.1" z="367.5" />
+         <position x="1534.7" y="6066.1" z="367.5" />
+         <position x="1532.7" y="6066.1" z="367.5" />
+         <position x="1530.7" y="6066.1" z="367.5" />
+         <position x="1528.7" y="6066.1" z="367.5" />
+         <position x="1526.7" y="6066.2" z="367.6" />
+         <position x="1524.7" y="6066.2" z="367.6" />
+         <position x="1522.7" y="6066.2" z="367.6" />
+         <position x="1520.7" y="6066.2" z="367.6" />
+         <position x="1518.7" y="6066.2" z="367.6" />
+         <position x="1516.7" y="6066.2" z="367.7" />
+         <position x="1514.7" y="6066.2" z="367.7" />
+         <position x="1512.7" y="6066.3" z="367.7" />
+         <position x="1510.7" y="6066.3" z="367.7" />
+         <position x="1508.7" y="6066.3" z="367.8" />
+         <position x="1506.7" y="6066.3" z="367.8" />
+         <position x="1504.7" y="6066.3" z="367.8" />
+         <position x="1502.7" y="6066.3" z="367.8" />
+         <position x="1500.7" y="6066.3" z="367.8" />
+         <position x="1498.7" y="6066.3" z="367.9" />
+      </waypoints>
+      <scenarios>
+         <scenario name="StaticCutIn_1" type="StaticCutIn">
+            <distance value="41" />
+            <direction value="right" />
+            <trigger_point x="1619.7" y="6065.5" yaw="179.6" z="367.7" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="100.0" precipitation="100.0" precipitation_deposits="90.0" wetness="0.0" wind_intensity="100.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="7.0" />
+         <weather route_percentage="100" cloudiness="100.0" precipitation="100.0" precipitation_deposits="90.0" wetness="0.0" wind_intensity="100.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="7.0" />
+      </weathers>
+   </route>
+   <route id="22531" road_id="321" town="Town12">
+      <waypoints>
+         <position x="829.0" y="5582.0" z="370.8" />
+         <position x="831.0" y="5582.0" z="370.8" />
+         <position x="833.0" y="5582.0" z="370.8" />
+         <position x="835.0" y="5582.0" z="370.8" />
+         <position x="837.0" y="5582.0" z="370.8" />
+         <position x="839.0" y="5582.0" z="370.8" />
+         <position x="841.0" y="5582.0" z="370.8" />
+         <position x="843.0" y="5582.0" z="370.8" />
+         <position x="845.0" y="5582.0" z="370.8" />
+         <position x="847.0" y="5582.0" z="370.8" />
+         <position x="849.0" y="5582.0" z="370.8" />
+         <position x="851.0" y="5582.0" z="370.8" />
+         <position x="853.0" y="5582.0" z="370.8" />
+         <position x="855.0" y="5582.0" z="370.8" />
+         <position x="857.0" y="5582.0" z="370.8" />
+         <position x="859.0" y="5582.0" z="370.8" />
+         <position x="861.0" y="5582.0" z="370.8" />
+         <position x="863.0" y="5582.0" z="370.8" />
+         <position x="865.0" y="5582.0" z="370.8" />
+         <position x="867.0" y="5582.0" z="370.8" />
+         <position x="869.0" y="5582.0" z="370.8" />
+         <position x="871.0" y="5582.0" z="370.8" />
+         <position x="873.0" y="5582.0" z="370.8" />
+         <position x="875.0" y="5582.0" z="370.8" />
+         <position x="877.0" y="5582.0" z="370.8" />
+         <position x="879.0" y="5582.0" z="370.8" />
+         <position x="881.0" y="5582.0" z="370.8" />
+         <position x="883.0" y="5582.0" z="370.8" />
+         <position x="885.0" y="5582.0" z="370.8" />
+         <position x="887.0" y="5582.0" z="370.8" />
+         <position x="889.0" y="5582.0" z="370.8" />
+         <position x="891.0" y="5582.0" z="370.8" />
+         <position x="893.0" y="5582.0" z="370.8" />
+         <position x="895.0" y="5582.0" z="370.8" />
+         <position x="897.0" y="5582.0" z="370.8" />
+         <position x="899.0" y="5582.0" z="370.8" />
+         <position x="901.0" y="5582.0" z="370.8" />
+         <position x="903.0" y="5582.0" z="370.8" />
+         <position x="905.0" y="5582.0" z="370.8" />
+         <position x="907.0" y="5582.0" z="370.8" />
+         <position x="909.0" y="5582.0" z="370.8" />
+         <position x="911.0" y="5582.0" z="370.8" />
+         <position x="913.0" y="5582.0" z="370.8" />
+         <position x="915.0" y="5582.0" z="370.8" />
+         <position x="917.0" y="5582.0" z="370.8" />
+         <position x="919.0" y="5582.0" z="370.8" />
+         <position x="921.0" y="5582.0" z="370.8" />
+         <position x="923.0" y="5582.0" z="370.8" />
+         <position x="925.0" y="5582.0" z="370.8" />
+         <position x="927.0" y="5582.0" z="370.8" />
+         <position x="929.0" y="5582.0" z="370.8" />
+         <position x="931.0" y="5582.0" z="370.8" />
+         <position x="933.0" y="5582.0" z="370.8" />
+         <position x="935.0" y="5582.0" z="370.8" />
+         <position x="937.0" y="5582.0" z="370.8" />
+         <position x="939.0" y="5582.0" z="370.7" />
+         <position x="941.0" y="5582.0" z="370.7" />
+         <position x="943.0" y="5582.0" z="370.7" />
+         <position x="945.0" y="5582.0" z="370.7" />
+         <position x="947.0" y="5582.0" z="370.7" />
+         <position x="949.0" y="5582.0" z="370.7" />
+         <position x="951.0" y="5582.0" z="370.7" />
+         <position x="953.0" y="5582.0" z="370.7" />
+         <position x="955.0" y="5582.0" z="370.7" />
+         <position x="957.0" y="5582.0" z="370.7" />
+         <position x="959.0" y="5582.0" z="370.7" />
+         <position x="961.0" y="5582.0" z="370.7" />
+         <position x="963.0" y="5581.9" z="370.7" />
+      </waypoints>
+      <scenarios>
+         <scenario name="StaticCutIn_1" type="StaticCutIn">
+            <distance value="45" />
+            <direction value="right" />
+            <trigger_point x="842.0" y="5582.0" yaw="-0.0" z="370.8" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="22535" road_id="392" town="Town12">
+      <waypoints>
+         <position x="1640.0" y="3098.7" z="362.6" />
+         <position x="1642.0" y="3098.7" z="362.6" />
+         <position x="1644.0" y="3098.7" z="362.6" />
+         <position x="1646.0" y="3098.7" z="362.5" />
+         <position x="1648.0" y="3098.7" z="362.5" />
+         <position x="1650.0" y="3098.7" z="362.5" />
+         <position x="1652.0" y="3098.7" z="362.4" />
+         <position x="1654.0" y="3098.7" z="362.4" />
+         <position x="1656.0" y="3098.7" z="362.4" />
+         <position x="1658.0" y="3098.7" z="362.3" />
+         <position x="1660.0" y="3098.7" z="362.3" />
+         <position x="1662.0" y="3098.7" z="362.3" />
+         <position x="1664.0" y="3098.7" z="362.2" />
+         <position x="1666.0" y="3098.7" z="362.2" />
+         <position x="1668.0" y="3098.7" z="362.2" />
+         <position x="1670.0" y="3098.7" z="362.1" />
+         <position x="1672.0" y="3098.7" z="362.1" />
+         <position x="1674.0" y="3098.6" z="362.0" />
+         <position x="1676.0" y="3098.6" z="362.0" />
+         <position x="1678.0" y="3098.6" z="362.0" />
+         <position x="1680.0" y="3098.6" z="361.9" />
+         <position x="1682.0" y="3098.6" z="361.9" />
+         <position x="1684.0" y="3098.6" z="361.9" />
+         <position x="1686.0" y="3098.6" z="361.8" />
+         <position x="1688.0" y="3098.6" z="361.8" />
+         <position x="1690.0" y="3098.6" z="361.8" />
+         <position x="1692.0" y="3098.6" z="361.7" />
+         <position x="1694.0" y="3098.6" z="361.7" />
+         <position x="1696.0" y="3098.6" z="361.7" />
+         <position x="1698.0" y="3098.6" z="361.6" />
+         <position x="1700.0" y="3098.6" z="361.6" />
+         <position x="1702.0" y="3098.6" z="361.6" />
+         <position x="1704.0" y="3098.6" z="361.5" />
+         <position x="1706.0" y="3098.6" z="361.5" />
+         <position x="1708.0" y="3098.6" z="361.4" />
+         <position x="1710.0" y="3098.6" z="361.4" />
+         <position x="1712.0" y="3098.6" z="361.4" />
+         <position x="1714.0" y="3098.6" z="361.3" />
+         <position x="1716.0" y="3098.6" z="361.3" />
+         <position x="1718.0" y="3098.6" z="361.3" />
+         <position x="1720.0" y="3098.6" z="361.2" />
+         <position x="1722.0" y="3098.6" z="361.2" />
+         <position x="1724.0" y="3098.6" z="361.2" />
+         <position x="1726.0" y="3098.6" z="361.1" />
+         <position x="1728.0" y="3098.6" z="361.1" />
+         <position x="1730.0" y="3098.6" z="361.1" />
+         <position x="1732.0" y="3098.6" z="361.0" />
+         <position x="1734.0" y="3098.6" z="361.0" />
+         <position x="1736.0" y="3098.6" z="360.9" />
+         <position x="1738.0" y="3098.6" z="360.9" />
+         <position x="1740.0" y="3098.6" z="360.9" />
+         <position x="1742.0" y="3098.6" z="360.8" />
+         <position x="1744.0" y="3098.6" z="360.8" />
+         <position x="1746.0" y="3098.6" z="360.7" />
+         <position x="1748.0" y="3098.6" z="360.7" />
+         <position x="1750.0" y="3098.6" z="360.7" />
+         <position x="1752.0" y="3098.6" z="360.6" />
+         <position x="1754.0" y="3098.6" z="360.6" />
+         <position x="1756.0" y="3098.6" z="360.6" />
+         <position x="1758.0" y="3098.6" z="360.5" />
+         <position x="1760.0" y="3098.6" z="360.5" />
+         <position x="1762.0" y="3098.5" z="360.4" />
+         <position x="1764.0" y="3098.5" z="360.4" />
+         <position x="1766.0" y="3098.5" z="360.3" />
+         <position x="1768.0" y="3098.5" z="360.3" />
+         <position x="1770.0" y="3098.5" z="360.3" />
+         <position x="1772.0" y="3098.5" z="360.2" />
+         <position x="1774.0" y="3098.5" z="360.2" />
+      </waypoints>
+      <scenarios>
+         <scenario name="StaticCutIn_1" type="StaticCutIn">
+            <distance value="40" />
+            <direction value="right" />
+            <trigger_point x="1652.0" y="3098.7" yaw="-0.1" z="362.4" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="3740" road_id="741" town="Town13">
+      <waypoints>
+         <position x="2697.9" y="1917.4" z="173.3" />
+         <position x="2695.9" y="1917.3" z="173.3" />
+         <position x="2693.9" y="1917.3" z="173.3" />
+         <position x="2691.9" y="1917.3" z="173.2" />
+         <position x="2689.9" y="1917.3" z="173.2" />
+         <position x="2687.9" y="1917.3" z="173.2" />
+         <position x="2685.9" y="1917.2" z="173.1" />
+         <position x="2683.9" y="1917.2" z="173.1" />
+         <position x="2681.9" y="1917.2" z="173.1" />
+         <position x="2679.9" y="1917.2" z="173.0" />
+         <position x="2677.9" y="1917.2" z="173.0" />
+         <position x="2675.9" y="1917.1" z="173.0" />
+         <position x="2673.9" y="1917.1" z="172.9" />
+         <position x="2656.4" y="1905.6" z="172.4" />
+         <position x="2656.5" y="1903.6" z="172.4" />
+         <position x="2656.5" y="1901.6" z="172.4" />
+         <position x="2656.5" y="1899.6" z="172.4" />
+         <position x="2656.5" y="1897.6" z="172.4" />
+         <position x="2656.5" y="1895.6" z="172.3" />
+         <position x="2656.6" y="1893.6" z="172.3" />
+         <position x="2656.6" y="1891.6" z="172.3" />
+         <position x="2656.6" y="1889.6" z="172.3" />
+         <position x="2656.6" y="1887.6" z="172.3" />
+         <position x="2656.7" y="1885.6" z="172.2" />
+         <position x="2656.7" y="1883.6" z="172.2" />
+         <position x="2656.7" y="1881.6" z="172.2" />
+         <position x="2656.7" y="1879.6" z="172.2" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="2691.9" y="1917.3" yaw="180.5" z="173.2" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="10552" road_id="115" town="Town12">
+      <waypoints>
+         <position x="1052.4" y="4069.0" z="367.6" />
+         <position x="1054.3" y="4069.3" z="367.5" />
+         <position x="1056.3" y="4069.6" z="367.5" />
+         <position x="1058.3" y="4069.9" z="367.5" />
+         <position x="1060.3" y="4070.3" z="367.4" />
+         <position x="1062.2" y="4070.6" z="367.4" />
+         <position x="1064.2" y="4070.9" z="367.4" />
+         <position x="1066.2" y="4071.2" z="367.3" />
+         <position x="1068.2" y="4071.6" z="367.3" />
+         <position x="1070.1" y="4071.9" z="367.3" />
+         <position x="1072.1" y="4072.2" z="367.2" />
+         <position x="1074.1" y="4072.5" z="367.2" />
+         <position x="1093.2" y="4060.9" z="367.0" />
+         <position x="1093.5" y="4058.9" z="367.0" />
+         <position x="1093.9" y="4056.9" z="367.0" />
+         <position x="1094.2" y="4055.0" z="367.0" />
+         <position x="1094.5" y="4053.0" z="367.0" />
+         <position x="1094.8" y="4051.0" z="367.0" />
+         <position x="1095.1" y="4049.0" z="367.0" />
+         <position x="1095.4" y="4047.1" z="367.0" />
+         <position x="1095.7" y="4045.1" z="367.0" />
+         <position x="1096.0" y="4043.1" z="367.0" />
+         <position x="1096.4" y="4041.1" z="367.0" />
+         <position x="1096.7" y="4039.2" z="367.0" />
+         <position x="1097.0" y="4037.2" z="367.1" />
+         <position x="1097.3" y="4035.2" z="367.1" />
+         <position x="1097.6" y="4033.2" z="367.1" />
+         <position x="1097.9" y="4031.3" z="367.1" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="1058.3" y="4069.9" yaw="9.2" z="367.5" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="10791" road_id="97" town="Town12">
+      <waypoints>
+         <position x="3361.4" y="5032.6" z="367.7" />
+         <position x="3363.4" y="5032.9" z="367.7" />
+         <position x="3365.4" y="5033.2" z="367.7" />
+         <position x="3367.3" y="5033.6" z="367.7" />
+         <position x="3369.3" y="5033.9" z="367.7" />
+         <position x="3371.3" y="5034.2" z="367.7" />
+         <position x="3373.3" y="5034.5" z="367.7" />
+         <position x="3375.2" y="5034.8" z="367.7" />
+         <position x="3377.2" y="5035.2" z="367.7" />
+         <position x="3379.2" y="5035.5" z="367.7" />
+         <position x="3381.2" y="5035.8" z="367.7" />
+         <position x="3383.1" y="5036.1" z="367.7" />
+         <position x="3385.1" y="5036.5" z="367.7" />
+         <position x="3387.1" y="5036.8" z="367.7" />
+         <position x="3399.0" y="5050.5" z="367.7" />
+         <position x="3398.7" y="5052.5" z="367.7" />
+         <position x="3398.3" y="5054.5" z="367.7" />
+         <position x="3398.0" y="5056.4" z="367.7" />
+         <position x="3397.7" y="5058.4" z="367.7" />
+         <position x="3397.3" y="5060.4" z="367.7" />
+         <position x="3397.0" y="5062.3" z="367.7" />
+         <position x="3396.6" y="5064.3" z="367.7" />
+         <position x="3396.3" y="5066.3" z="367.7" />
+         <position x="3396.0" y="5068.2" z="367.7" />
+         <position x="3395.6" y="5070.2" z="367.7" />
+         <position x="3395.3" y="5072.2" z="367.8" />
+         <position x="3394.9" y="5074.2" z="367.8" />
+         <position x="3394.6" y="5076.1" z="367.8" />
+         <position x="3394.2" y="5078.1" z="367.8" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="3368.3" y="5033.7" yaw="9.2" z="367.7" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="10793" road_id="564" town="Town12">
+      <waypoints>
+         <position x="3281.9" y="5763.3" z="368.7" />
+         <position x="3282.2" y="5761.3" z="368.7" />
+         <position x="3282.6" y="5759.4" z="368.7" />
+         <position x="3282.9" y="5757.4" z="368.7" />
+         <position x="3283.2" y="5755.4" z="368.7" />
+         <position x="3283.5" y="5753.4" z="368.7" />
+         <position x="3283.9" y="5751.5" z="368.7" />
+         <position x="3284.2" y="5749.5" z="368.7" />
+         <position x="3284.5" y="5747.5" z="368.7" />
+         <position x="3284.8" y="5745.5" z="368.7" />
+         <position x="3285.2" y="5743.6" z="368.7" />
+         <position x="3285.5" y="5741.6" z="368.7" />
+         <position x="3285.8" y="5739.6" z="368.7" />
+         <position x="3274.4" y="5718.9" z="368.8" />
+         <position x="3272.5" y="5718.6" z="368.8" />
+         <position x="3270.5" y="5718.2" z="368.8" />
+         <position x="3268.5" y="5717.9" z="368.8" />
+         <position x="3266.5" y="5717.6" z="368.8" />
+         <position x="3264.6" y="5717.3" z="368.8" />
+         <position x="3262.6" y="5717.0" z="368.8" />
+         <position x="3260.6" y="5716.6" z="368.8" />
+         <position x="3258.6" y="5716.3" z="368.8" />
+         <position x="3256.7" y="5716.0" z="368.8" />
+         <position x="3254.7" y="5715.7" z="368.8" />
+         <position x="3252.7" y="5715.3" z="368.8" />
+         <position x="3250.7" y="5715.0" z="368.8" />
+         <position x="3248.8" y="5714.7" z="368.8" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="3283.4" y="5754.4" yaw="279.3" z="368.7" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="60.0" precipitation_deposits="60.0" wetness="0.0" wind_intensity="60.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="3.0" />
+      </weathers>
+   </route>
+   <route id="11010" road_id="261" town="Town12">
+      <waypoints>
+         <position x="249.0" y="3955.5" z="366.1" />
+         <position x="249.0" y="3953.5" z="366.0" />
+         <position x="249.0" y="3951.5" z="365.9" />
+         <position x="249.0" y="3949.5" z="365.9" />
+         <position x="249.0" y="3947.5" z="365.8" />
+         <position x="249.0" y="3945.5" z="365.7" />
+         <position x="249.0" y="3943.5" z="365.6" />
+         <position x="249.0" y="3941.5" z="365.6" />
+         <position x="249.0" y="3939.5" z="365.5" />
+         <position x="249.0" y="3937.5" z="365.5" />
+         <position x="249.0" y="3935.5" z="365.4" />
+         <position x="234.8" y="3915.6" z="365.5" />
+         <position x="232.8" y="3915.6" z="365.5" />
+         <position x="230.8" y="3915.6" z="365.6" />
+         <position x="228.8" y="3915.6" z="365.6" />
+         <position x="226.8" y="3915.6" z="365.6" />
+         <position x="224.8" y="3915.7" z="365.7" />
+         <position x="222.8" y="3915.7" z="365.7" />
+         <position x="220.8" y="3915.7" z="365.7" />
+         <position x="218.8" y="3915.7" z="365.8" />
+         <position x="216.8" y="3915.7" z="365.8" />
+         <position x="214.8" y="3915.7" z="365.9" />
+         <position x="212.8" y="3915.7" z="365.9" />
+         <position x="210.8" y="3915.7" z="365.9" />
+         <position x="208.8" y="3915.7" z="366.0" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="249.0" y="3950.5" yaw="270.0" z="365.9" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+         <weather route_percentage="100" cloudiness="-1.0" precipitation="-1.0" precipitation_deposits="-1.0" wetness="-1.0" wind_intensity="-1.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-1.0" fog_density="-1.0" />
+      </weathers>
+   </route>
+   <route id="11177" road_id="449" town="Town12">
+      <waypoints>
+         <position x="248.8" y="4253.5" z="371.1" />
+         <position x="248.8" y="4255.5" z="371.1" />
+         <position x="248.8" y="4257.5" z="371.1" />
+         <position x="248.8" y="4259.5" z="371.1" />
+         <position x="248.8" y="4261.5" z="371.1" />
+         <position x="248.8" y="4263.5" z="371.2" />
+         <position x="248.8" y="4265.5" z="371.2" />
+         <position x="248.8" y="4267.5" z="371.2" />
+         <position x="248.8" y="4269.5" z="371.2" />
+         <position x="248.8" y="4271.5" z="371.2" />
+         <position x="248.8" y="4273.5" z="371.2" />
+         <position x="248.8" y="4275.5" z="371.2" />
+         <position x="248.8" y="4277.5" z="371.2" />
+         <position x="235.2" y="4289.7" z="371.3" />
+         <position x="233.2" y="4289.7" z="371.3" />
+         <position x="231.2" y="4289.8" z="371.3" />
+         <position x="229.2" y="4289.8" z="371.3" />
+         <position x="227.2" y="4289.8" z="371.3" />
+         <position x="225.2" y="4289.8" z="371.3" />
+         <position x="223.2" y="4289.8" z="371.3" />
+         <position x="221.2" y="4289.8" z="371.3" />
+         <position x="219.2" y="4289.8" z="371.3" />
+         <position x="217.2" y="4289.8" z="371.3" />
+         <position x="215.2" y="4289.8" z="371.4" />
+         <position x="213.2" y="4289.9" z="371.4" />
+         <position x="211.2" y="4289.9" z="371.4" />
+         <position x="209.2" y="4289.9" z="371.4" />
+         <position x="207.2" y="4289.9" z="371.4" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="248.8" y="4258.5" yaw="89.9" z="371.1" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="0.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="-90.0" fog_density="60.0" />
+      </weathers>
+   </route>
+   <route id="11215" road_id="748" town="Town12">
+      <waypoints>
+         <position x="-495.3" y="4444.0" z="374.2" />
+         <position x="-495.3" y="4442.0" z="374.2" />
+         <position x="-495.3" y="4440.0" z="374.1" />
+         <position x="-495.3" y="4438.0" z="374.1" />
+         <position x="-495.3" y="4436.0" z="374.1" />
+         <position x="-495.3" y="4434.0" z="374.1" />
+         <position x="-495.3" y="4432.0" z="374.1" />
+         <position x="-495.3" y="4430.0" z="374.1" />
+         <position x="-495.3" y="4428.0" z="374.1" />
+         <position x="-495.3" y="4426.0" z="374.1" />
+         <position x="-495.3" y="4424.0" z="374.1" />
+         <position x="-495.3" y="4422.0" z="374.1" />
+         <position x="-495.3" y="4420.0" z="374.1" />
+         <position x="-509.5" y="4405.9" z="374.1" />
+         <position x="-511.5" y="4405.9" z="374.1" />
+         <position x="-513.5" y="4405.9" z="374.1" />
+         <position x="-515.5" y="4405.9" z="374.1" />
+         <position x="-517.5" y="4405.9" z="374.1" />
+         <position x="-519.5" y="4405.9" z="374.1" />
+         <position x="-521.5" y="4405.9" z="374.1" />
+         <position x="-523.5" y="4405.9" z="374.1" />
+         <position x="-525.5" y="4405.9" z="374.1" />
+         <position x="-527.5" y="4405.9" z="374.1" />
+         <position x="-529.5" y="4405.9" z="374.0" />
+         <position x="-531.5" y="4405.9" z="374.0" />
+         <position x="-533.5" y="4405.9" z="374.0" />
+         <position x="-535.5" y="4405.9" z="374.0" />
+         <position x="-537.5" y="4405.9" z="374.0" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="-495.3" y="4438.0" yaw="269.9" z="374.1" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="5.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="5.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="11333" road_id="116" town="Town12">
+      <waypoints>
+         <position x="1034.2" y="4183.1" z="367.1" />
+         <position x="1036.2" y="4183.5" z="367.1" />
+         <position x="1038.2" y="4183.8" z="367.0" />
+         <position x="1040.2" y="4184.1" z="367.0" />
+         <position x="1042.1" y="4184.4" z="367.0" />
+         <position x="1044.1" y="4184.7" z="366.9" />
+         <position x="1046.1" y="4185.1" z="366.9" />
+         <position x="1048.1" y="4185.4" z="366.9" />
+         <position x="1050.0" y="4185.7" z="366.8" />
+         <position x="1052.0" y="4186.0" z="366.8" />
+         <position x="1054.0" y="4186.3" z="366.8" />
+         <position x="1056.0" y="4186.7" z="366.7" />
+         <position x="1075.1" y="4175.0" z="366.5" />
+         <position x="1075.4" y="4173.0" z="366.6" />
+         <position x="1075.7" y="4171.0" z="366.6" />
+         <position x="1076.0" y="4169.1" z="366.6" />
+         <position x="1076.4" y="4167.1" z="366.6" />
+         <position x="1076.7" y="4165.1" z="366.6" />
+         <position x="1077.0" y="4163.1" z="366.6" />
+         <position x="1077.3" y="4161.2" z="366.6" />
+         <position x="1077.6" y="4159.2" z="366.6" />
+         <position x="1077.9" y="4157.2" z="366.6" />
+         <position x="1078.2" y="4155.2" z="366.6" />
+         <position x="1078.6" y="4153.3" z="366.6" />
+         <position x="1078.9" y="4151.3" z="366.6" />
+         <position x="1079.2" y="4149.3" z="366.6" />
+         <position x="1079.5" y="4147.3" z="366.7" />
+         <position x="1079.8" y="4145.4" z="366.7" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="1041.1" y="4184.3" yaw="9.2" z="367.0" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="15.0" fog_density="2.0" />
+      </weathers>
+   </route>
+   <route id="27297" road_id="474" town="Town11">
+      <waypoints>
+         <position x="6918.2" y="-2598.2" z="58.9" />
+         <position x="6916.6" y="-2599.5" z="58.9" />
+         <position x="6915.0" y="-2600.8" z="58.9" />
+         <position x="6913.4" y="-2602.1" z="58.9" />
+         <position x="6911.8" y="-2603.3" z="58.9" />
+         <position x="6910.1" y="-2604.4" z="58.9" />
+         <position x="6908.4" y="-2605.6" z="59.0" />
+         <position x="6906.7" y="-2606.7" z="59.0" />
+         <position x="6905.0" y="-2607.8" z="59.0" />
+         <position x="6903.2" y="-2608.8" z="59.0" />
+         <position x="6901.4" y="-2609.8" z="59.0" />
+         <position x="6895.3" y="-2625.9" z="59.3" />
+         <position x="6896.2" y="-2627.7" z="59.3" />
+         <position x="6897.0" y="-2629.5" z="59.3" />
+         <position x="6897.8" y="-2631.3" z="59.3" />
+         <position x="6898.7" y="-2633.1" z="59.3" />
+         <position x="6899.5" y="-2635.0" z="59.3" />
+         <position x="6900.3" y="-2636.8" z="59.3" />
+         <position x="6901.1" y="-2638.6" z="59.3" />
+         <position x="6902.0" y="-2640.4" z="59.3" />
+         <position x="6902.8" y="-2642.2" z="59.2" />
+         <position x="6903.6" y="-2644.0" z="59.2" />
+         <position x="6904.5" y="-2645.9" z="59.2" />
+         <position x="6905.3" y="-2647.7" z="59.1" />
+         <position x="6906.1" y="-2649.5" z="59.1" />
+      </waypoints>
+      <scenarios>
+         <scenario name="VehicleTurningRoutePedestrian_1" type="VehicleTurningRoutePedestrian">
+            <trigger_point x="6915.8" y="-2600.2" yaw="219.2" z="58.9" />
+         </scenario>
+      </scenarios>
+      <weathers>
+         <weather route_percentage="0" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+         <weather route_percentage="100" cloudiness="60.0" precipitation="0.0" precipitation_deposits="50.0" wetness="0.0" wind_intensity="10.0" sun_azimuth_angle="-1.0" sun_altitude_angle="45.0" fog_density="3.0" />
+      </weathers>
+   </route>
+</routes>

@@ -93,8 +93,11 @@ class World4ScorerAgent(AutonomousAgent):
         # the config file is the first segment
         segs = path_to_conf_file.split("+")
         cfg = json.load(open(segs[0]))
-        if not os.path.isabs(cfg["ckpt"]):  # relative paths are repo-root relative
-            cfg["ckpt"] = os.path.join(_REPO, cfg["ckpt"])
+        if not os.path.isabs(cfg["ckpt"]):  # relative paths are repo-root or config-dir relative
+            cand_repo = os.path.join(_REPO, cfg["ckpt"])
+            cand_cfg = os.path.join(os.path.dirname(os.path.abspath(segs[0])), cfg["ckpt"])
+            cfg["ckpt"] = cand_repo if os.path.exists(cand_repo) else cand_cfg
+        self.use_disco_residual = bool(cfg.get("use_disco_residual", True))
         if cfg["ckpt"] not in _MODEL_CACHE:
             _MODEL_CACHE[cfg["ckpt"]] = self._load(cfg["ckpt"])
         self.model = _MODEL_CACHE[cfg["ckpt"]]
@@ -117,8 +120,21 @@ class World4ScorerAgent(AutonomousAgent):
         cfg = model_config.build_b2d_config(_DINO, ego_status_dim=11 + TARGET_DIM)
         m = DrivoRModel(cfg)
         # weights_only=False: the trainer's checkpoints carry an omegaconf cfg blob
-        sd = torch.load(ck, map_location="cpu", weights_only=False)["state_dict"]
+        raw_ck = torch.load(ck, map_location="cpu", weights_only=False)
+        sd = raw_ck["state_dict"] if "state_dict" in raw_ck else raw_ck
         m.load_state_dict(sd, strict=True)
+        m._disco_delta_rl_head = None
+        if isinstance(raw_ck, dict) and "disco_heads" in raw_ck and "delta_rl_head" in raw_ck["disco_heads"]:
+            d_model = int(cfg.tf_d_model)
+            delta_head = torch.nn.Sequential(
+                torch.nn.LayerNorm(d_model),
+                torch.nn.Linear(d_model, 128),
+                torch.nn.SiLU(),
+                torch.nn.Linear(128, 1),
+            )
+            delta_head.load_state_dict(raw_ck["disco_heads"]["delta_rl_head"], strict=True)
+            m._disco_delta_rl_head = delta_head.to("cuda").eval()
+            print(f"[agent] loaded DiscoRL residual head from: {ck}", flush=True)
         m.to("cuda").eval()
         print(f"[agent] checkpoint loaded: {ck}", flush=True)
         return m
@@ -185,6 +201,15 @@ class World4ScorerAgent(AutonomousAgent):
         ).unsqueeze(0).unsqueeze(0).to(self.dev)
         with torch.no_grad():
             out = self.model({"image": img_t, "ego_status": ego_t})
+            delta_rl_np = None
+            if getattr(self, "use_disco_residual", True) and getattr(self.model, "_disco_delta_rl_head", None) is not None:
+                delta_rl_np = (
+                    self.model._disco_delta_rl_head(out["candidate_states"])
+                    .squeeze(-1)[0]
+                    .float()
+                    .cpu()
+                    .numpy()
+                )
         props = out["proposals"][0].float().cpu().numpy()
         score = out["pdm_score"][0].float().cpu().numpy()
         if not (np.isfinite(props).all() and np.isfinite(score).all()):
@@ -198,6 +223,8 @@ class World4ScorerAgent(AutonomousAgent):
             ssd = float(score[sfin].std())
             if ssd > 1e-6:
                 score = score + ROUTE_ALIGN * ssd * self._route_align_bonus(props, pose)
+        if delta_rl_np is not None:
+            score = score + delta_rl_np
         bi = int(np.argmax(score))
         traj = props[bi]
         c, s = math.cos(pose[2]), math.sin(pose[2])

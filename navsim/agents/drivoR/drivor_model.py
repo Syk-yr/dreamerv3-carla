@@ -144,13 +144,22 @@ class DrivoRModel(nn.Module):
         self.b2d=config.b2d
 
 
-    def forward(self, features: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    def forward(
+        self,
+        features: Dict[str, torch.Tensor],
+        detach_traj: bool = True,
+        diag_grad_self_attn: bool = False,
+    ) -> Dict[str, torch.Tensor]:
         
         # ego status and initial traj tokens
         if self._config.full_history_status:
             ego_status: torch.Tensor = features["ego_status"].flatten(-2)
         else:
-            ego_status: torch.Tensor = features["ego_status"][:, -1]
+            ego_status: torch.Tensor = (
+                features["ego_status"][:, -1]
+                if features["ego_status"].ndim == 3
+                else features["ego_status"]
+            )
         
         ego_token = self.hist_encoding(ego_status)[:, None]
         log.debug(f"Ego features - {ego_token.shape}")
@@ -160,34 +169,35 @@ class DrivoRModel(nn.Module):
 
         batch_size = ego_status.shape[0]
 
+        if "scene_features" in features and features["scene_features"] is not None:
+            scene_features = features["scene_features"]
+        else:
+            scene_features = []
+            # image features
+            if self.num_cams > 0:
+                
+                if "image" in features :
+                    img = features["image"]
+                elif "camera_feature" in features:
+                    img = features["camera_feature"]
+                else:
+                    raise ValueError
 
+                scene_tokens = self.scene_embeds.repeat(batch_size, 1, 1, 1)
+                image_scene_tokens = self.image_backbone(img, scene_tokens)
 
-        scene_features = []
-        # image features
-        if self.num_cams > 0:
-            
-            if "image" in features :
-                img = features["image"]
-            elif "camera_feature" in features:
-                img = features["camera_feature"]
-            else:
-                raise ValueError
+                log.debug(f"Backbone image - {image_scene_tokens.shape}")
+                scene_features.append(image_scene_tokens)
 
-            scene_tokens = self.scene_embeds.repeat(batch_size, 1, 1, 1)
-            image_scene_tokens = self.image_backbone(img, scene_tokens)
+            # lidar features
+            if self.num_lidar > 0:
+                img = features["lidar_feature"]
+                scene_tokens = self.lidar_scene_embeds.repeat(batch_size, 1, 1, 1)
+                lidar_scene_tokens = self.lidar_backbone(img, scene_tokens)
+                log.debug(f"Backbone lidar - {lidar_scene_tokens.shape}")
+                scene_features.append(lidar_scene_tokens)
 
-            log.debug(f"Backbone image - {image_scene_tokens.shape}")
-            scene_features.append(image_scene_tokens)
-
-        # lidar features
-        if self.num_lidar > 0:
-            img = features["lidar_feature"]
-            scene_tokens = self.lidar_scene_embeds.repeat(batch_size, 1, 1, 1)
-            lidar_scene_tokens = self.lidar_backbone(img, scene_tokens)
-            log.debug(f"Backbone lidar - {lidar_scene_tokens.shape}")
-            scene_features.append(lidar_scene_tokens)
-
-        scene_features = torch.cat(scene_features, dim=1)
+            scene_features = torch.cat(scene_features, dim=1)
         log.debug(f"Scene features - {scene_features.shape}")
 
         # decode the trajectories; the head reads the last decoder layer
@@ -204,19 +214,25 @@ class DrivoRModel(nn.Module):
         output={}
         output["proposals"] = proposals
         output["proposal_list"] = proposal_list
+        output["scene_features"] = scene_features
+        output["ego_token"] = ego_token
 
         # scoring
         B,N,_,_=proposals.shape
 
-        embedded_traj = self.pos_embed(proposals.reshape(B, N, -1).detach())  # (B, N, d_model)
+        traj_flat = proposals.reshape(B, N, -1)
+        embedded_traj = self.pos_embed(traj_flat.detach() if detach_traj else traj_flat)  # (B, N, d_model)
         # each candidate's predicted state; the score heads read the sub-scores from it
-        tr_out = self.future_predictor(embedded_traj, scene_features)  # (B, N, d_model)
+        tr_out = self.future_predictor(
+            embedded_traj, scene_features, diag_grad_self_attn=diag_grad_self_attn
+        )  # (B, N, d_model)
         if self.training:
             # kept for the two auxiliary losses of the step (drivor_agent.compute_loss)
             self._realized_scene_feats = scene_features
             self._clover_ctx = (scene_features, ego_token)
 
         tr_out = tr_out+ego_token
+        output["candidate_states"] = tr_out
         pred_logit,pred_logit2, pred_agents_states, pred_area_logit ,bev_semantic_map,agent_states,agent_labels= self.scorer(proposals, tr_out)
 
         output["pred_logit"]=pred_logit

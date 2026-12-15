@@ -12,10 +12,7 @@ It is for example used in the ScenarioManager
 from __future__ import print_function
 
 import simple_watchdog_timer as swt
-try:
-    import thread
-except ImportError:
-    import _thread as thread
+import _thread as thread
 
 
 class Watchdog(object):

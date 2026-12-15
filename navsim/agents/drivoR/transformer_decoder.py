@@ -93,12 +93,15 @@ class Block(torch.nn.Module):
 
     def forward(self, 
                 x: torch.Tensor,
-                x_cross: torch.Tensor) -> torch.Tensor:
+                x_cross: torch.Tensor,
+                diag_grad_self_attn: bool = False) -> torch.Tensor:
 
+        q_norm = self.self_attn_norm(x)
+        kv_norm = q_norm.detach() if diag_grad_self_attn else q_norm
         x = x + self.self_attn_drop_path(
                         self.self_attn_ls(
                             self.self_attn(
-                                self.self_attn_norm(x))))
+                                q_norm, kv_norm)))
         
         x = x + self.cross_attn_drop_path(
                 self.cross_attn_ls(
@@ -136,11 +139,11 @@ class TransformerDecoder(torch.nn.Module):
         self.return_intermediate = True
 
 
-    def forward(self, x, x_cross):
+    def forward(self, x, x_cross, diag_grad_self_attn: bool = False):
         
         intermediate = []
         for _, layer in enumerate(self.layers):
-            x = layer(x, x_cross)
+            x = layer(x, x_cross, diag_grad_self_attn=diag_grad_self_attn)
             if self.return_intermediate:
                 intermediate.append(x)
 
@@ -170,11 +173,11 @@ class TransformerDecoderScorer(torch.nn.Module):
         self.return_intermediate = False
 
 
-    def forward(self, x, x_cross):
+    def forward(self, x, x_cross, diag_grad_self_attn: bool = False):
         
         intermediate = []
         for _, layer in enumerate(self.layers):
-            x = layer(x, x_cross)
+            x = layer(x, x_cross, diag_grad_self_attn=diag_grad_self_attn)
             if self.return_intermediate:
                 intermediate.append(x)
 
