@@ -36,9 +36,9 @@ lidar_pc:
   rotation: [0.0, 0.0, 0.0]
   channels: 64
   range: 50.0
-  points_per_second: 600000
-  rotation_frequency: 20.0
+  points_per_second: 300000
+  rotation_frequency: 10.0
   upper_fov: 10.0
   lower_fov: -30.0
-  sensor_tick: 0.0499995  # One scan per 0.05 s physics tick; avoid UE timer rounding.
+  sensor_tick: 0.0999995  # One scan per 0.1 s physics tick; avoid UE timer rounding.
   max_points: 100000

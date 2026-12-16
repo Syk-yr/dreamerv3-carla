@@ -5,9 +5,10 @@ Image and point-cloud feature construction adapted from transfuser_features.py.
 """
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
+
+from agent.navsim.camera_alignment import CAMERAS, aligned_camera, camera_panorama, camera_tensor
 
 from .transfuser_config import TransfuserConfig
 from .transfuser_model_v2 import V2TransfuserModel
@@ -52,13 +53,7 @@ def carla_rotation_matrix(rotation):
 
 
 def build_features(obs, config, lidar_rotation_matrix, route_distance=20.0, route_threshold=2.0):
-    cams = [np.asarray(obs[name]["data"]) for name in ("cam_l0", "cam_f0", "cam_r0")]
-    if any(cam.shape != (1080, 1920, 3) or cam.dtype != np.uint8 for cam in cams):
-        raise ValueError("DiffusionDrive camera inputs must be RGB uint8 1080x1920")
-    image = np.concatenate([cams[0][28:-28, 416:-416], cams[1][28:-28],
-                            cams[2][28:-28, 416:-416]], axis=1)
-    image = cv2.resize(image, (1024, 256))
-    camera = torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1))).float().div_(255.0)
+    camera = camera_tensor(camera_panorama([obs[name]["data"] for name in CAMERAS]))
 
     lidar = obs["lidar_pc"]
     count = int(lidar["count"])
@@ -100,6 +95,7 @@ class DiffusionDrivePlanner:
         anchors = np.load(anchor_path, allow_pickle=False)
         if anchors.shape != (20, 8, 2) or not np.isfinite(anchors).all():
             raise ValueError("expected finite DiffusionDrive anchors of shape (20, 8, 2)")
+        self.camera_style = None
         self.device = torch.device(device)
         self.config = TransfuserConfig()
         self.config.plan_anchor_path = str(anchor_path)
@@ -151,6 +147,8 @@ class DiffusionDrivePlanner:
         rows = [build_features(obs, self.config, self.lidar_rotation_matrix, self.route_distance,
                                self.route_threshold) for obs in observations]
         features = {k: torch.stack([row[k] for row in rows]).to(self.device) for k in rows[0]}
+        if self.camera_style is not None:
+            features["camera_feature"] = aligned_camera(features["camera_feature"], self.camera_style)
         shape = self.model._trajectory_head.plan_anchor.shape
         features["plan_noise"] = torch.stack([
             torch.randn(shape, device=self.device, generator=torch.Generator(device=self.device).manual_seed(seed))

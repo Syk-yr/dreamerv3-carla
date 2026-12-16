@@ -1,0 +1,26 @@
+defaults:
+  - drift
+  - _self_
+
+agent:
+  navsim:
+    env_wrapper:
+      kwargs:
+        input_states: [control, vel_xy, acc_xy, yaw_rate, route_heading, speed_limit]
+        acc_as_action: true
+navsim_run:
+  output: outputs/navsim/drift_hrssm_${port}_${now:%Y%m%d_%H%M%S}.jsonl
+hrssm:
+  mode: test                 # train collects real transitions and fits HRSSM; test freezes both models
+  run_dir: outputs/drift_hrssm_10hz
+  init_dir: null             # optional native 10 Hz Dreamer run with config.json and latest.pt
+  horizon: 15               # 10 or 15 at 0.1 s
+  steps: 0                  # vector ticks per invocation, 0 runs until interrupted
+  accel: 3.0                # m/s^2 at full throttle (nominal)
+  brake: 6.0                # m/s^2 at full brake (nominal)
+  reward_scale: 2.0
+  compile_bridge: true       # fuse small tensor ops on CUDA; first plan includes compilation
+  train_every: 32           # vector ticks between world-model updates
+  save_every: 100           # optimizer updates; also saves on normal exit / Ctrl+C
+  warmup_updates: 100       # fresh model uses Drift selection until trained
+  replay_size: 5000         # completed real transitions retained in RAM

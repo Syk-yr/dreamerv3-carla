@@ -618,6 +618,7 @@ class RlBirdviewWrapper(gym.Wrapper):
         info = info_ma[self._ev_id]
         obs = self.update_obs(obs, is_first=False, done = done, info = info,reward=reward)
         info["discount"] = np.float32(not obs["is_terminal"])
+        info["sim_time"] = self.env.unwrapped.timestamp["relative_simulation_time"]
         obs = self.add_interaction_metrics(obs, ttc_hint=self.ttc_from_info(info))
 
         if self._diagnostic is not None:

@@ -27,7 +27,7 @@ navsim_run:
   seed: 0
   replan_interval: 0.5
   trajectory_interval: 0.5
-  control_interval: 0.05
+  control_interval: 0.1
   max_speed: 8.0
   trajectory_reference_offset: 0.0
   route_distance: 20.0

@@ -14,7 +14,7 @@ from envs.gym_carla_rlbirdview import env_configs_from_cfg, make_env_fn, start_c
 from envs.navsim_control import NavsimTrajectoryController
 
 
-def drive(envs, ports, planner, run, period, write):
+def drive(envs, ports, planner, run, period, write, initial_obs=None):
     """Workers advance in parallel. Indices stay bound to their original ports across auto-resets."""
     n = len(ports)
     episodes = [1] * n
@@ -69,8 +69,7 @@ def drive(envs, ports, planner, run, period, write):
                 steps[i] += 1
 
 
-@hydra.main(config_path="configs", config_name="diffusion", version_base="1.1")
-def main(cfg):
+def run_planner(cfg, drive_fn, evaluation=True):
     run = cfg.navsim_run
     if getattr(run, "planner", "diffusiondrive") == "drift":
         from agent.navsim.drift_planner.adapter import DriftPlanner as Planner
@@ -98,20 +97,25 @@ def main(cfg):
             raise ValueError("Configure at least one CARLA server in train_envs")
         for conf in configs:
             conf["env_configs"].setdefault("full_route", True)
-        envs = SubprocVecEnv([make_env_fn(cfg, conf, evaluation=True) for conf in configs], start_method="spawn")
-        envs.reset()  # Only the initial reset comes from this entry point.
+        envs = SubprocVecEnv([make_env_fn(cfg, conf, evaluation=evaluation) for conf in configs], start_method="spawn")
+        initial_obs = envs.reset()  # Only the initial reset comes from this entry point.
         envs.env_method("validate_simulation_timing", dt)
         planner = Planner(checkpoint, anchor, device=str(run.device), seed=int(run.seed),
                           route_distance=float(run.route_distance), route_threshold=float(run.route_threshold),
                           lidar_rotation=cfg.agent[cfg.actors[cfg.ev_id].agent].obs_configs.lidar_pc.rotation)
+        profile = run.get("camera_profile")
+        if profile:
+            from agent.navsim.camera_alignment import load_profile
+            profile = hydra.utils.to_absolute_path(str(Path(profile).expanduser()))
+            load_profile(planner, profile, checkpoint)
         ports = [int(conf["port"]) for conf in configs]
         with output.open("w", encoding="utf8", buffering=1) as log:
             def write(record):
                 log.write(json.dumps(record, allow_nan=False, default=lambda v: v.tolist() if isinstance(v, np.ndarray)
                                      else v.item() if isinstance(v, np.generic) else str(v)) + "\n")
-            write(dict(event="run", ports=ports, checkpoint=checkpoint, anchor=anchor, control_interval=dt,
+            write(dict(event="run", ports=ports, camera_profile=profile, checkpoint=checkpoint, anchor=anchor, control_interval=dt,
                        replan_interval=replan, trajectory_interval=float(run.trajectory_interval)))
-            drive(envs, ports, planner, run, round(replan/dt), write)
+            drive_fn(envs, ports, planner, run, round(replan/dt), write, initial_obs)
     finally:
         try:
             if envs is not None:
@@ -120,6 +124,11 @@ def main(cfg):
         finally:
             if manager is not None:
                 stop_carla_servers(manager.env_configs)
+
+
+@hydra.main(config_path="configs", config_name="diffusion", version_base="1.1")
+def main(cfg):
+    run_planner(cfg, drive)
 
 
 if __name__ == "__main__":

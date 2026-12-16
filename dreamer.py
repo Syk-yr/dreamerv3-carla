@@ -31,10 +31,10 @@ import time
 
 to_np = lambda x: x.detach().cpu().numpy()
 
-def get_cfg():
+def get_cfg(argv=None):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--configs", nargs="+")
-    args, remaining = parser.parse_known_args()
+    args, remaining = parser.parse_known_args(argv)
     configs = yaml.safe_load(
         (pathlib.Path(__file__).parent / "configs.yaml").read_text(encoding="utf-8")
     )

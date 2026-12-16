@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import cv2
+from agent.navsim.camera_alignment import CAMERAS, aligned_camera, camera_panorama, camera_tensor
 from .drift_config import DriftConfig
 from .drift_model import DriftModel
 
@@ -44,13 +44,7 @@ def carla_rotation_matrix(rotation):
     return (rz @ ry @ rx).astype(np.float32)
 
 def build_features(obs, config, lidar_rotation_matrix, route_distance=20.0, route_threshold=2.0):
-    cams = [np.asarray(obs[name]["data"]) for name in ("cam_l0", "cam_f0", "cam_r0")]
-    if any(cam.shape != (1080, 1920, 3) or cam.dtype != np.uint8 for cam in cams):
-        raise ValueError("DiffusionDrive camera inputs must be RGB uint8 1080x1920")
-    image = np.concatenate([cams[0][28:-28, 416:-416], cams[1][28:-28],
-                            cams[2][28:-28, 416:-416]], axis=1)
-    image = cv2.resize(image, (1024, 256))
-    camera = torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1))).float().div_(255.0)
+    camera = camera_tensor(camera_panorama([obs[name]["data"] for name in CAMERAS]))
 
     lidar = obs["lidar_pc"]
     count = int(lidar["count"])
@@ -91,6 +85,7 @@ class DriftPlanner:
             raise FileNotFoundError("Drift requires an existing trained checkpoint and anchor file")
         if lidar_rotation is None:
             raise ValueError("lidar_rotation must be provided from the LiDAR observation config")
+        self.camera_style = None
         self.device = torch.device(device)
         self.config = DriftConfig(anchor_path=str(anchor_path), image_pretrained=False)
         self.lidar_rotation_matrix = carla_rotation_matrix(lidar_rotation)
@@ -109,13 +104,24 @@ class DriftPlanner:
         self.model.to(self.device).eval()
 
     @torch.inference_mode()
-    def predict_batch(self, observations, seeds):
-        if not observations or len(observations) != len(seeds):
-            raise ValueError("expected one seed per observation")
+    def predict_candidates(self, observations):
+        """All 20 candidates and native selection logits on the planner device."""
+        if not observations:
+            raise ValueError("Expected at least one observation")
         rows = [build_features(obs, self.config, self.lidar_rotation_matrix,
                                self.route_distance, self.route_threshold) for obs in observations]
         features = {key: torch.stack([row[key] for row in rows]).to(self.device) for key in rows[0]}
-        trajectories = self.model(features)["trajectory"].cpu().numpy()
-        if trajectories.shape != (len(rows), 8, 3) or not np.isfinite(trajectories).all():
-            raise ValueError("Drift returned invalid trajectories")
-        return trajectories
+        if self.camera_style is not None:
+            features["camera_feature"] = aligned_camera(features["camera_feature"], self.camera_style)
+        output = self.model(features)
+        poses, logits = output["trajectory_candidates"], output["mode_logits"]
+        if poses.shape != (len(rows), 20, 8, 3) or logits.shape != poses.shape[:2]:
+            raise ValueError("Unexpected Drift candidate or logit shape")
+        return poses, logits
+
+    @torch.inference_mode()
+    def predict_batch(self, observations, seeds):
+        if len(observations) != len(seeds):
+            raise ValueError("expected one seed per observation")
+        poses, logits = self.predict_candidates(observations)
+        return poses[torch.arange(len(poses), device=self.device), logits.argmax(1)].cpu().numpy()
