@@ -20,12 +20,15 @@ Key guarantees:
 import argparse
 from collections import Counter, defaultdict
 import copy
-import glob
 import hashlib
 import json
 import math
 import os
 import statistics
+import tempfile
+from contextlib import ExitStack
+import random
+from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 import zlib
@@ -94,42 +97,44 @@ SKILL_FAMILIES = {
 }
 
 
-def _try_load_carla_planners():
-    """Load offline CARLA OpenDRIVE maps + GlobalRoutePlanner(1.0m) if available."""
-    carla_root = os.environ.get("CARLA_ROOT", "/home/syk/CARLA_0.9.15")
-    for p in (
-        os.path.join(carla_root, "PythonAPI", "carla"),
-        os.path.join(carla_root, "PythonAPI"),
-    ):
-        if os.path.isdir(p) and p not in sys.path:
-            sys.path.insert(0, p)
-    try:
-        import carla
-        from agents.navigation.global_route_planner import GlobalRoutePlanner
-    except Exception:
-        return {}
+def _load_carla_planners(towns):
+    """Fail closed. A partial map installation must never produce a GRP manifest."""
+    root = Path(os.environ.get("CARLA_ROOT", "/root/autodl-tmp/CARLA_0.9.15"))
+    sys.path[:0] = [str(root / "PythonAPI/carla"), str(root / "PythonAPI")]
+    import carla
+    from agents.navigation.global_route_planner import GlobalRoutePlanner
 
-    xodr_dirs = [
-        os.path.join(carla_root, "CarlaUE4", "Content", "Carla", "Maps", "OpenDrive"),
-        os.path.join(carla_root, "CarlaUE4", "Content", "Carla", "Maps"),
-    ]
+    files = {p.stem: p for p in (root / "CarlaUE4/Content/Carla/Maps").rglob("*.xodr")}
+    missing = set(towns) - files.keys()
+    if missing:
+        raise FileNotFoundError(f"Missing OpenDRIVE maps under {root}: {sorted(missing)}")
     planners = {}
-    for d in xodr_dirs:
-        if not os.path.isdir(d):
-            continue
-        for xp in sorted(glob.glob(os.path.join(d, "**", "*.xodr"), recursive=True)):
-            town = os.path.splitext(os.path.basename(xp))[0]
-            if town in planners:
-                continue
-            try:
-                with open(xp, "r", encoding="utf-8", errors="ignore") as f:
-                    cmap = carla.Map(town, f.read())
-                planners[town] = (carla, cmap, GlobalRoutePlanner(cmap, 1.0))
-            except Exception:
-                pass
-    if planners:
-        print(f"[build_routes] Loaded GlobalRoutePlanner (1.0m) for {len(planners)} OpenDRIVE maps.")
-    return planners
+    for town in sorted(towns):
+        cmap = carla.Map(town, files[town].read_text(encoding="utf-8"))
+        planners[town] = (carla, cmap, GlobalRoutePlanner(cmap, 1.0))
+    print(f"[build_routes] GlobalRoutePlanner (1.0 m): {sorted(planners)}")
+    return planners, {town: _sha256_file(files[town]) for town in sorted(towns)}
+
+
+def partition_routes(routes, num_envs, seed=0):
+    """Round-robin within each family, continuing across boundaries for equal sizes."""
+    if not 1 <= num_envs <= len(routes):
+        raise ValueError(f"num_envs must be between 1 and {len(routes)}")
+    by_family = defaultdict(list)
+    for r in routes:
+        by_family[assign_skill_family(r.find("scenarios/scenario").attrib["type"])].append(r)
+    rng = random.Random(seed)
+    buckets = [[] for _ in range(num_envs)]
+    offset = 0
+    for family in sorted(by_family):
+        group = by_family[family]
+        rng.shuffle(group)
+        for r in group:
+            buckets[offset % num_envs].append(r)
+            offset += 1
+    for bucket in buckets:
+        rng.shuffle(bucket)
+    return buckets
 
 
 def _xyz(elem):
@@ -173,6 +178,8 @@ def _seg_dist_2d(a, b, p):
 
 def _trace_or_densify_route(town: str, wps, planners: dict):
     """Trace route at 1m resolution via CARLA GlobalRoutePlanner if available, else 1m polyline."""
+    if planners and town not in planners:
+        raise ValueError(f"No planner for {town}")
     if town in planners and len(wps) >= 2:
         carla_mod, _, grp = planners[town]
         pts = []
@@ -180,6 +187,8 @@ def _trace_or_densify_route(town: str, wps, planners: dict):
             l0 = carla_mod.Location(x=wps[i][0], y=wps[i][1], z=wps[i][2])
             l1 = carla_mod.Location(x=wps[i + 1][0], y=wps[i + 1][1], z=wps[i + 1][2])
             trace = grp.trace_route(l0, l1)
+            if not trace:
+                raise RuntimeError(f"Empty GRP trace in {town}: {l0} to {l1}")
             for j, (wp, _) in enumerate(trace):
                 if pts and j == 0 and _dist3d(pts[-1], (wp.transform.location.x, wp.transform.location.y, wp.transform.location.z)) < 0.25:
                     continue
@@ -220,8 +229,8 @@ def _trace_or_densify_route(town: str, wps, planners: dict):
     return pts
 
 
-def _is_trigger_valid_on_trace(txyz, tyaw: float, dense_pts, dist_thresh: float = 5.0, angle_thresh: float = 15.0) -> bool:
-    """Exact replica of RouteParser.is_scenario_at_route(trigger_transform, route)."""
+def _is_trigger_valid_on_trace(txyz, tyaw: float, dense_pts, dist_thresh: float = 2.0, angle_thresh: float = 10.0) -> bool:
+    """Use RouteParser distance and yaw thresholds, with symmetric height rejection."""
     for rx, ry, rz, ryaw in dense_pts:
         dpos = math.hypot(txyz[0] - rx, txyz[1] - ry)
         dz = abs(txyz[2] - rz)
@@ -241,7 +250,7 @@ def _verify_scenario_completion_on_trace(town: str, scen_elem, dense_pts, planne
         return True
     sf = scen_elem.find("start_actor_flow")
     if sf is None:
-        return True
+        return False
     sxyz = _xyz(sf)
 
     if town in planners:
@@ -252,9 +261,21 @@ def _verify_scenario_completion_on_trace(town: str, scen_elem, dense_pts, planne
         sink2 = src_wp.get_left_lane()
         if sink2 is None or sink2.lane_type != carla_mod.LaneType.Driving:
             return False
+        end = scen_elem.find("end_actor_flow")
+        if end is None:
+            return False
+        sink1 = cmap.get_waypoint(carla_mod.Location(*_xyz(end)))
+        source2 = sink1.get_left_lane() if sink1 is not None else None
+        if source2 is None or source2.lane_type != carla_mod.LaneType.Driving:
+            return False
         loc = sink2.transform.location
         fwd = sink2.transform.get_forward_vector()
-        for rx, ry, rz, _ in dense_pts:
+        trig = scen_elem.find("trigger_point")
+        started = False
+        for rx, ry, rz, ryaw in dense_pts:
+            if not started:
+                started = _is_trigger_valid_on_trace(_xyz(trig), float(trig.get("yaw", 0)), [(rx, ry, rz, ryaw)])
+                continue
             dx, dy, dz = rx - loc.x, ry - loc.y, rz - loc.z
             dist = math.sqrt(dx * dx + dy * dy + dz * dz)
             dot = dx * fwd.x + dy * fwd.y + dz * fwd.z
@@ -357,7 +378,10 @@ def _is_overlapping_index(
             if _dist2d(txyz, ref_xyz) < min_trig_dist_m:
                 return True
     for ref_dense in ref_index[town]["polylines"]:
-        if _max_contiguous_3d_overlap_m(dense_pts, ref_dense, d3d_thresh=1.5, yaw_thresh_deg=10.0) >= max_contiguous_m:
+        # Sampling on differently curved lanes can give different contiguous
+        # lengths in each direction. Reject either trace crossing the limit.
+        if (_max_contiguous_3d_overlap_m(dense_pts, ref_dense) >= max_contiguous_m or
+                _max_contiguous_3d_overlap_m(ref_dense, dense_pts) >= max_contiguous_m):
             return True
     return False
 
@@ -404,7 +428,7 @@ def _slice_official_onlane_route(
         best_td = 1e9
         for i, (rx, ry, rz, ryaw) in enumerate(full_trace):
             d = math.hypot(rx - tx, ry - ty)
-            if d < 5.0 and abs(rz - tz) < 5.0 and _angle_diff_deg(tyaw_deg, ryaw) < 15.0:
+            if d < 2.0 and abs(rz - tz) < 2.0 and _angle_diff_deg(tyaw_deg, ryaw) < 10.0:
                 if d < best_td:
                     best_td = d
                     t_idx = i
@@ -543,10 +567,24 @@ def main():
     ap.add_argument("--min-trig-dist-m", type=float, default=35.0)
     ap.add_argument("--max-contiguous-overlap-m", type=float, default=25.0)
     ap.add_argument("--max-arc-len-m", type=float, default=450.0)
-    ap.add_argument("--num-envs", type=int, default=4)
+    ap.add_argument("--num-envs", type=int, default=3)
+    ap.add_argument("--offline", action="store_true", help="Explicit polyline preview only. Not accepted for training.")
     args = ap.parse_args()
 
-    planners = _try_load_carla_planners()
+    if args.offline:
+        preview = Path(_DATA_DIR) / "offline_preview"
+        for key, name in (("out_prefix", "bench2drive_rl_train"), ("dev_out", "bench2drive_rl_dev20.xml"),
+                          ("manifest_out", "bench2drive_rl_manifest.json")):
+            if getattr(args, key) == os.path.join(_DATA_DIR, name):
+                setattr(args, key, str(preview / name))
+    with ExitStack() as stack:
+        _build(args, stack)
+
+
+def _build(args, stack):
+    towns = {r.attrib["town"] for p in (args.test_xml, args.val004_xml, args.train_xml, args.val_xml)
+             if os.path.isfile(p) for r in ET.parse(p).iterfind("route")}
+    planners, map_hashes = ({}, {}) if args.offline else _load_carla_planners(towns)
     backend_name = "carla_global_route_planner_1m" if planners else "offline_polyline_1m"
 
     # 1. Index all 220 official evaluation routes from bench2drive220.xml
@@ -590,7 +628,8 @@ def main():
         if _arc_length_m(dense_pts) > args.max_arc_len_m:
             continue
         tp, txyz, tyaw = scens[0]
-        if not _is_trigger_valid_on_trace(txyz, tyaw, dense_pts):
+        if (not _is_trigger_valid_on_trace(txyz, tyaw, dense_pts)
+                or not _verify_scenario_completion_on_trace(town, r.find("scenarios/scenario"), dense_pts, planners)):
             continue
         if _is_overlapping_index(
             town, dense_pts, scens, test_index, args.min_trig_dist_m, args.max_contiguous_overlap_m
@@ -598,7 +637,7 @@ def main():
             n_leaked_test += 1
             continue
         if _is_overlapping_index(
-            town, dense_pts, scens, accepted_index, 15.0, args.max_contiguous_overlap_m
+            town, dense_pts, scens, accepted_index, args.min_trig_dist_m, args.max_contiguous_overlap_m
         ):
             n_internal_dup += 1
             continue
@@ -641,7 +680,7 @@ def main():
             ):
                 continue
             if _is_overlapping_index(
-                town, s_dense, s_scens, accepted_index, 25.0, args.max_contiguous_overlap_m
+                town, s_dense, s_scens, accepted_index, args.min_trig_dist_m, args.max_contiguous_overlap_m
             ):
                 continue
             next_synth_id += 1
@@ -679,45 +718,72 @@ def main():
     train_routes = [x[0] for x in train_items]
     dev_routes = [x[0] for x in dev_items]
 
-    # 5. Write Dev-20 XML, Master Train XML, and K environment skill-partitioned XMLs
-    dev_root = ET.Element("routes")
-    for r in dev_routes:
-        dev_root.append(copy.deepcopy(r))
-    ET.indent(dev_root, space="   ")
-    ET.ElementTree(dev_root).write(args.dev_out, encoding="utf-8", xml_declaration=True)
-
-    master_root = ET.Element("routes")
+    missing = test_skills - {x[3][0][0] for x in train_items}
+    if missing or len(dev_items) != 20:
+        raise ValueError(f"Refusing incomplete suite. Missing skills={sorted(missing)}, dev={len(dev_items)}")
+    # The 0.0.4 source duplicated 35418's bicycle flow in 35623, 100 m
+    # away from the actual ego junction. Use the matching official training
+    # approach. Keep the original ego route, flow speed and spacing.
+    repairs = []
     for r in train_routes:
-        master_root.append(copy.deepcopy(r))
-    ET.indent(master_root, space="   ")
-    master_path = f"{args.out_prefix}.xml"
-    ET.ElementTree(master_root).write(master_path, encoding="utf-8", xml_declaration=True)
-
-    env_buckets = defaultdict(list)
-    for r in train_routes:
+        if r.get("town") != "Town12" or r.get("id") != "35623":
+            continue
         sc = r.find("scenarios/scenario")
-        tp = sc.attrib["type"] if sc is not None else ""
-        fam = assign_skill_family(tp) % args.num_envs
-        env_buckets[fam].append(r)
+        src = sc.find("start_actor_flow")
+        if sc.get("type") != "CrossingBicycleFlow" or _xyz(src) != (853.9, 3928.4, 370.5):
+            continue
+        matches = [s for route in long_sources if route.get("town") == "Town12" and route.get("id") == "14"
+                   for s in route.findall("scenarios/scenario[@type='CrossingBicycleFlow']")
+                   if _dist2d(_xyz(s.find("trigger_point")), _xyz(sc.find("trigger_point"))) < 10]
+        if len(matches) != 1:
+            raise ValueError("Town12 route 35623 needs the bicycle flow from routes_training.xml route 14")
+        src.attrib.update(matches[0].find("start_actor_flow").attrib)
+        sc.remove(sc.find("end_actor_flow"))
+        repairs.append({"route_id": "35623", "source": "routes_training.xml/14/CrossingBicycleFlow_4",
+                        "field": "start_actor_flow", "remove_stale_end": True})
+    env_buckets = partition_routes(train_routes, args.num_envs)
 
-    env_paths = []
-    for env_id in range(args.num_envs):
-        env_root = ET.Element("routes")
-        for r in env_buckets[env_id]:
-            env_root.append(copy.deepcopy(r))
-        ET.indent(env_root, space="   ")
-        env_path = f"{args.out_prefix}_env{env_id}.xml"
-        ET.ElementTree(env_root).write(env_path, encoding="utf-8", xml_declaration=True)
-        env_paths.append(env_path)
+    # 5. Stage the entire suite. Failed audits must not replace a working split.
+    dirs, staged = {}, {}
+    def destination(path):
+        folder = Path(path).resolve().parent
+        if folder not in dirs:
+            folder.mkdir(exist_ok=True, parents=True)
+            dirs[folder] = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=folder)))
+        if path in staged:
+            raise ValueError(f"Duplicate suite destination {path}")
+        staged[path] = dirs[folder] / Path(path).name
+        return staged[path]
+
+    def write_xml(path, rows):
+        root = ET.Element("routes")
+        root.extend(copy.deepcopy(rows))
+        ET.indent(root, space="   ")
+        ET.ElementTree(root).write(destination(path), encoding="utf-8", xml_declaration=True)
+
+    master_path = f"{args.out_prefix}.xml"
+    write_xml(args.dev_out, dev_routes)
+    write_xml(master_path, train_routes)
+    env_paths = [f"{args.out_prefix}_env{i}.xml" for i in range(args.num_envs)]
+    for path, rows in zip(env_paths, env_buckets):
+        write_xml(path, rows)
 
     # 6. Post-write audit: reload written XMLs from disk and re-verify arc length, triggers,
     #    completion geometry, and 0 pairwise overlaps (Train-Test, Dev-Test, Train-Dev, Train-Train)
-    reloaded_train = ET.parse(master_path).getroot().findall("route")
-    reloaded_dev = ET.parse(args.dev_out).getroot().findall("route")
+    reloaded_train = ET.parse(staged[master_path]).getroot().findall("route")
+    reloaded_dev = ET.parse(staged[args.dev_out]).getroot().findall("route")
 
     reloaded_dev_sigs = [_extract_route_signature(r, planners) for r in reloaded_dev]
     reloaded_dev_index = defaultdict(lambda: {"triggers": [], "polylines": []})
-    for town, _, dense_pts, scens in reloaded_dev_sigs:
+    for r, (town, _, dense_pts, scens) in zip(reloaded_dev, reloaded_dev_sigs):
+        tp, xyz, yaw = scens[0]
+        if (_arc_length_m(dense_pts) > args.max_arc_len_m
+                or not _is_trigger_valid_on_trace(xyz, yaw, dense_pts)
+                or not _verify_scenario_completion_on_trace(town, r.find("scenarios/scenario"), dense_pts, planners)
+                or any(_is_overlapping_index(town, dense_pts, scens, idx,
+                                            args.min_trig_dist_m, args.max_contiguous_overlap_m)
+                       for idx in (test_index, reloaded_dev_index))):
+            raise ValueError(f"Invalid or overlapping dev route {r.attrib['id']} ({tp})")
         reloaded_dev_index[town]["triggers"].append((scens[0][0], scens[0][1]))
         reloaded_dev_index[town]["polylines"].append(dense_pts)
 
@@ -728,22 +794,14 @@ def main():
         rid = r.attrib["id"]
         town, _, dense_pts, scens = _extract_route_signature(r, planners)
         arc_m = _arc_length_m(dense_pts)
-        assert arc_m <= args.max_arc_len_m + 1.0, f"Reloaded train route {rid} arc_len={arc_m:.1f}m > {args.max_arc_len_m}m!"
         tp, txyz, tyaw = scens[0]
-        assert _is_trigger_valid_on_trace(txyz, tyaw, dense_pts), f"Reloaded train route {rid} trigger mismatch!"
-        sc_elem = r.find("scenarios/scenario")
-        assert _verify_scenario_completion_on_trace(town, sc_elem, dense_pts, planners), (
-            f"Reloaded train route {rid} ({tp}) fails natural scenario completion check!"
-        )
-        assert not _is_overlapping_index(
-            town, dense_pts, scens, test_index, args.min_trig_dist_m, args.max_contiguous_overlap_m
-        ), f"Reloaded train route {rid} overlaps test set!"
-        assert not _is_overlapping_index(
-            town, dense_pts, scens, reloaded_dev_index, 15.0, args.max_contiguous_overlap_m
-        ), f"Reloaded train route {rid} overlaps dev set!"
-        assert not _is_overlapping_index(
-            town, dense_pts, scens, seen_train_index, 15.0, args.max_contiguous_overlap_m
-        ), f"Reloaded train route {rid} internally overlaps another train route!"
+        if (arc_m > args.max_arc_len_m
+                or not _is_trigger_valid_on_trace(txyz, tyaw, dense_pts)
+                or not _verify_scenario_completion_on_trace(town, r.find("scenarios/scenario"), dense_pts, planners)
+                or any(_is_overlapping_index(town, dense_pts, scens, idx,
+                                            args.min_trig_dist_m, args.max_contiguous_overlap_m)
+                       for idx in (test_index, reloaded_dev_index, seen_train_index))):
+            raise ValueError(f"Invalid or overlapping train route {rid} ({tp})")
         seen_train_index[town]["triggers"].append((tp, txyz))
         seen_train_index[town]["polylines"].append(dense_pts)
         train_arcs.append(arc_m)
@@ -752,16 +810,25 @@ def main():
     dev_skills = {x[3][0][0] for x in reloaded_dev_sigs}
     manifest = {
         "backend": backend_name,
+        "opendrive_sha256": map_hashes,
+        "test_sha256": _sha256_file(args.test_xml),
+        "min_trigger_spacing_m": args.min_trig_dist_m,
+        "max_contiguous_overlap_m": args.max_contiguous_overlap_m,
+        "trigger_distance_m": 2.0,
+        "trigger_yaw_deg": 10.0,
+        "partition": "balanced_by_family",
+        "scenario_repairs": repairs,
+        "corridor_check": "bidirectional",
         "num_envs": args.num_envs,
         "max_arc_len_m": args.max_arc_len_m,
         "train_xml": os.path.relpath(master_path, _REPO),
-        "train_sha256": _sha256_file(master_path),
+        "train_sha256": _sha256_file(staged[master_path]),
         "train_route_ids": [r.attrib["id"] for r in reloaded_train],
         "train_num_skills": len(train_skills),
         "train_median_arc_m": round(float(statistics.median(train_arcs)), 1),
         "train_max_arc_m": round(float(max(train_arcs)), 1),
         "dev_xml": os.path.relpath(args.dev_out, _REPO),
-        "dev_sha256": _sha256_file(args.dev_out),
+        "dev_sha256": _sha256_file(staged[args.dev_out]),
         "dev_route_ids": [r.attrib["id"] for r in reloaded_dev],
         "dev_num_skills": len(dev_skills),
         "dev_skills": sorted(dev_skills),
@@ -769,14 +836,22 @@ def main():
             {
                 "env_id": i,
                 "path": os.path.relpath(p, _REPO),
-                "sha256": _sha256_file(p),
+                "sha256": _sha256_file(staged[p]),
                 "num_routes": len(env_buckets[i]),
             }
             for i, p in enumerate(env_paths)
         ],
     }
-    with open(args.manifest_out, "w", encoding="utf-8") as mf:
+    master_ids = manifest["train_route_ids"]
+    actual_ids = [r.get("id") for p in env_paths for r in ET.parse(staged[p]).iterfind("route")]
+    if Counter(actual_ids) != Counter(master_ids) or len(set(actual_ids)) != len(actual_ids):
+        raise ValueError("Invalid worker coverage")
+    with destination(args.manifest_out).open("w", encoding="utf-8") as mf:
         json.dump(manifest, mf, indent=2)
+        mf.write("\n")
+    # Install the manifest last. Readers verify hashes before accepting any split.
+    for path, tmp in staged.items():
+        tmp.replace(path)
 
     print(
         f"[build_routes] Post-write audit PASSED (backend={backend_name}, 0 Train-Test/Dev-Test/Train-Dev/Train-Train overlaps)! "

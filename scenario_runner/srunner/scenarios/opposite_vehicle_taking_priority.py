@@ -13,6 +13,7 @@ priority, e.g. by running a red traffic light.
 from __future__ import print_function
 
 import py_trees
+import os
 import carla
 
 from scenario_runner.srunner.scenariomanager.carla_data_provider import CarlaDataProvider
@@ -120,7 +121,11 @@ class OppositeVehicleJunction(BasicScenario):
 
         # Spawn the actor and move it below ground
         opposite_actor = CarlaDataProvider.request_new_actor(
-            'vehicle.*', self._spawn_location, attribute_filter={'special_type': 'emergency'})
+            'vehicle.*', self._spawn_location, attribute_filter={'special_type': 'emergency'},
+            # In the training suite the firetruck can intersect the road
+            # mesh at spawn. Keep the selected blueprint and actual start
+            # pose, and only retry the temporary, pre-activation placement.
+            staging_lift=1.2 if os.getenv("DISCO_SERVER_SOCK") or os.getenv("DISCO_TRAIN_ROLLOUT") == "1" else 0)
         if not opposite_actor:
             raise Exception("Couldn't spawn the actor")
         lights = opposite_actor.get_light_state()

@@ -2893,8 +2893,15 @@ class ActorFlow(AtomicBehavior):
         self._collision_sensor_list = []
 
         self._terminated = False
+        self._hero = None
+        self._release_distance = float("inf")
 
     def initialise(self):
+        if os.getenv("DISCO_FLOW_DORMANCY_GUARD") == "1":
+            active = getattr(self._world.get_settings(), "actor_active_distance", 0)
+            if active >= 600:
+                self._hero = CarlaDataProvider.get_hero_actor()
+                self._release_distance = active - 5.
         if self._initial_actors:
             grp = CarlaDataProvider.get_global_route_planner()
             plan = grp.trace_route(self._source_location, self._sink_location)
@@ -2939,8 +2946,8 @@ class ActorFlow(AtomicBehavior):
         self._actor_list.append(actor)
 
     def update(self):
-        """Controls the created actors and creaes / removes other when needed"""
-        # Control the vehicles, removing them when needed
+        """Control the flow and retire vehicles at the sink."""
+        hero = CarlaDataProvider.get_location(self._hero) if self._hero is not None else None
         for actor, sensor in zip(list(self._actor_list), list(self._collision_sensor_list)):
             location = CarlaDataProvider.get_location(actor)
             if not location:
@@ -2950,9 +2957,25 @@ class ActorFlow(AtomicBehavior):
                 if sensor is not None:
                     sensor.stop()
                     sensor.destroy()
-                self._collision_sensor_list.remove(sensor)
+                self._collision_sensor_list.pop(self._actor_list.index(actor))
                 actor.destroy()
                 self._actor_list.remove(actor)
+            elif (sensor is not None and hero is not None
+                  and location.distance(hero) > self._release_distance
+                  and self._source_location.distance(location) >
+                      self._source_location.distance(self._sink_location) + 100.):
+                # CARLA 0.9.15 can segfault in ASensor::EndPlay on dormancy.
+                # Deleting only the sensor leaves a dangling child entry.
+                # Only remove the pair after the flow has passed its sink
+                # by >100 m AND is about to leave the active radius. Enabled
+                # for training/dev only. Never touch hero/criterion sensors.
+                sensor.stop()
+                sensor.destroy()
+                self._collision_sensor_list.pop(self._actor_list.index(actor))
+                actor.destroy()
+                self._actor_list.remove(actor)
+                print("[CARLA] retired distant flow vehicle={} distance={:.1f}m beyond_sink={:.1f}m".format(
+                    actor.id, location.distance(hero), sink_distance), flush=True)
 
         # Spawn new actors if needed
         if len(self._actor_list) == 0:

@@ -1,30 +1,22 @@
 #!/usr/bin/env python3
 """bench2drive/w4s_disco_model.py
 
-In-place integration of World4Scorer (DrivoRModel) with DiscoRL (Disco103).
-- Reuses DrivoRModel as the single unified Agent (zero external Actor/Critic networks).
-- Maps the 64 dynamic trajectory proposals to Disco103's discrete action space (A = 64).
-- Reuses SharedFuturePredictor's candidate states z_{t,i} (256-d) for Disco103 heads
-  (logits, y, z, q, aux_pi) and a zero-initialized RL game-theoretic residual head Delta_RL.
-- Exports checkpoints in dual format: top-level "state_dict" is 100% strict-compatible
-  with original DrivoRModel and World4ScorerAgent._load(), while "disco_heads",
-  "ref_generator", and "learner_state" store the full training state for exact resume.
+The shared future predictor produces one 256-dimensional state per candidate.
+The current proposal pool determines the action policy. On replay, the historical
+plan is scored separately to train the action-conditioned outputs. Checkpoints
+include a plain DrivoR state dict, the additional heads, the reference generator
+and the learner state. Resuming does not reproduce simulation or buffer state.
 """
 import copy
 import os
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
+import w4s_policy
 
 from navsim.agents.drivoR.drivor_model import DrivoRModel
-from navsim.agents.drivoR.layers.image_encoder import grid_mask as _gm
 from disco_rl.value_fns import value_utils
-
-# Ensure GridMask handles non-contiguous tensors cleanly across PyTorch versions
-_orig_gm_forward = _gm.GridMask.forward
-_gm.GridMask.forward = lambda self, x: _orig_gm_forward(self, x.contiguous())
 
 SUB_KEYS = [
     "no_at_fault_collisions",
@@ -60,7 +52,12 @@ class World4ScorerDiscoModel(nn.Module):
         max_abs_value: float = 300.0,
     ):
         super().__init__()
+        if base_ckpt_path:
+            cfg = copy.deepcopy(cfg)
+            cfg.image_backbone.load_pretrained = False
         self.cfg = cfg
+        self.residual_cap = 0.0
+        self.joint_residual_gradient = False
         self.prediction_size = int(prediction_size)
         self.num_bins = int(num_bins)
         self.max_abs_value = float(max_abs_value)
@@ -112,13 +109,15 @@ class World4ScorerDiscoModel(nn.Module):
         self.ref_traj_head = copy.deepcopy(self.w4s.traj_head).eval().requires_grad_(False)
 
         self._loaded_learner_state: Optional[Dict[str, Any]] = None
-        if base_ckpt_path and os.path.exists(base_ckpt_path):
+        self.checkpoint_train_sha256 = None
+        if base_ckpt_path:
             self.load_from_checkpoint(base_ckpt_path)
 
         # 4. Freeze DINOv2 + LoRA vision backbone during closed-loop RL fine-tuning
         for p in self.w4s.image_backbone.parameters():
             p.requires_grad_(False)
         self.w4s.scene_embeds.requires_grad_(False)
+        self.w4s.hist_encoding.requires_grad_(False)
         self._enforce_frozen_eval_modules()
 
     def _enforce_frozen_eval_modules(self) -> None:
@@ -145,8 +144,7 @@ class World4ScorerDiscoModel(nn.Module):
         ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         sd = ck["state_dict"] if isinstance(ck, dict) and "state_dict" in ck else ck
         sd = {k: v for k, v in sd.items() if not k.startswith("realized_bank")}
-        missing, _ = self.w4s.load_state_dict(sd, strict=False)
-        assert not missing, f"Checkpoint {ckpt_path} missing DrivoRModel keys: {missing[:5]}"
+        self.w4s.load_state_dict(sd, strict=True)
 
         # If checkpoint contains saved reference generator (from a resumed run), restore it;
         # otherwise copy from the freshly loaded pretrained w4s generator.
@@ -168,8 +166,9 @@ class World4ScorerDiscoModel(nn.Module):
                 if name in dh:
                     getattr(self, name).load_state_dict(dh[name], strict=True)
 
-        if isinstance(ck, dict) and "learner_state" in ck:
-            self._loaded_learner_state = ck["learner_state"]
+        self.residual_cap = float(ck.get("policy_config", {}).get("residual_cap", 0.0))
+        self._loaded_learner_state = ck.get("learner_state")
+        self.checkpoint_train_sha256 = (ck.get("route_manifest") or {}).get("train_sha256")
         self._enforce_frozen_eval_modules()
 
     def export_checkpoint_payload(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -224,84 +223,34 @@ class World4ScorerDiscoModel(nn.Module):
             tokens.shape[0], self.cfg.proposal_num, self.cfg.num_poses, 3
         )
 
-    @staticmethod
-    def differentiable_route_bonus(
-        proposals: torch.Tensor, route_pts: torch.Tensor, route_mask: torch.Tensor
-    ) -> torch.Tensor:
-        """Differentiable version of World4ScorerAgent._route_align_bonus.
-        - Uses unbiased=False (ddof=0) to match NumPy's b.std() to < 1e-6.
-        - Detaches pool mean and std so d(B_route_i)/d(tau_j) == 0 for all j != i.
-        """
-        w = proposals[:, :, :, :2].float()  # (N_b, 64, 8, 2)
-        r = route_pts.float()               # (N_b, M_r, 2)
-        diff = w.unsqueeze(3) - r.unsqueeze(1).unsqueeze(2)  # (N_b, 64, 8, M_r, 2)
-        dist = torch.sqrt(diff.square().sum(dim=-1) + 1e-12)  # (N_b, 64, 8, M_r)
-        dist = torch.where(route_mask[:, None, None, :], dist, torch.full_like(dist, 1e4))
-        min_d = dist.amin(dim=-1)  # (N_b, 64, 8)
-        tw = torch.linspace(0.5, 1.5, min_d.shape[-1], device=proposals.device, dtype=torch.float32)
-        b = torch.exp(-(min_d * tw).sum(dim=-1) / tw.sum() / 4.0)  # (N_b, 64)
-        # Detach pool statistics so candidate i's gradient never perturbs candidate j != i
-        b_mean = b.mean(dim=-1, keepdim=True).detach()
-        sd = b.std(dim=-1, unbiased=False, keepdim=True).detach()
-        valid = (route_mask.sum(dim=-1, keepdim=True) >= 2) & (sd > 1e-3)
-        norm_b = (b - b_mean) / sd.clamp_min(1e-3)
-        return torch.where(valid, norm_b, torch.zeros_like(norm_b)).to(proposals.dtype)
+    differentiable_route_bonus = staticmethod(w4s_policy.differentiable_route_bonus)
+    differentiable_inertial_bonus = staticmethod(w4s_policy.differentiable_inertial_bonus)
 
-    @staticmethod
-    def differentiable_inertial_bonus(
-        proposals: torch.Tensor, prev_plan_ego: torch.Tensor, has_prev: torch.Tensor
-    ) -> torch.Tensor:
-        """Differentiable cross-frame 3.5s (7-waypoint) kinematic overlap continuity bonus."""
-        cur_xy = proposals[:, :, :7, :2].float()       # (N_b, 64, 7, 2)
-        prev_xy = prev_plan_ego[:, None, :, :2].float()  # (N_b, 1, 7, 2)
-        pos_err = (cur_xy - prev_xy).square().mean(dim=(-1, -2))  # (N_b, 64)
-        vel_cur = (cur_xy[:, :, 1:] - cur_xy[:, :, :-1]) / 0.5
-        vel_prev = (prev_xy[:, :, 1:] - prev_xy[:, :, :-1]) / 0.5
-        vel_err = (vel_cur - vel_prev).square().mean(dim=(-1, -2))  # (N_b, 64)
-        psi = -0.25 * (pos_err + 0.5 * vel_err)
-        return torch.where(has_prev[:, None], psi, torch.zeros_like(psi)).to(proposals.dtype)
-
-    def compute_stabilized_phys_score(self, pred_logit: Dict[str, torch.Tensor]) -> torch.Tensor:
-        """Numerically stabilized World4Scorer Eq.(2) physical score (avoids bf16 .sigmoid().log() -inf)."""
-        noc = F.logsigmoid(pred_logit["no_at_fault_collisions"].float())
-        dac = F.logsigmoid(pred_logit["drivable_area_compliance"].float())
-        ddc = F.logsigmoid(pred_logit["driving_direction_compliance"].float())
-        ttc = torch.sigmoid(pred_logit["time_to_collision_within_bound"].float())
-        ep = torch.sigmoid(pred_logit["ego_progress"].float())
-        comf = torch.sigmoid(pred_logit["comfort"].float())
-        weighted_sum = (
-            float(self.cfg.ttc) * ttc
-            + float(self.cfg.ep) * ep
-            + float(self.cfg.comfort) * comf
-        ).clamp_min(1e-4)
-        score = (
-            float(self.cfg.noc) * noc
-            + float(self.cfg.dac) * dac
-            + float(self.cfg.ddc) * ddc
-            + torch.log(weighted_sum)
-        )
-        return score
+    def compute_stabilized_phys_score(self, pred_logit):
+        return w4s_policy.compute_stabilized_phys_score(self.cfg, pred_logit)
 
     def forward_flat(
         self,
         obs: Dict[str, torch.Tensor],
         detach_traj: bool = True,
         diag_grad_self_attn: bool = False,
-        temperature: float = 1.0,
+        temperature: Union[float, torch.Tensor] = 1.0,
         route_align_weight: float = 4.0,
         inertial_weight: float = 0.0,
         executed_actions: Optional[torch.Tensor] = None,
         executed_trajs: Optional[torch.Tensor] = None,
+        proposal_pool: Optional[torch.Tensor] = None,
     ) -> Dict[str, Any]:
         """Forward pass on a flat batch [N_b, ...]. Supports both Path A and Path B.
 
         - In Path B (`detach_traj=False`), freezes `ego_token` entering scorer (`ego_token.detach()`)
           and sets `future_predictor`/`scorer` to deterministic `.eval()` so gradients flow
           exclusively and deterministically through trajectory coordinates `proposals`.
-        - In Path A (`detach_traj=True`), if `executed_actions` and `executed_trajs` are provided,
-          replaces the executed slot's trajectory coordinate input to `pos_embed` with the actual
-          recorded trajectory from collection so off-policy Q(s_t, a_t) and z(s_t, a_t) are immune
-          to generator coordinate drift.
+        - Path A scores the unmodified current pool for the policy and value
+          expectation. A second scoring pass at the recorded action coordinates
+          supplies supervised predictions. Both passes share the visual cache.
+        - The EMA critic can reuse the online proposal_pool to evaluate the
+          same current actions, even after the generator has moved.
         """
         ego_status = obs["ego_status"]
         if ego_status.ndim == 3:
@@ -323,80 +272,62 @@ class World4ScorerDiscoModel(nn.Module):
             self.w4s.future_predictor.eval()
             self.w4s.scorer.eval()
 
-        token_list = self.w4s.trajectory_decoder(traj_tokens, scene_features)
-        tokens = token_list[-1]
-        proposals = self.w4s.traj_head[-1](tokens).reshape(
-            B, -1, self.w4s.poses_num, self.w4s.state_size
-        )
-        N = proposals.shape[1]
-
-        if detach_traj:
-            scored_proposals = proposals.detach().clone()
-            if executed_actions is not None and executed_trajs is not None:
-                batch_idx = torch.arange(B, device=proposals.device)
-                scored_proposals[batch_idx, executed_actions.long()] = executed_trajs.to(
-                    scored_proposals.dtype
-                )
+        if proposal_pool is None:
+            tokens = self.w4s.trajectory_decoder(traj_tokens, scene_features)[-1]
+            proposals = self.w4s.traj_head[-1](tokens).reshape(
+                B, -1, self.w4s.poses_num, self.w4s.state_size
+            )
         else:
-            scored_proposals = proposals
-        traj_flat = scored_proposals.reshape(B, N, -1)
-
-        embedded_traj = self.w4s.pos_embed(traj_flat)
-        tr_out = self.w4s.future_predictor(
-            embedded_traj, scene_features, diag_grad_self_attn=diag_grad_self_attn
-        )
-        # In Path B, detach ego_token entering z_w4s so hist_encoding cannot bypass trajectory coordinates
+            if not detach_traj:
+                raise ValueError("A supplied proposal pool is only valid for critic replay")
+            proposals = proposal_pool.detach()
+        if (executed_actions is None) != (executed_trajs is None):
+            raise ValueError("Recorded actions and trajectories must be supplied together")
+        coords = proposals.detach() if detach_traj else proposals
         ego_for_scorer = ego_token if detach_traj else ego_token.detach()
-        z_w4s = tr_out + ego_for_scorer
-        pred_logit = self.w4s.scorer(scored_proposals, z_w4s)[0]
-
-        j_phys = self.compute_stabilized_phys_score(pred_logit)  # (N_b, 64) float32
-
-        if "route_pts" in obs and "route_mask" in obs:
-            b_route = self.differentiable_route_bonus(
-                scored_proposals, obs["route_pts"], obs["route_mask"]
-            ).float()
-        else:
-            b_route = torch.zeros_like(j_phys)
-
+        current = self._score_pool(obs, coords, scene_features, ego_for_scorer,
+                                   detach_traj, diag_grad_self_attn)
+        z_w4s = current["z_w4s"]
+        j_phys = self.compute_stabilized_phys_score(current["pred_logit"])
+        b_route = current["b_route"]
         if "prev_plan_ego" in obs and "has_prev" in obs:
             psi_inert = self.differentiable_inertial_bonus(
-                scored_proposals, obs["prev_plan_ego"], obs["has_prev"]
+                coords, obs["prev_plan_ego"], obs["has_prev"]
             ).float()
         else:
             psi_inert = torch.zeros_like(j_phys)
 
-        delta_rl = self.delta_rl_head(z_w4s).squeeze(-1).float()  # (N_b, 64)
+        raw_delta = self.delta_rl_head(z_w4s).squeeze(-1).float()
+        delta_rl = w4s_policy.policy_residual(
+            raw_delta, self.residual_cap, joint_gradient=detach_traj and self.joint_residual_gradient)
 
-        # Match World4ScorerAgent._replan: std with ddof=0 (unbiased=False) on j_phys
-        score_std = j_phys.detach().std(dim=-1, unbiased=False, keepdim=True)
-        score_std = torch.where(score_std > 1e-6, score_std, torch.zeros_like(score_std))
-        # In Path A (detach_traj=True), detach j_phys/b_route/psi_inert in policy logits so
-        # DiscoRL policy KL loss updates ONLY delta_rl (and future_predictor) without corrupting
-        # the geometrically calibrated physical scorer head `self.w4s.scorer`.
-        # In Path B (detach_traj=False), keep full differentiability w.r.t. trajectory coordinates.
-        j_phys_for_util = j_phys.detach() if detach_traj else j_phys
-        b_route_for_util = b_route.detach() if detach_traj else b_route
-        psi_inert_for_util = psi_inert.detach() if detach_traj else psi_inert
-        total_utility = (
-            j_phys_for_util
-            + float(route_align_weight) * score_std * b_route_for_util
-            + float(inertial_weight) * psi_inert_for_util
-            + delta_rl
+        # Path A: the policy KL updates the residual and shared predictor,
+        # leaving the physical score heads to supervised calibration.
+        total_utility = w4s_policy.total_utility(
+            j_phys.detach() if detach_traj else j_phys, b_route, psi_inert, delta_rl,
+            route_align_weight, inertial_weight,
         )
-        logits = total_utility / float(temperature)
+        temp = torch.as_tensor(temperature, dtype=torch.float32, device=total_utility.device)
+        if temp.numel() not in (1, B):
+            raise ValueError(f"Expected one temperature per decision, received shape {tuple(temp.shape)}")
+        if not bool((torch.isfinite(temp) & (temp > 0)).all()):
+            raise ValueError("Policy temperature must be finite and positive")
+        logits = total_utility / temp.reshape(-1, 1)
 
         # Disco103 5-tuple projections
         global_ctx = scene_features.mean(dim=1) + ego_for_scorer.squeeze(1)  # (N_b, 256)
         y = self.disco_y_head(global_ctx).float()                            # (N_b, 600)
-        z = self.disco_z_head(z_w4s).float()                                 # (N_b, 64, 600)
-        sub_logits_stack = torch.stack(
-            [pred_logit[k].to(z_w4s.dtype) for k in SUB_KEYS], dim=-1
-        )  # (N_b, 64, 5)
-        sub_for_q = sub_logits_stack.detach() if detach_traj else sub_logits_stack
-        q_in = torch.cat([z_w4s, sub_for_q, b_route_for_util.to(z_w4s.dtype).unsqueeze(-1)], dim=-1)
-        q = self.disco_q_head(q_in).float()                                  # (N_b, 64, 601)
-        aux_pi = self.disco_aux_pi_head(z_w4s).float()                       # (N_b, 64, 64)
+        q = current["q"]
+        replay_coords = coords
+        replay = current
+        if executed_actions is not None:
+            if not detach_traj:
+                raise ValueError("Generator updates cannot use replay coordinates")
+            replay_coords = coords.clone()
+            replay_coords[torch.arange(B, device=coords.device), executed_actions.long()] = executed_trajs.detach().to(coords)
+            # Self-attention and route normalization see the entire pool. Do
+            # not feed this second pass back into policy logits or E_pi[Q].
+            replay = self._score_pool(obs, replay_coords, scene_features, ego_for_scorer, True, False)
 
         expected_q = value_utils.get_values_from_net_outs(
             q,
@@ -408,22 +339,47 @@ class World4ScorerDiscoModel(nn.Module):
         return {
             "logits": logits,
             "y": y,
-            "z": z,
+            "z": current["z"],
             "q": q,
-            "aux_pi": aux_pi,
+            "aux_pi": current["aux_pi"],
             "proposals": proposals,
-            "scored_proposals": scored_proposals,
+            "scored_proposals": replay_coords,
+            "replay_q": replay["q"],
+            "replay_z": replay["z"],
+            "replay_aux_pi": replay["aux_pi"],
+            "replay_pred_logit": replay["pred_logit"],
+            "replay_b_route": replay["b_route"],
             "scene_features": scene_features,
             "ego_token": ego_token,
             "z_w4s": z_w4s,
-            "pred_logit": pred_logit,
+            "pred_logit": current["pred_logit"],
             "j_phys": j_phys,
             "b_route": b_route,
             "psi_inert": psi_inert,
             "delta_rl": delta_rl,
+            "raw_delta_rl": raw_delta,
             "total_utility": total_utility,
             "expected_q": expected_q,
             "pdm_score": j_phys,
+        }
+
+    def _score_pool(self, obs, coords, scene_features, ego_token, detach_traj, diag_grad_self_attn):
+        embeddings = self.w4s.pos_embed(coords.flatten(2))
+        states = self.w4s.future_predictor(
+            embeddings, scene_features, diag_grad_self_attn=diag_grad_self_attn
+        ) + ego_token
+        pred = self.w4s.scorer(coords, states)[0]
+        if "route_pts" in obs and "route_mask" in obs:
+            route = self.differentiable_route_bonus(coords, obs["route_pts"], obs["route_mask"]).float()
+        else:
+            route = coords.new_zeros(coords.shape[:2], dtype=torch.float32)
+        sub = torch.stack([pred[k].to(states.dtype) for k in SUB_KEYS], dim=-1)
+        q_in = torch.cat([states, sub.detach() if detach_traj else sub,
+                          route.detach().to(states.dtype).unsqueeze(-1)], dim=-1)
+        return {
+            "z_w4s": states, "pred_logit": pred, "b_route": route,
+            "q": self.disco_q_head(q_in).float(), "z": self.disco_z_head(states).float(),
+            "aux_pi": self.disco_aux_pi_head(states).float(),
         }
 
     def unroll(
@@ -431,11 +387,12 @@ class World4ScorerDiscoModel(nn.Module):
         obs_seq: Dict[str, torch.Tensor],
         detach_traj: bool = True,
         diag_grad_self_attn: bool = False,
-        temperature: float = 1.0,
+        temperature: Union[float, torch.Tensor] = 1.0,
         route_align_weight: float = 4.0,
         inertial_weight: float = 0.0,
         executed_actions: Optional[torch.Tensor] = None,
         executed_trajs: Optional[torch.Tensor] = None,
+        proposal_pool: Optional[torch.Tensor] = None,
     ) -> Dict[str, Any]:
         """Time-major sequence unroll [T+1, B, ...] required by DiscoUpdateRule."""
         T_plus_1, B = obs_seq["ego_status"].shape[:2]
@@ -451,6 +408,7 @@ class World4ScorerDiscoModel(nn.Module):
             inertial_weight=inertial_weight,
             executed_actions=flat_act,
             executed_trajs=flat_traj,
+            proposal_pool=proposal_pool.flatten(0, 1) if proposal_pool is not None else None,
         )
         out: Dict[str, Any] = {}
         for k, v in flat_out.items():

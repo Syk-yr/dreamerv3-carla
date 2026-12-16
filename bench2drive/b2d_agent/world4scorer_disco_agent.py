@@ -27,13 +27,14 @@ for p in (_B2D, _REPO, os.path.join(_B2D, "b2d_agent")):
         sys.path.insert(0, p)
 
 import carla  # noqa: E402
-import py_trees  # noqa: E402
 import torch  # noqa: E402
 from leaderboard.autoagents.autonomous_agent import AutonomousAgent, Track  # noqa: E402
 from srunner.scenariomanager.carla_data_provider import CarlaDataProvider  # noqa: E402
-from srunner.scenariomanager.traffic_events import TrafficEventType  # noqa: E402
+from drivable import load_raster  # noqa: E402
 
 import model_config  # noqa: E402
+from disco_metrics import append_jsonl  # noqa: E402
+from disco_dense import safety_event  # noqa: E402
 from route_target import RouteCursor, TARGET_DIM  # noqa: E402
 from b2d_metric_labels import DRIVE_F0, DRIVE_L0, DRIVE_RES, DRIVE_NF, DRIVE_NL  # noqa: E402
 from w4s_disco_model import (  # noqa: E402
@@ -46,15 +47,16 @@ from disco_w4s_learner import (  # noqa: E402
     FIXED_PROGRESS_REF_SPEED,
     compute_multi_skill_driving_reward,
     compute_official_event_reward_delta,
-    world_to_ego_pose_np,
 )
 from world4scorer_agent import (  # noqa: E402
     World4ScorerAgent,
-    B2D_ORDER,
+    rgb_stack,
     PID,
     REPLAN_TICKS,
     ROUTE_ALIGN,
     ROUTE_ALIGN_H,
+    previous_plan_ego,
+    world_plan,
 )
 
 
@@ -63,6 +65,15 @@ def get_entry_point():
 
 
 _DISCO_SESSION: Dict[str, Any] = {}
+
+# Only physical scene obstacles. Exclude debris painted on the road, sensors,
+# light triggers and pedestrian controllers. These are training labels only.
+_STATIC_OBSTACLES = {
+    "static.prop.trafficwarning", "static.prop.constructioncone",
+    "static.prop.warningconstruction", "static.prop.warningaccident",
+    "static.prop.streetbarrier", "static.prop.container",
+    "static.prop.vendingmachine", "static.prop.mesh",  # parked vehicles
+}
 
 _FF = DRIVE_F0 + DRIVE_RES * (np.arange(DRIVE_NF, dtype=np.float32) + 0.5)
 _LL = DRIVE_L0 + DRIVE_RES * (np.arange(DRIVE_NL, dtype=np.float32) + 0.5)
@@ -95,6 +106,12 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
             self.agent_cfg = json.load(f)
 
         self.mode = self.agent_cfg.get("mode", "train")
+        # The planner consumes only the four synchronized RGB frames at a
+        # replan. Physics, criteria, PID and terminal snapshots stay at 20 Hz.
+        self.training_camera_stride = 1
+        if self.mode == "train" and self.agent_cfg.get("render_replans_only", False):
+            self.training_camera_stride = REPLAN_TICKS
+            self.sensor_interface._queue_timeout = 20.0
         self.env_id = int(os.environ.get("DISCO_ENV_ID", self.agent_cfg.get("env_id", 0)))
         self.server_socket = os.environ.get(
             "DISCO_SERVER_SOCK", self.agent_cfg.get("server_socket", "")
@@ -109,6 +126,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         self.path_a_repeats = int(self.agent_cfg.get("path_a_repeats", 2))
         self.save_every_updates = int(self.agent_cfg.get("save_every_updates", 10))
         self.inertial_weight = float(self.agent_cfg.get("inertial_weight", 0.0))
+        self.route_align_weight = float(self.agent_cfg.get("route_align_weight", ROUTE_ALIGN))
 
         self.drivable_dir = _resolve_path(
             self.agent_cfg.get("drivable_dir", "bench2drive/data/drivable"),
@@ -119,6 +137,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         self.dev = "cuda" if (not self.use_remote_server and torch.cuda.is_available()) else "cpu"
         self.tick = 0
         self.plan = None
+        self.greedy_plan = None
         self.plan_t0 = 0.0
         self.node_idx = 0
         self._tp_route = None
@@ -131,7 +150,13 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
 
         if "town_rasters" not in _DISCO_SESSION:
             _DISCO_SESSION["town_rasters"] = {}
-        self.town_rasters: Dict[str, Any] = _DISCO_SESSION["town_rasters"]
+        self.town_rasters = _DISCO_SESSION["town_rasters"]
+        self.town_name = CarlaDataProvider.get_map().name.split("/")[-1]
+        key = (self.drivable_dir, self.town_name)
+        if self.mode == "train" and key not in self.town_rasters:
+            # Town11 alone expands to ~1.7 GB. Retain only the active map per worker.
+            self.town_rasters.clear()
+            self.town_rasters[key] = load_raster(*key)
 
         if self.use_remote_server:
             if "rpc_client" not in _DISCO_SESSION:
@@ -172,15 +197,12 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                     else base_ckpt
                 )
                 disco_model = World4ScorerDiscoModel(m_cfg, base_ckpt_path=init_ckpt)
-                learner = DiscoWorld4ScorerLearner(
+                learner = DiscoWorld4ScorerLearner.from_config(
+                    self.agent_cfg,
                     model=disco_model,
                     disco_ckpt_path=disco_ckpt,
                     vocab_npz_path=vocab_npz,
                     device=self.dev,
-                    warmup_steps=int(self.agent_cfg.get("warmup_steps", 200)),
-                    lr_scorer=float(self.agent_cfg.get("lr_scorer", 5e-5)),
-                    lr_disco_heads=float(self.agent_cfg.get("lr_disco_heads", 3e-4)),
-                    lr_generator=float(self.agent_cfg.get("lr_generator", 1e-5)),
                 )
                 buffer = CausalLookaheadRolloutBuffer(
                     unroll_length=self.unroll_length,
@@ -204,8 +226,9 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         self._ep_step_idx = 0
         self.episode_id = f"env{self.env_id}_{uuid.uuid4().hex[:12]}"
         self._ticks_since_replan = 0
-        self._last_decision_frame: int = -1
+        self._blocked_since_replan = False
         self._timeout_penalized: bool = False
+        self._tick_limit_reached = False
         self._prev_pose: Optional[np.ndarray] = None
         self._last_live_pose: Optional[np.ndarray] = None
         self._last_live_actors: List[Dict[str, Any]] = []
@@ -217,6 +240,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         self._last_route_completion_pct: float = 0.0
         self._route_Completed_awarded: bool = False
         self._route_scenario_ref: Any = None
+        self.route_id = None
 
     def _get_carla_frame(self) -> int:
         try:
@@ -225,18 +249,21 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         except Exception:
             return int(self.tick)
 
-    def _get_route_scenario(self) -> Any:
-        if self._route_scenario_ref is not None:
-            return self._route_scenario_ref
-        try:
-            import gc
-            for obj in gc.get_objects():
-                if type(obj).__name__ == "RouteScenario" and getattr(obj, "criteria_node", None) is not None:
-                    self._route_scenario_ref = obj
-                    return obj
-        except Exception:
-            pass
-        return None
+    def set_route_scenario(self, scenario):
+        # Explicit ownership from this evaluator, valid even after provider cleanup.
+        self._route_scenario_ref = scenario
+        self.route_id = getattr(getattr(scenario, "config", None), "name", None)
+        self._stop_criterion = next(
+            (c for c in scenario.get_criteria() if c.name == "RunningStopTest"), None
+        )
+
+    def _progress_blocked(self):
+        stop = getattr(self, "_stop_criterion", None)
+        return bool(
+            (self.hero_actor.is_at_traffic_light()
+             and self.hero_actor.get_traffic_light_state() == carla.TrafficLightState.Red)
+            or (stop is not None and stop._target_stop_sign is not None and not stop._stop_completed)
+        )
 
     def _read_official_criteria_delta(self) -> Dict[str, Any]:
         """Inspect official RouteScenario criteria events accumulated since the last decision step.
@@ -256,10 +283,9 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
             "yield_emergency": False,
             "route_completed": False,
             "route_completed_delta_pct": 0.0,
-            "max_event_frame": -1,
         }
         try:
-            sc = self._get_route_scenario()
+            sc = self._route_scenario_ref
             if sc is None:
                 return delta
             if (
@@ -293,9 +319,6 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                 prev_n = self._seen_event_counts.get(key, 0)
                 if len(events) > prev_n:
                     for ev in events[prev_n:]:
-                        ev_frame = int(ev.get_frame()) if hasattr(ev, "get_frame") and ev.get_frame() is not None else -1
-                        if ev_frame > delta["max_event_frame"]:
-                            delta["max_event_frame"] = ev_frame
                         et = ev.get_type()
                         et_name = getattr(et, "name", str(et))
                         if et_name in (
@@ -327,7 +350,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                                 self._route_Completed_awarded = True
                     self._seen_event_counts[key] = len(events)
         except Exception as e:
-            print(f"[disco-w4s] criteria poll warning: {e}", flush=True)
+            raise RuntimeError(f"Cannot read criteria for {self.route_id}") from e
         return delta
 
     def _query_world_actors(self, ego_pose: np.ndarray, max_dist: float = 60.0) -> List[Dict[str, Any]]:
@@ -336,71 +359,57 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
             return []
         hero_id = self.hero_actor.id
         actors = world.get_actors()
-        candidates = list(actors.filter("*vehicle*")) + list(actors.filter("*walker*"))
-        records = []
+        candidates = list(actors.filter("vehicle.*")) + list(actors.filter("walker.pedestrian.*"))
+        candidates.extend(a for a in actors.filter("static.prop.*") if a.type_id in _STATIC_OBSTACLES)
+        ego_z = float(self.hero_actor.get_location().z)
+        dynamic, stationary = [], []
         for act in candidates:
             if act.id == hero_id or not act.is_alive:
                 continue
             tf = act.get_transform()
-            ax, ay = float(tf.location.x), -float(tf.location.y)
-            dist = math.hypot(ax - float(ego_pose[0]), ay - float(ego_pose[1]))
-            if dist > max_dist:
+            box = act.bounding_box
+            if min(box.extent.x, box.extent.y) <= 0.:
                 continue
-            ayaw = -math.radians(float(tf.rotation.yaw))
-            bb = act.bounding_box.extent
-            records.append(
-                {
-                    "id": int(act.id),
-                    "dist": dist,
-                    "pose": np.array([ax, ay, ayaw], dtype=np.float32),
-                    "hlen": max(float(bb.x), 0.4),
-                    "hwid": max(float(bb.y), 0.4),
-                }
-            )
-        records.sort(key=lambda r: r["dist"])
-        return records[:24]
+            center = box.location
+            tf.transform(center)
+            ax, ay = float(center.x), -float(center.y)
+            dist = math.hypot(ax - float(ego_pose[0]), ay - float(ego_pose[1]))
+            # Scenarios park actors 200 m underground before their trigger.
+            # Filter hidden actors and grade-separated traffic before 2D SAT.
+            if dist > max_dist or abs(center.z - (ego_z + .75)) > 1.0 + box.extent.z + .08 * dist:
+                continue
+            static = act.type_id in _STATIC_OBSTACLES
+            lower_bound = .1 if static else .4
+            (stationary if static else dynamic).append({
+                "id": int(act.id), "dist": dist, "static": static,
+                "pose": np.array([ax, ay, -math.radians(tf.rotation.yaw + box.rotation.yaw)], dtype=np.float32),
+                "hlen": max(float(box.extent.x), lower_bound),
+                "hwid": max(float(box.extent.y), lower_bound),
+            })
+        # Reserve half the tensor for nearby moving traffic when many parked
+        # cars or cones are present. Fill unused slots with the nearest actors.
+        dynamic.sort(key=lambda r: r["dist"])
+        rest = sorted(stationary + dynamic[12:], key=lambda r: r["dist"])
+        records = dynamic[:12] + rest[:24 - min(12, len(dynamic))]
+        return sorted(records, key=lambda r: r["dist"])
 
     def _query_drivable_patch(self, ego_pose: np.ndarray) -> Tuple[np.ndarray, bool]:
-        """Slice (120, 100) ego-frame drivable patch from <Town>.npz and return (patch, is_valid).
-        When <Town>.npz is missing, returns `is_valid = False` so `dac` BCE loss is masked out
-        rather than supervised with fake all-ones labels.
-        """
-        world = CarlaDataProvider.get_world()
-        if world is not None:
-            town_name = world.get_map().name.split("/")[-1]
-            if town_name not in self.town_rasters:
-                npz_path = os.path.join(self.drivable_dir, f"{town_name}.npz")
-                if os.path.exists(npz_path):
-                    d = np.load(npz_path)
-                    self.town_rasters[town_name] = (
-                        d["grid"],
-                        float(d["x0"]),
-                        float(d["y0"]),
-                        float(d["res"]),
-                    )
-                else:
-                    self.town_rasters[town_name] = None
-            rast = self.town_rasters.get(town_name)
-            if rast is not None:
-                grid, x0, y0, res = rast
-                H, W = grid.shape
-                cx, cy_math, th = float(ego_pose[0]), float(ego_pose[1]), float(ego_pose[2])
-                c, s = math.cos(th), math.sin(th)
-                wx = cx + c * _FG - s * _LG
-                wy_math = cy_math + s * _FG + c * _LG
-                wy_carla = -wy_math
-                gi = ((wy_carla - y0) / res).astype(np.int32)
-                gj = ((wx - x0) / res).astype(np.int32)
-                ok = (gi >= 0) & (gi < H) & (gj >= 0) & (gj < W)
-                patch = np.zeros((DRIVE_NF, DRIVE_NL), dtype=np.uint8)
-                patch[ok] = grid[gi[ok], gj[ok]]
-                return patch, True
-        return np.ones((DRIVE_NF, DRIVE_NL), dtype=np.uint8), False
+        """Project a validated map into the current ego frame."""
+        if self.mode != "train":
+            return np.zeros((DRIVE_NF, DRIVE_NL), dtype=np.uint8), False
+        grid, x0, y0, res = self.town_rasters[(self.drivable_dir, self.town_name)]
+        cx, cy, th = ego_pose
+        c, s = math.cos(th), math.sin(th)
+        wx = cx + c * _FG - s * _LG
+        wy = -(cy + s * _FG + c * _LG)
+        gi = np.floor((wy - y0) / res).astype(np.int32)
+        gj = np.floor((wx - x0) / res).astype(np.int32)
+        ok = (gi >= 0) & (gi < grid.shape[0]) & (gj >= 0) & (gj < grid.shape[1])
+        patch = np.zeros((DRIVE_NF, DRIVE_NL), dtype=np.uint8)
+        patch[ok] = grid[gi[ok], gj[ok]]
+        return patch, True
 
-    def _build_route_tensors(
-        self, pose: np.ndarray
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, List[Tuple[float, float]]]:
-        pts = self._route_ahead(pose, ROUTE_ALIGN_H)
+    def _build_route_tensors(self, pts):
         route_pts = np.zeros((self.max_route_pts, 2), dtype=np.float32)
         route_mask = np.zeros((self.max_route_pts,), dtype=bool)
         if len(pts) > 0:
@@ -408,38 +417,25 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
             route_pts[: len(arr)] = arr
             route_mask[: len(arr)] = True
 
-        ref_traj = np.zeros((8, 3), dtype=np.float32)
-        if len(pts) >= 2:
-            arr = np.asarray(pts, dtype=np.float32)
-            for k in range(8):
-                idx = min(int((k + 1) * 2.5), len(arr) - 1)
-                ref_traj[k, :2] = arr[idx]
-                if idx > 0:
-                    dxy = arr[idx] - arr[idx - 1]
-                    ref_traj[k, 2] = math.atan2(float(dxy[1]), float(dxy[0]))
-        else:
-            for k in range(8):
-                ref_traj[k, 0] = (k + 1) * 2.5
-        return route_pts, route_mask, ref_traj, pts
-
-    def _build_prev_plan_ego(self, pose: np.ndarray) -> Tuple[np.ndarray, bool]:
-        prev_ego = np.zeros((7, 3), dtype=np.float32)
-        if self.plan is None:
-            return prev_ego, False
-        for k in range(7):
-            prev_ego[k] = world_to_ego_pose_np(pose, self.plan[k + 2])
-        return prev_ego, True
+        return route_pts, route_mask
 
     def _replan(self, input_data: Dict[str, Any], timestamp: float, pose: np.ndarray):
-        world_actors = self._query_world_actors(pose)
-        route_pts, route_mask, route_ref_traj, raw_pts = self._build_route_tensors(pose)
-        prev_plan_ego, has_prev = self._build_prev_plan_ego(pose)
+        world_actors = self._last_live_actors
+        raw_pts = self._last_live_raw_pts
+        route_pts, route_mask = self._build_route_tensors(raw_pts)
+        prev_plan_ego, has_prev = previous_plan_ego(pose, self.plan)
+        prev_greedy_ego, _ = previous_plan_ego(pose, self.greedy_plan)
         official_events = self._read_official_criteria_delta()
+        violation = bool(official_events["red_light"] or official_events["stop_infraction"])
+        blocked = self._live_progress_blocked
+        required_wait = self._blocked_since_replan and not violation
+        prev_blocked = violation or self._blocked_since_replan
+        self._blocked_since_replan = blocked
 
         has_prev_reward = self._prev_pose is not None
-        prev_reward, prev_coll = (0.0, False)
+        prev_reward, diagnostics = 0.0, {}
         if has_prev_reward:
-            prev_reward, prev_coll = compute_multi_skill_driving_reward(
+            prev_reward, _ = compute_multi_skill_driving_reward(
                 prev_pose=self._prev_pose,
                 cur_pose=pose,
                 actors=world_actors,
@@ -447,6 +443,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                 sub_controls=self._accum_sub_controls,
                 safe_ref_speed=self._last_safe_ref_speed,
                 official_events=official_events,
+                stop_required=required_wait, diagnostics=diagnostics,
             )
         self._accum_sub_controls.clear()
 
@@ -465,27 +462,30 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         drivable_patch, drivable_valid = self._query_drivable_patch(pose)
 
         if self.use_remote_server:
-            rgb_arrs = np.stack(
-                [input_data[n][1][:, :, [2, 1, 0]].copy() for n in B2D_ORDER], axis=0
-            )
+            rgb_arrs = rgb_stack(input_data)
             self.rpc_client.send(
                 {
                     "cmd": "step",
                     "env_id": self.env_id,
                     "episode_id": self.episode_id,
                     "mode": self.mode,
+                    "route_id": self.route_id,
+                    "town": self.town_name,
                     "rgb_images": rgb_arrs,
                     "ego_status": ego_vec.numpy(),
                     "pose": pose.astype(np.float32),
                     "route_pts": route_pts,
                     "route_mask": route_mask,
-                    "route_ref_traj": route_ref_traj,
+                    "progress_blocked": blocked,
+                    "prev_blocked": prev_blocked,
+                    "wait_waived": diagnostics.get("wait_waived", False),
+                    "prev_greedy_ego": prev_greedy_ego,
                     "prev_plan_ego": prev_plan_ego,
                     "has_prev": has_prev,
                     "is_first_step": bool(self._ep_step_idx == 0),
                     "has_prev_reward": has_prev_reward,
                     "prev_reward": float(prev_reward),
-                    "prev_terminal": False,
+                    "safety_event": safety_event(official_events),
                     "world_actors": world_actors,
                     "drivable_patch": drivable_patch,
                     "drivable_valid": drivable_valid,
@@ -493,15 +493,19 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
             )
             resp = self.rpc_client.recv()
             traj = np.asarray(resp["selected_traj"], dtype=np.float32)
+            greedy_traj = np.asarray(resp["greedy_traj"], dtype=np.float32)
             self._last_safe_ref_speed = FIXED_PROGRESS_REF_SPEED
         else:
             if self.mode == "train" and self._pending_step_record is not None and has_prev_reward:
                 self._pending_step_record["reward"] = np.float32(prev_reward)
                 self._pending_step_record["is_terminal"] = False
+                self._pending_step_record["progress_blocked"] |= prev_blocked
+                self._pending_step_record["safety_event"] = safety_event(official_events)
+                self._pending_step_record.update(diagnostics)
                 n_new = self.buffer.push_step(self._pending_step_record)
                 self._pending_step_record = None
-                if n_new > 0 and len(self.buffer) >= 1:
-                    self._trigger_online_learner_updates()
+                for idx in range(-n_new, 0):
+                    self._trigger_online_learner_updates(idx)
 
             self.disco_model.eval()
             img_t = self._images_tensor(input_data)
@@ -520,7 +524,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                     detach_traj=True,
                     diag_grad_self_attn=False,
                     temperature=self.explore_temp if self.mode == "train" else 1.0,
-                    route_align_weight=ROUTE_ALIGN,
+                    route_align_weight=self.route_align_weight,
                     inertial_weight=self.inertial_weight,
                 )
 
@@ -542,6 +546,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                 bi = int(np.argmax(utility_np))
                 action_prob = 1.0
             traj = props[bi]
+            greedy_traj = props[int(np.argmax(utility_np))]
 
             if self.mode == "train":
                 self._pending_step_record = {
@@ -553,7 +558,9 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                     "ego_status": ego_vec.numpy().copy(),
                     "route_pts": route_pts,
                     "route_mask": route_mask,
-                    "route_ref_traj": route_ref_traj,
+                    "progress_blocked": blocked,
+                    "temperature": np.float32(self.explore_temp),
+                    "prev_greedy_ego": prev_greedy_ego,
                     "prev_plan_ego": prev_plan_ego,
                     "has_prev": bool(has_prev),
                     "action": np.int64(bi),
@@ -570,31 +577,30 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
                     "drivable_valid": drivable_valid,
                 }
 
-        c, s = math.cos(float(pose[2])), math.sin(float(pose[2]))
-        R = np.array([[c, -s], [s, c]])
-        k = np.zeros((9, 3))
-        k[0] = pose
-        for i in range(8):
-            k[i + 1, :2] = pose[:2] + R @ traj[i, :2]
-            k[i + 1, 2] = pose[2] + traj[i, 2]
-        self.plan, self.plan_t0 = k, timestamp
+        self.plan, self.plan_t0 = world_plan(pose, traj), timestamp
+        self.greedy_plan = world_plan(pose, greedy_traj)
         self._prev_pose = pose.astype(np.float32).copy()
-        self._last_decision_frame = self._get_carla_frame()
         self._ticks_since_replan = 0
         self._ep_step_idx += 1
 
-    def _trigger_online_learner_updates(self):
+    def _trigger_online_learner_updates(self, lead_index=-1):
         t0 = time.time()
         logs = {}
         eff_bs = min(self.batch_size, len(self.buffer))
         for r_idx in range(self.path_a_repeats):
-            batch = self.buffer.sample_rollout_batch(eff_bs, self.learner.device)
+            batch = self.buffer.sample_rollout_batch(eff_bs, self.learner.device, lead_index=lead_index)
             is_last_iter = r_idx == (self.path_a_repeats - 1)
             logs = self.learner.update_step(
                 rollout_batch=batch,
+                on_policy_batch=self.learner.latest_batch(batch),
                 run_path_b=is_last_iter and (self.learner.step_count >= self.learner.warmup_steps),
                 top_k_elite=self.explore_topk,
             )
+            if r_idx == 0:
+                logs["fresh"] = self.learner.window_metrics(batch)
+            logs.update(route_id=self.route_id, town=self.town_name, repeat=r_idx)
+            append_jsonl(self.agent_cfg.get("metrics_jsonl", self.save_ckpt_path + ".jsonl"),
+                         dict(logs, kind="update", env_id=self.env_id, temperature=self.explore_temp))
         dt = time.time() - t0
         print(
             f"[disco-w4s update #{int(logs.get('step', 0))}] "
@@ -618,6 +624,7 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
             with open(r_xml, "rb") as f:
                 h.update(f.read())
             summary["routes_xml"] = r_xml
+            summary["routes_subset"] = self.agent_cfg.get("routes_subset", "-")
             summary["routes_sha256"] = h.hexdigest()
         man_path = os.path.join(_REPO, "leaderboard", "data", "bench2drive_rl_manifest.json")
         if os.path.exists(man_path):
@@ -633,6 +640,9 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
         payload = self.disco_model.export_checkpoint_payload(
             extra={
                 "disco_step": self.learner.step_count,
+                "replay_policy": "current_pool_recorded_action_rescore",
+                "policy_config": dict(residual_cap=self.disco_model.residual_cap, route_align_weight=self.route_align_weight,
+                                      inertial_weight=self.inertial_weight, max_route_pts=self.max_route_pts),
                 "learner_state": self.learner.export_learner_state(),
                 "route_manifest": self._read_route_manifest_summary(),
             }
@@ -648,76 +658,80 @@ class World4ScorerDiscoAgent(World4ScorerAgent):
     def run_step(self, input_data: Dict[str, Any], timestamp: float):
         pose = self._pose()
         self._last_live_pose = pose.astype(np.float32).copy()
-        self._get_route_scenario()
+        self._last_live_actors = self._query_world_actors(pose)
+        self._last_live_raw_pts = self._route_ahead(pose, ROUTE_ALIGN_H)
+        self._live_progress_blocked = self.mode == "train" and self._progress_blocked()
+        self._blocked_since_replan |= self._live_progress_blocked
         if self.tick % REPLAN_TICKS == 0 or self.plan is None:
             self._replan(input_data, timestamp, pose)
-            self._last_live_actors = self._query_world_actors(pose)
-            _, _, _, self._last_live_raw_pts = self._build_route_tensors(pose)
         ctrl = self._track(timestamp, pose)
         self._accum_sub_controls.append((float(ctrl.steer), float(ctrl.throttle), float(ctrl.brake)))
         self._ticks_since_replan += 1
         self.tick += 1
         return ctrl
 
-    def destroy(self):
-        if self.mode == "train":
-            final_reward = 0.0
-            attribute_to_prev = False
-            try:
-                # In CARLA's _tick_scenario loop: world.tick() -> agent.run_step() -> apply_control() -> scenario_tree.tick_once().
-                # On a replan tick (self._ticks_since_replan <= 1), scenario_tree.tick_once() evaluates the state
-                # produced by the PREVIOUS action BEFORE the newly planned action has executed a single physics tick!
-                # Therefore any termination on a replan boundary (with >= 2 steps taken) MUST be attributed to the
-                # previous executed action (not the unexecuted _pending_step_record).
-                official_events = self._read_official_criteria_delta()
-                ev_frame = int(official_events.get("max_event_frame", -1))
-                frame_at_or_before_decision = (
-                    ev_frame >= 0 and self._last_decision_frame >= 0 and ev_frame <= self._last_decision_frame
-                )
-                if (self._ticks_since_replan <= 1 or frame_at_or_before_decision) and self._ep_step_idx >= 2:
-                    attribute_to_prev = True
-                    final_reward, _ = compute_official_event_reward_delta(official_events)
-                else:
-                    cur_pose = self._last_live_pose if self._last_live_pose is not None else self._prev_pose
-                    if self._prev_pose is not None and cur_pose is not None:
-                        final_reward, _ = compute_multi_skill_driving_reward(
-                            prev_pose=self._prev_pose,
-                            cur_pose=cur_pose,
-                            actors=self._last_live_actors,
-                            route_pts_ahead=self._last_live_raw_pts,
-                            sub_controls=self._accum_sub_controls,
-                            safe_ref_speed=FIXED_PROGRESS_REF_SPEED,
-                            official_events=official_events,
-                        )
-            except Exception as e:
-                print(f"[disco-w4s] destroy final_reward warning: {e}", flush=True)
+    def on_tick_limit(self):
+        self._tick_limit_reached = True
 
-            if self.use_remote_server:
-                try:
-                    self.rpc_client.send(
-                        {
-                            "cmd": "finish_episode",
-                            "env_id": self.env_id,
-                            "episode_id": self.episode_id,
-                            "attribute_to_prev": bool(attribute_to_prev),
-                            "final_reward": float(final_reward),
-                        }
-                    )
-                    self.rpc_client.recv()
-                except Exception as e:
-                    print(f"[disco-worker env={self.env_id}] finish_episode RPC warning: {e}", flush=True)
-            else:
-                if attribute_to_prev:
-                    # Discard unexecuted newly-planned step and amend the previous real executed step
-                    self._pending_step_record = None
-                    self.buffer.amend_last_step_terminal(final_reward)
-                elif self._pending_step_record is not None:
-                    self._pending_step_record["reward"] = np.float32(final_reward)
-                    self._pending_step_record["is_terminal"] = True
-                    self.buffer.push_step(self._pending_step_record)
-                    self._pending_step_record = None
-                n_flushed = self.buffer.finish_episode()
-                if n_flushed > 0 and len(self.buffer) >= 1:
-                    self._trigger_online_learner_updates()
-                    self._atomic_save_checkpoint()
+    def _finish_training_episode(self):
+        events = self._read_official_criteria_delta()
+        if getattr(self, "_tick_limit_reached", False) and not self._timeout_penalized:
+            events["timeout"] = True
+        blocked = bool(self._blocked_since_replan or events["red_light"] or events["stop_infraction"])
+        # The tree is ticked after apply_control, before the next physics
+        # tick. A newly selected action has had no effect on this frame.
+        boundary = self._ticks_since_replan <= 1
+        diagnostics = {}
+        if boundary:
+            final_reward, _ = compute_official_event_reward_delta(events)
+        else:
+            final_reward, _ = compute_multi_skill_driving_reward(
+                prev_pose=self._prev_pose,
+                cur_pose=self._last_live_pose,
+                actors=self._last_live_actors,
+                route_pts_ahead=self._last_live_raw_pts,
+                sub_controls=self._accum_sub_controls,
+                safe_ref_speed=FIXED_PROGRESS_REF_SPEED,
+                official_events=events, diagnostics=diagnostics,
+                stop_required=(self._blocked_since_replan
+                               and not (events["red_light"] or events["stop_infraction"])),
+            )
+        if self.use_remote_server:
+            self.rpc_client.send({
+                "cmd": "finish_episode", "env_id": self.env_id,
+                "episode_id": self.episode_id, "attribute_to_prev": boundary,
+                "final_reward": float(final_reward), "prev_blocked": blocked,
+                "safety_event": safety_event(events),
+                "wait_waived": diagnostics.get("wait_waived", False),
+            })
+            response = self.rpc_client.recv()
+            if response["status"] != "ok":
+                raise RuntimeError(f"Episode rejected: {response}")
+            return
+
+        n_new = 0
+        if boundary:
+            self.buffer.amend_last_step_terminal(final_reward, blocked, safety_event(events))
+        elif self._pending_step_record is not None:
+            rec = self._pending_step_record
+            rec["reward"] = np.float32(final_reward)
+            rec["progress_blocked"] |= blocked
+            rec["safety_event"] = safety_event(events)
+            rec.update(diagnostics)
+            rec["is_terminal"] = True
+            n_new = self.buffer.push_step(rec)
+        self._pending_step_record = None
+        n_new += self.buffer.finish_episode()
+        for idx in range(-n_new, 0):
+            self._trigger_online_learner_updates(idx)
+        if n_new:
+            self._atomic_save_checkpoint()
+
+    def destroy(self):
+        if getattr(self, "mode", None) == "train" and getattr(self, "_ep_step_idx", 0):
+            self._finish_training_episode()
+            self._ep_step_idx = 0
+        self._route_scenario_ref = None
+        self._stop_criterion = None
+        self.greedy_plan = None
         super().destroy()

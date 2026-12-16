@@ -91,6 +91,42 @@ class CrossingBicycleFlow(BasicScenario):
                          debug_mode,
                          criteria_enable=criteria_enable)
 
+    def _unlinked_exit(self, config, approach, junction):
+        """Resolve an OpenDRIVE gap using the declared, aligned downstream biking lane.
+
+        Town12 roads 264 and 427 have no biking waypoints inside their
+        intersection. The local planner can track the straight segment
+        between the two real lane ends. Never replace a connected lane.
+        """
+        if "end_actor_flow" not in config.other_parameters:
+            return None
+        end = convert_dict_to_location(config.other_parameters["end_actor_flow"])
+        exit_wp = self._map.get_waypoint(end, lane_type=carla.LaneType.Biking)
+        if exit_wp is None or exit_wp.transform.location.distance(end) > 2:
+            return None
+        for _ in range(30):
+            previous = exit_wp.previous(2.)
+            if not previous:
+                break
+            if len(previous) != 1 or previous[0].is_junction:
+                return None
+            exit_wp = previous[0]
+        else:
+            return None
+        start = approach.transform.location
+        gap = exit_wp.transform.location - start
+        length = gap.length()
+        if not 2 < length <= 35 or abs(gap.z) > 3:
+            return None
+        if any(w.transform.get_forward_vector().dot(gap) < .98 * length for w in (approach, exit_wp)):
+            return None
+        middle = self._map.get_waypoint(start + .5 * gap)
+        if not middle or not middle.is_junction or middle.get_junction().id != junction.id:
+            return None
+        print(f"[CARLA] Bicycle crossing linked roads {approach.road_id} -> {exit_wp.road_id} "
+              f"inside junction {junction.id} ({length:.1f} m)", flush=True)
+        return exit_wp
+
     def _initialize_actors(self, config):
 
         ego_location = config.trigger_points[0].location
@@ -118,10 +154,13 @@ class CrossingBicycleFlow(BasicScenario):
         while True:
             next_wps = wp.next(2)
             if not next_wps:
-                raise ValueError("Couldn't find a proper plan for the bicycle flow")
-            next_wp = next_wps
-            wp = next_wp[0]
-            self._plan.append([next_wp[0], RoadOption.LANEFOLLOW])
+                link = self._unlinked_exit(config, wp, junction) if plan_step == 0 else None
+                if not link:
+                    raise ValueError("Couldn't find a proper plan for the bicycle flow")
+                next_wps = [link]
+                plan_step = 1
+            wp = next_wps[0]
+            self._plan.append([wp, RoadOption.LANEFOLLOW])
 
             if plan_step == 0 and wp.is_junction:
                 plan_step += 1

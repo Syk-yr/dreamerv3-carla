@@ -202,13 +202,15 @@ class CarlaDataProvider(object):  # pylint: disable=too-many-public-methods
         return CarlaDataProvider._client
 
     @staticmethod
-    def set_world(world):
+    def set_world(world, world_map=None):
         """
         Set the world and world settings
         """
         CarlaDataProvider._world = world
         CarlaDataProvider._sync_flag = world.get_settings().synchronous_mode
-        CarlaDataProvider._map = world.get_map()
+        # Reuse the map already validated for this exact world, never the one
+        # from the previous episode. Other callers keep the normal RPC.
+        CarlaDataProvider._map = world.get_map() if world_map is None else world_map
         CarlaDataProvider._blueprint_library = world.get_blueprint_library()
         CarlaDataProvider._grp = GlobalRoutePlanner(CarlaDataProvider._map, 2.0)
         CarlaDataProvider.generate_spawn_points()
@@ -307,7 +309,7 @@ class CarlaDataProvider(object):  # pylint: disable=too-many-public-methods
         # Parse all traffic lights
         CarlaDataProvider._traffic_light_map.clear()
         for traffic_light in CarlaDataProvider._world.get_actors().filter('*traffic_light*'):
-            if traffic_light not in list(CarlaDataProvider._traffic_light_map):
+            if traffic_light not in CarlaDataProvider._traffic_light_map:
                 CarlaDataProvider._traffic_light_map[traffic_light] = traffic_light.get_transform()
             else:
                 raise KeyError(
@@ -584,9 +586,10 @@ class CarlaDataProvider(object):  # pylint: disable=too-many-public-methods
     @staticmethod
     def request_new_actor(model, spawn_point, rolename='scenario', autopilot=False,
                           random_location=False, color=None, actor_category="car",
-                          attribute_filter=None, tick=True):
+                          attribute_filter=None, tick=True, staging_lift=0.0):
         """
-        This method tries to create a new actor, returning it if successful (None otherwise).
+        Create a new actor. A staging lift is only valid if a scene immediately
+        moves the actor off the road and resets it at the nominal transform.
         """
         blueprint = CarlaDataProvider.create_blueprint(model, rolename, color, actor_category, attribute_filter)
 
@@ -606,6 +609,12 @@ class CarlaDataProvider(object):  # pylint: disable=too-many-public-methods
             _spawn_point.location.y = spawn_point.location.y
             _spawn_point.location.z = spawn_point.location.z + z_offset
             actor = CarlaDataProvider._world.try_spawn_actor(blueprint, _spawn_point)
+            if actor is None and staging_lift > 0:
+                _spawn_point.location.z += staging_lift
+                actor = CarlaDataProvider._world.try_spawn_actor(blueprint, _spawn_point)
+                if actor is not None:
+                    print(f"[CARLA] staged {blueprint.id} with +{staging_lift} m clearance at "
+                          f"{spawn_point.location}", flush=True)
 
         if actor is None:
             print("WARNING: Cannot spawn actor {} at position {}".format(model, spawn_point.location))

@@ -2,6 +2,7 @@ from collections import OrderedDict
 from dictor import dictor
 
 import copy
+import os
 
 from leaderboard.leaderboard.utils.route_parser import RouteParser
 from leaderboard.leaderboard.utils.checkpoint_tools import fetch_dict
@@ -80,7 +81,11 @@ class RouteIndexer():
                     print("Problem reading checkpoint. Checkpoint routes don't match the current ones")
                     return False
 
-                if route_data[check_index]['status'] not in ['Failed', 'Failed - Simulation crashed', 'Failed - Agent crashed', 'Failed - Simulation crashed']:
+                status = route_data[check_index]["status"]
+                # The Disco supervisor has already validated the completed prefix.
+                # A genuine driving failure must never grant a retry.
+                if (status not in ("Failed", "Failed - Simulation crashed", "Failed - Agent crashed")
+                        or (status == "Failed" and os.getenv("DISCO_STRICT_ROUTES") == "1")):
                     check_index += 1
                 else:
                     resume_index = check_index

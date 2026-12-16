@@ -7,7 +7,7 @@ label_candidates(pool, boxes, bmask, gt, drive) ->
 pool  (B, M, 8, 3)  candidates, ego frame at t   [x, y, heading]
 boxes (B, 9, 24, 5) agents at t+0.5k             [x, y, yaw, hlen, hwid]
 bmask (B, 9, 24)    agent validity
-gt    (B, 8, 3)     expert future (progress direction)
+gt    (B, 8, 3)     expert future offline, realized motion with a separate validity mask online
 drive (B, 120, 100) ego-frame drivable patch (build_drivable_sidecar.py)
 """
 import math
@@ -23,24 +23,26 @@ def _wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
-def _rect_overlap(c1, yaw1, e1, c2, yaw2, e2):
-    """Oriented-rect SAT overlap. c* (...,2), yaw* (...), e* (hl, hw) tuples.
-    Returns bool (...)."""
+def _rect_clearance(c1, yaw1, e1, c2, yaw2, e2):
+    """Signed SAT gap, negative for overlap. This is not Euclidean distance."""
     d = c2 - c1
-    out = None
-    for yaw, (hl_a, hw_a), (hl_b, hw_b) in (
-            (yaw1, e1, e2), (yaw2, e2, e1)):
+    gap = None
+    for yaw, other, (hl_a, hw_a), (hl_b, hw_b) in (
+            (yaw1, yaw2, e1, e2), (yaw2, yaw1, e2, e1)):
         ca, sa = torch.cos(yaw), torch.sin(yaw)
+        co, so = torch.cos(other), torch.sin(other)
         for ax, ay, half_a in ((ca, sa, hl_a), (-sa, ca, hw_a)):
             proj_d = (d[..., 0] * ax + d[..., 1] * ay).abs()
-            oth = yaw2 if yaw is yaw1 else yaw1
-            hb_l = (hl_b if yaw is yaw1 else hl_b)
-            co, so = torch.cos(oth), torch.sin(oth)
-            r_oth = (co * ax + so * ay).abs() * hl_b + \
-                    (-so * ax + co * ay).abs() * hw_b
-            sep = proj_d > (half_a + r_oth)
-            out = sep if out is None else (out | sep)
-    return ~out
+            r_oth = ((co * ax + so * ay).abs() * hl_b
+                     + (-so * ax + co * ay).abs() * hw_b)
+            axis_gap = proj_d - (half_a + r_oth)
+            gap = axis_gap if gap is None else torch.maximum(gap, axis_gap)
+    return gap
+
+
+def _rect_overlap(c1, yaw1, e1, c2, yaw2, e2):
+    """Oriented-rect SAT overlap. c* (...,2), yaw* (...), e* (hl, hw) tuples."""
+    return _rect_clearance(c1, yaw1, e1, c2, yaw2, e2) <= 0
 
 
 # ego-frame drivable patch geometry, must match build_drivable_sidecar.py
@@ -52,8 +54,8 @@ def _on_drivable(patch, xy):
     Points outside the patch are treated as drivable: the patch covers the
     reachable envelope, and a hard 0 out there would re-introduce a length
     penalty through the back door."""
-    fi = ((xy[..., 0] - DRIVE_F0) / DRIVE_RES).long()
-    li = ((xy[..., 1] - DRIVE_L0) / DRIVE_RES).long()
+    fi = ((xy[..., 0] - DRIVE_F0) / DRIVE_RES).floor().long()
+    li = ((xy[..., 1] - DRIVE_L0) / DRIVE_RES).floor().long()
     ok = (fi >= 0) & (fi < DRIVE_NF) & (li >= 0) & (li < DRIVE_NL)
     fi, li = fi.clamp(0, DRIVE_NF - 1), li.clamp(0, DRIVE_NL - 1)
     b = torch.arange(patch.shape[0], device=patch.device)
@@ -62,7 +64,7 @@ def _on_drivable(patch, xy):
     return torch.where(ok, v, torch.ones_like(v))
 
 
-def label_candidates(pool, boxes, bmask, gt, drive):
+def label_candidates(pool, boxes, bmask, gt, drive, *, center_offset=EGO_R2C):
     B, M = pool.shape[:2]
     dev = pool.device
     boxes = boxes.to(dev).float()
@@ -71,8 +73,9 @@ def label_candidates(pool, boxes, bmask, gt, drive):
     gt = gt.to(dev)
 
     ego_y = pool[..., 2]
-    # candidate poses are rear-axle; agent boxes are centres. Shift forward.
-    ego_c = pool[..., :2] + EGO_R2C * torch.stack(
+    # The existing offline convention is unchanged. Live Bench2Drive plans
+    # start at the CARLA vehicle transform (within 1 cm of box centre).
+    ego_c = pool[..., :2] + center_offset * torch.stack(
         [torch.cos(ego_y), torch.sin(ego_y)], dim=-1)
     a_c = boxes[:, 1:, :, :2]                          # (B,8,24,2) steps 1..8
     a_y = boxes[:, 1:, :, 2]
@@ -106,12 +109,11 @@ def label_candidates(pool, boxes, bmask, gt, drive):
     ey2 = torch.cat([ego_y[:, :, 1:], ego_y[:, :, -1:]], 2)
     ttc = (~coll(ec2, ey2)).float()
 
-    # progress along the expert direction, ratio to pool best
+    # Project onto the endpoint direction of the reference motion.
     gdir = gt[:, -1, :2]
     gdir = gdir / gdir.norm(dim=-1, keepdim=True).clamp_min(1e-3)   # (B,2)
     proj = (pool[:, :, -1, :2] * gdir[:, None]).sum(-1).clamp_min(0.0)
-    # reference is the EXPERT's own progress, not the pool max: a pool-relative
-    # target drifts for a bit-identical trajectory and rewards overshoot.
+    # Use the reference displacement so other candidates cannot change this label.
     ref = (gt[:, -1, :2] * gdir).sum(-1)[:, None]                   # (B,1)
     prog = torch.where(ref > 5.0, proj / ref.clamp_min(1e-3),
                        torch.ones_like(proj)).clamp(0.0, 1.0)

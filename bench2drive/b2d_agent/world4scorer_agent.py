@@ -15,6 +15,7 @@ import os
 import sys
 from collections import deque
 
+import cv2
 import numpy as np
 
 _B2D = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # bench2drive/
@@ -29,6 +30,7 @@ import carla  # noqa
 import torch  # noqa
 from leaderboard.autoagents.autonomous_agent import AutonomousAgent, Track  # noqa
 import model_config  # noqa
+import w4s_policy  # noqa
 from route_target import RouteCursor, route_from_plan, route_target, TARGET_DIM  # noqa
 
 
@@ -65,6 +67,18 @@ _MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 1, 3, 1, 1)
 _STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 1, 3, 1, 1)
 
 
+def rgb_stack(input_data):
+    """One contiguous RGB copy of each BGRA image. No resampling."""
+    h, w = input_data[B2D_ORDER[0]][1].shape[:2]
+    result = np.empty((len(B2D_ORDER), h, w, 3), dtype=np.uint8)
+    for name, target in zip(B2D_ORDER, result):
+        source = input_data[name][1]
+        if source.shape != (h, w, 4) or source.dtype != np.uint8:
+            raise ValueError(f"Expected equal-size BGRA8 camera frames, got {name} {source.shape}")
+        cv2.cvtColor(source, cv2.COLOR_BGRA2RGB, dst=target)
+    return result
+
+
 class PID:
     def __init__(self, kp, ki, kd, n=40):
         self.kp, self.ki, self.kd = kp, ki, kd
@@ -76,11 +90,32 @@ class PID:
             + self.kd * (self.win[-1] - self.win[-2])
 
 
+def world_plan(pose, traj):
+    """Nine world-frame knots, with the decision pose as knot zero."""
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    out = np.empty((9, 3), dtype=np.float64)
+    out[0] = pose
+    out[1:, :2] = pose[:2] + traj[:, :2] @ np.array([[c, s], [-s, c]])
+    out[1:, 2] = pose[2] + traj[:, 2]
+    return out
+
+
+def previous_plan_ego(pose, plan):
+    """At t+0.5, previous knots 2..8 correspond to current knots 1..7."""
+    overlap = np.zeros((7, 3), dtype=np.float32)
+    if plan is not None:
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        overlap[:, :2] = (plan[2:, :2] - pose[:2]) @ np.array([[c, -s], [s, c]])
+        overlap[:, 2] = (plan[2:, 2] - pose[2] + math.pi) % (2 * math.pi) - math.pi
+    return overlap, plan is not None
+
+
 class World4ScorerAgent(AutonomousAgent):
     def set_global_plan(self, global_plan_gps, global_plan_world_coord):
         # the base class keeps only downsample_route(..., 50); route re-ranking needs
         # the dense polyline to tell a turning candidate from a straight one.
         self._dense_plan_world = list(global_plan_world_coord)
+        self._ra_cursor = 0
         # route target point fed to the model: same polyline, cursor reset for the
         # new route.
         self._tp_route = None
@@ -89,7 +124,7 @@ class World4ScorerAgent(AutonomousAgent):
 
     def setup(self, path_to_conf_file):
         self.track = Track.SENSORS
-        # the leaderboard passes "<cfg>+<tag>" and APPENDS another +<tag> every route;
+        # The leaderboard passes "<cfg>+<tag>".
         # the config file is the first segment
         segs = path_to_conf_file.split("+")
         cfg = json.load(open(segs[0]))
@@ -101,6 +136,11 @@ class World4ScorerAgent(AutonomousAgent):
         if cfg["ckpt"] not in _MODEL_CACHE:
             _MODEL_CACHE[cfg["ckpt"]] = self._load(cfg["ckpt"])
         self.model = _MODEL_CACHE[cfg["ckpt"]]
+        policy = {**self.model._disco_policy, **cfg}
+        self.route_align_weight = float(policy.get("route_align_weight", ROUTE_ALIGN))
+        self.inertial_weight = float(policy.get("inertial_weight", 0.0))
+        self.max_route_pts = int(policy.get("max_route_pts", 32))
+        self.residual_cap = float(policy.get("residual_cap", 0.0))
         self.dev = "cuda"
         self.tick = 0
         self.plan = None           # (9,3) world math-frame knots @0.5s, [0]=pose at plan time
@@ -118,12 +158,14 @@ class World4ScorerAgent(AutonomousAgent):
     def _load(ck):
         from navsim.agents.drivoR.drivor_model import DrivoRModel
         cfg = model_config.build_b2d_config(_DINO, ego_status_dim=11 + TARGET_DIM)
+        cfg.image_backbone.load_pretrained = False
         m = DrivoRModel(cfg)
         # weights_only=False: the trainer's checkpoints carry an omegaconf cfg blob
         raw_ck = torch.load(ck, map_location="cpu", weights_only=False)
         sd = raw_ck["state_dict"] if "state_dict" in raw_ck else raw_ck
         m.load_state_dict(sd, strict=True)
         m._disco_delta_rl_head = None
+        m._disco_policy = raw_ck.get("policy_config", {})
         if isinstance(raw_ck, dict) and "disco_heads" in raw_ck and "delta_rl_head" in raw_ck["disco_heads"]:
             d_model = int(cfg.tf_d_model)
             delta_head = torch.nn.Sequential(
@@ -182,8 +224,7 @@ class World4ScorerAgent(AutonomousAgent):
         return 3  # LANEFOLLOW
 
     def _images_tensor(self, input_data):
-        arrs = [input_data[n][1][:, :, [2, 1, 0]].copy() for n in B2D_ORDER]
-        x = torch.from_numpy(np.stack(arrs)).to(self.dev).permute(0, 3, 1, 2).float() / 255.0
+        x = torch.from_numpy(rgb_stack(input_data)).to(self.dev).permute(0, 3, 1, 2).float() / 255.0
         x = torch.nn.functional.interpolate(x, size=(MODEL_H, MODEL_W), mode="bicubic",
                                             align_corners=False, antialias=True)
         x = ((x.unsqueeze(0) - _MEAN.to(self.dev)) / _STD.to(self.dev)).clamp(-5, 5)
@@ -201,40 +242,39 @@ class World4ScorerAgent(AutonomousAgent):
         ).unsqueeze(0).unsqueeze(0).to(self.dev)
         with torch.no_grad():
             out = self.model({"image": img_t, "ego_status": ego_t})
-            delta_rl_np = None
-            if getattr(self, "use_disco_residual", True) and getattr(self.model, "_disco_delta_rl_head", None) is not None:
-                delta_rl_np = (
-                    self.model._disco_delta_rl_head(out["candidate_states"])
-                    .squeeze(-1)[0]
-                    .float()
-                    .cpu()
-                    .numpy()
-                )
+            scores = self._deployment_scores(out, pose)
         props = out["proposals"][0].float().cpu().numpy()
-        score = out["pdm_score"][0].float().cpu().numpy()
-        if not (np.isfinite(props).all() and np.isfinite(score).all()):
-            raise RuntimeError(f"MODEL_OUTPUT_BUG: NaN at tick {self.tick}")
-        # route re-ranking: the model never sees the route polyline, and the command is
-        # LANEFOLLOW for most of a turn route, so at junctions it can rank the turning
-        # candidates last although they are in the pool. The route is available at
-        # deployment; add its agreement bonus, scaled by the pool's score spread.
-        sfin = np.isfinite(score)
-        if sfin.any():
-            ssd = float(score[sfin].std())
-            if ssd > 1e-6:
-                score = score + ROUTE_ALIGN * ssd * self._route_align_bonus(props, pose)
-        if delta_rl_np is not None:
-            score = score + delta_rl_np
-        bi = int(np.argmax(score))
-        traj = props[bi]
-        c, s = math.cos(pose[2]), math.sin(pose[2])
-        R = np.array([[c, -s], [s, c]])
-        k = np.zeros((9, 3))
-        k[0] = pose
-        for i in range(8):
-            k[i + 1, :2] = pose[:2] + R @ traj[i, :2]
-            k[i + 1, 2] = pose[2] + traj[i, 2]
-        self.plan, self.plan_t0 = k, timestamp
+        scores = scores[0].cpu().numpy()
+        if not (np.isfinite(props).all() and np.isfinite(scores).all()):
+            raise RuntimeError(f"Non-finite proposal or utility at tick {self.tick}")
+        self.plan, self.plan_t0 = world_plan(pose, props[int(np.argmax(scores))]), timestamp
+
+    def _deployment_scores(self, out, pose):
+        """Apply the training priors to a single frame without adding sensors."""
+        props = out["proposals"].float()
+        head = getattr(self.model, "_disco_delta_rl_head", None)
+        if head is None:
+            physical = out["pdm_score"].float()
+        else:
+            physical = w4s_policy.compute_stabilized_phys_score(self.model._config, out["pred_logit"])
+        residual = torch.zeros_like(physical)
+        if self.use_disco_residual and head is not None:
+            raw = head(out["candidate_states"]).squeeze(-1).float()
+            residual = w4s_policy.policy_residual(raw, getattr(self, "residual_cap", 0.0))
+
+        pts = self._route_ahead(pose, ROUTE_ALIGN_H)[:self.max_route_pts]
+        route = props.new_tensor(pts).reshape(1, -1, 2)
+        mask = torch.ones(route.shape[:2], dtype=torch.bool, device=props.device)
+        bonus = w4s_policy.differentiable_route_bonus(props, route, mask)
+        inertia = torch.zeros_like(physical)
+        if self.inertial_weight and self.plan is not None:
+            prev, _ = previous_plan_ego(pose, self.plan)
+            inertia = w4s_policy.differentiable_inertial_bonus(
+                props, torch.as_tensor(prev, device=props.device)[None],
+                torch.ones(1, dtype=torch.bool, device=props.device),
+            )
+        return w4s_policy.total_utility(physical, bonus, inertia, residual,
+                                        self.route_align_weight, self.inertial_weight)
 
     def _route_tp(self, pose):
         """The route target point handed to the model.
@@ -281,27 +321,6 @@ class World4ScorerAgent(AutonomousAgent):
             if dist > horizon:
                 break
         return pts
-
-    def _route_align_bonus(self, props, pose):
-        """Per-candidate agreement with the route ahead, standardised in the pool.
-
-        Distance from each candidate waypoint to the nearest route point, mapped
-        through a soft kernel and standardised across the pool so the term is
-        scale-free and cannot swamp the model score on straight roads (where
-        every candidate agrees with the route and the spread collapses).
-        """
-        pts = self._route_ahead(pose, ROUTE_ALIGN_H)
-        if len(pts) < 2:
-            return np.zeros(len(props), dtype=np.float32)
-        R = np.asarray(pts, dtype=np.float32)
-        w = np.asarray(props[:, :, :2], dtype=np.float32)          # (N, T, 2)
-        d = np.linalg.norm(w[:, :, None, :] - R[None, None, :, :], axis=3).min(axis=2)
-        tw = np.linspace(0.5, 1.5, d.shape[1], dtype=np.float32)   # later points weigh more
-        b = np.exp(-(d * tw).sum(axis=1) / tw.sum() / 4.0)
-        sd = float(b.std())
-        if sd < 1e-3:
-            return np.zeros(len(props), dtype=np.float32)
-        return ((b - b.mean()) / sd).astype(np.float32)
 
     def _plan_at_dist(self, tau, dist, pose):
         """First point on the plan at or beyond `dist` metres from the ego,

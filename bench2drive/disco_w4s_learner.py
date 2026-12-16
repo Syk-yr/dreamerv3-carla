@@ -9,6 +9,8 @@ from collections import deque
 import copy
 import math
 import os
+import threading
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -27,12 +29,19 @@ from b2d_metric_labels import (
     DRIVE_NL,
     EGO_HL,
     EGO_HW,
-    EGO_R2C,
     _rect_overlap,
     _on_drivable,
 )
 from b2d_vocab import Vocab
-from w4s_disco_model import World4ScorerDiscoModel, SUB_KEYS
+import disco_dense as dense
+import w4s_policy
+from w4s_disco_model import World4ScorerDiscoModel, SUB_KEYS, build_truncated_behaviour_logits
+
+
+# PyTorch 2.5 sdpa_kernel changes process-wide flags, including those of
+# other threads. Guard only the affected dispatches. Backward, disk writes
+# and all other training kernels may overlap actor inference.
+ATTENTION_BACKEND_LOCK = threading.Lock()
 
 
 def _wrap_angle_np(a: float) -> float:
@@ -94,6 +103,8 @@ def compute_multi_skill_driving_reward(
     sub_controls: List[Tuple[float, float, float]],
     safe_ref_speed: float = FIXED_PROGRESS_REF_SPEED,
     official_events: Optional[Dict[str, Any]] = None,
+    stop_required: bool = False,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> Tuple[float, bool]:
     """Scale-calibrated, model-independent multi-environment driving reward across all 44 Bench2Drive skills.
 
@@ -101,8 +112,9 @@ def compute_multi_skill_driving_reward(
       candidate speeds, so identical driving outcomes ALWAYS yield identical progress rewards across
       policies and training updates (`safe_ref_speed` arg is retained only for API compatibility).
     - Both ego displacement and `route_pts_ahead` are evaluated in the SAME `cur_pose` ego frame.
-    - Standing still (route_disp <= 0.05 m) NEVER gives positive reward: 0.0 when blocked
-      within 10 m ahead, -0.05 when unobstructed.
+    - The stationary progress term is zero during a confirmed red-light/stop-sign
+      wait or behind an actor within 10 m, and -0.05 for unforced idling.
+      Official infractions and other penalties are applied independently.
     - Incorporates all official CARLA criteria events (collisions, red lights, stop signs,
       off-road, scenario timeout, yield to emergency vehicle, route deviation, blocked,
       route completion percentage delta, and route completion bonus).
@@ -134,13 +146,15 @@ def compute_multi_skill_driving_reward(
         ax, ay = float(rel[0]), float(rel[1])
         if abs(ax) < (2.45 + float(a["hlen"]) * 0.85) and abs(ay) < (0.92 + float(a["hwid"]) * 0.85):
             approx_collision = True
-            break
-        if 0.0 < ax < 10.0 and abs(ay) < (1.1 + float(a["hwid"])):
+        if not a.get("static", False) and 0.0 < ax < 10.0 and abs(ay) < (1.1 + float(a["hwid"])):
             corridor_blocked = True
 
     # 2. Fixed-scale progress reward: strictly <= 0 when stationary
-    if route_disp <= 0.05 and actual_speed < 0.25:
-        r_prog = 0.0 if corridor_blocked else -0.05
+    stationary = route_disp <= 0.05 and actual_speed < 0.25
+    if diagnostics is not None:
+        diagnostics["wait_waived"] = bool(stationary and stop_required and not corridor_blocked)
+    if stationary:
+        r_prog = 0.0 if corridor_blocked or stop_required else -0.05
     else:
         norm_prog = max(-0.5, min(route_disp / (FIXED_PROGRESS_REF_SPEED * 0.5), 1.25))
         r_prog = 1.0 * norm_prog
@@ -159,9 +173,11 @@ def compute_multi_skill_driving_reward(
 
     # 5. Official CARLA criteria events (with geometric collision fallback when official_events is None)
     r_event, off_collision = compute_official_event_reward_delta(official_events)
-    has_collision = off_collision or approx_collision
-    # Add geometric collision penalty only if not already penalized by official_events["collision"]
-    r_safety = -10.0 if (approx_collision and not off_collision) else 0.0
+    # One contact may overlap several consecutive decisions. Once CARLA
+    # criteria are bound, their new events are the only source of penalties.
+    geometric_fallback = official_events is None and approx_collision
+    has_collision = off_collision or geometric_fallback
+    r_safety = -10.0 if geometric_fallback else 0.0
     return float(r_prog + r_route + r_smooth + r_event + r_safety), has_collision
 
 
@@ -209,7 +225,13 @@ def _pack_segments_to_batch(
         "reactive_boxes": _stack_obs("reactive_boxes", torch.float32)[:T],
         "reactive_bmask": _stack_obs("reactive_bmask", torch.bool)[:T],
         "reactive_step_mask": _stack_obs("reactive_step_mask", torch.bool)[:T],
-        "route_ref_traj": _stack_obs("route_ref_traj", torch.float32)[:T],
+        "temperature": _stack_obs("temperature"),
+        "policy_version": _stack_obs("policy_version", torch.long),
+        "prev_greedy_ego": _stack_obs("prev_greedy_ego"),
+        "progress_valid": _stack_obs("progress_valid", torch.bool)[:T],
+        "stop_in_window": _stack_obs("stop_in_window", torch.bool)[:T],
+        "event_ahead": _stack_obs("event_ahead", torch.bool)[:T],
+        "wait_waived": _stack_obs("wait_waived", torch.bool)[:T],
         "drivable_patch": _stack_obs("drivable_patch", torch.uint8)[:T],
         "drivable_valid": _stack_obs("drivable_valid", torch.bool)[:T],
     }
@@ -234,7 +256,12 @@ class CausalLookaheadRolloutBuffer:
         env_id: int = 0,
     ):
         self.unroll_length = int(unroll_length)
+        if self.unroll_length < 1:
+            raise ValueError("unroll_length must be positive")
         self.max_segments = int(max_segments)
+        # A final push plus the lookahead flush can emit several windows.
+        if self.max_segments < 1 + (horizon_steps + self.unroll_length) // self.unroll_length:
+            raise ValueError("Replay capacity must cover the windows emitted by a single terminal flush")
         self.max_route_pts = int(max_route_pts)
         self.max_actors = int(max_actors)
         self.horizon_steps = int(horizon_steps)     # 8 steps = 4.0s at 2Hz
@@ -258,22 +285,18 @@ class CausalLookaheadRolloutBuffer:
         self._next_win_start = 0
         self._last_covered_transition_idx = -1
 
-    def amend_last_step_terminal(self, delta_reward: float) -> bool:
-        """Amend the most recently pushed real executed step (on a replan-boundary termination
-        where the newly planned action executed 0 physics ticks) by adding `delta_reward`
-        and marking it terminal.
-        """
-        if len(self.staging) > 0:
-            self.staging[-1]["reward"] = np.float32(float(self.staging[-1]["reward"]) + float(delta_reward))
-            self.staging[-1]["is_terminal"] = True
-            return True
-        if len(self.committed_episode) > 0:
-            self.committed_episode[-1]["reward"] = np.float32(
-                float(self.committed_episode[-1]["reward"]) + float(delta_reward)
-            )
-            self.committed_episode[-1]["is_terminal"] = True
-            return True
-        return False
+    def amend_last_step_terminal(self, delta_reward: float, progress_blocked: bool = False,
+                                 safety_event: bool = False) -> bool:
+        """Attribute a boundary event to the last action that actually ran."""
+        records = self.staging or self.committed_episode
+        if not records:  # Episode ended before the first action took effect.
+            return False
+        rec = records[-1]
+        rec["reward"] = np.float32(float(rec["reward"]) + float(delta_reward))
+        rec["is_terminal"] = True
+        rec["progress_blocked"] = progress_blocked or rec.get("progress_blocked", False)
+        rec["safety_event"] = safety_event or rec.get("safety_event", False)
+        return True
 
     def push_step(self, step_record: Dict[str, Any]) -> int:
         # Structural invariant: a new episode's first step can NEVER append onto an unclosed episode.
@@ -440,6 +463,17 @@ class CausalLookaheadRolloutBuffer:
 
         out = dict(base)
         out["realized_ego_traj"] = realized_traj
+        out["wait_waived"] = bool(base.get("wait_waived", False))
+        # Executed motion is only a proxy. Never extrapolate progress beyond the
+        # episode, learn it across stop obligations, or rank a stationary queue by distance.
+        out["stop_in_window"] = any(
+            s.get("progress_blocked", False) for s in self.staging[idx:idx + self.horizon_steps + 1]
+        )
+        out["progress_valid"] = bool(
+            reactive_step_mask.all()
+            and np.linalg.norm(realized_traj[-1, :2]) > 5.0
+            and not out["stop_in_window"]
+        )
         out["reactive_step_mask"] = reactive_step_mask
         out["future_dino_emb"] = fut_dino
         out["future_dino_valid"] = np.float32(fut_valid)
@@ -450,6 +484,7 @@ class CausalLookaheadRolloutBuffer:
         if "executed_traj" not in out:
             out["executed_traj"] = np.zeros((self.horizon_steps, 3), dtype=np.float32)
         out["env_id"] = self.env_id
+        dense.annotate_step(out, self.staging[idx:idx + dense.HORIZON])
         return out
 
     def _compute_segment_priority(self, seg: List[Dict[str, Any]]) -> float:
@@ -464,12 +499,16 @@ class CausalLookaheadRolloutBuffer:
         return prio
 
     def _append_segment(self, seg: List[Dict[str, Any]]) -> None:
+        # Draw identity for diagnostics, independent of Python/NumPy training RNG.
+        seg[0]["window_id"] = uuid.uuid4().hex[:16]
         self.segments.append(seg)
         self.priorities.append(self._compute_segment_priority(seg))
 
     def _try_emit_sliding_segments(self) -> int:
         need = self.unroll_length + 1
-        stride = max(1, self.unroll_length // 2)
+        # Keep t+T for bootstrapping. Every physical transition belongs to one
+        # training window, including a partially masked tail in finish_episode.
+        stride = self.unroll_length
         emitted = 0
         while self._next_win_start + need <= len(self.committed_episode):
             win = [
@@ -490,26 +529,18 @@ class CausalLookaheadRolloutBuffer:
         return len(self.segments)
 
     def sample_rollout_batch(
-        self, batch_size: int, device: torch.device, latest_only: bool = False
+        self, batch_size: int, device: torch.device, latest_only: bool = False, lead_index: int = -1,
     ) -> Dict[str, Any]:
-        assert len(self.segments) > 0, "No completed rollout segments in buffer."
-        if latest_only:
-            chosen = [self.segments[-1]]
-        else:
-            n_avail = len(self.segments)
-            indices = [n_avail - 1]
-            if batch_size > 1:
-                pool = list(range(max(0, n_avail - 1))) or [n_avail - 1]
-                prios = np.array([self.priorities[i] for i in pool], dtype=np.float64)
-                probs = prios / prios.sum()
-                extra = np.random.choice(
-                    pool,
-                    size=batch_size - 1,
-                    replace=len(pool) < (batch_size - 1),
-                    p=probs,
-                )
-                indices.extend(int(i) for i in extra)
-            chosen = [self.segments[i] for i in indices]
+        if not self.segments or batch_size < 1:
+            raise ValueError("Cannot sample an empty batch")
+        chosen = [self.segments[lead_index]]
+        if not latest_only and batch_size > 1 and len(self.segments) > 1:
+            pool = list(range(len(self.segments)))
+            pool.remove(lead_index % len(self.segments))
+            prios = np.array([self.priorities[i] for i in pool], dtype=np.float64)
+            extra = np.random.choice(pool, size=min(batch_size - 1, len(pool)),
+                                     replace=False, p=prios / prios.sum())
+            chosen.extend(self.segments[i] for i in extra)
         return _pack_segments_to_batch(chosen, self.unroll_length, device)
 
 
@@ -561,9 +592,11 @@ class MultiEnvCausalBufferPool:
         buf = self.get_env_buffer(env_id)
         buf.reset_incomplete_episode()
 
-    def amend_last_step_terminal(self, env_id: int, delta_reward: float) -> bool:
+    def amend_last_step_terminal(
+        self, env_id: int, delta_reward: float, progress_blocked: bool = False, safety_event: bool = False
+    ) -> bool:
         buf = self.get_env_buffer(env_id)
-        return buf.amend_last_step_terminal(delta_reward)
+        return buf.amend_last_step_terminal(delta_reward, progress_blocked, safety_event)
 
     def total_segments(self) -> int:
         return sum(len(b) for b in self.env_buffers.values())
@@ -571,34 +604,44 @@ class MultiEnvCausalBufferPool:
     def active_env_ids(self) -> List[int]:
         return [eid for eid, b in sorted(self.env_buffers.items()) if len(b) > 0]
 
+    def choose_segments(self, batch_size: int, lead_env=None, lead_index=-1, min_policy_version=None):
+        """Select immutable window references under the pool lock. Pack on the trainer."""
+        active = self.active_env_ids()
+        if not active:
+            raise ValueError("No segments available")
+        if lead_env is None:
+            lead_env = self.last_updated_env_id if self.last_updated_env_id in active else active[-1]
+        buf = self.env_buffers[lead_env]
+        chosen = [buf.segments[lead_index]]
+        available = {e: list(range(len(self.env_buffers[e]))) for e in active}
+        available[lead_env].remove(lead_index % len(buf))
+        cycle = [e for e in active if e != lead_env] + [lead_env]
+        if min_policy_version is not None:
+            # A finished worker can leave a full ring behind for hours.
+            # The fresh window is mandatory. Bound age only for replay draws.
+            for eid in active:
+                segments = self.env_buffers[eid].segments
+                available[eid] = [i for i in available[eid]
+                                  if segments[i][0].get("policy_version", 0) >= min_policy_version]
+        count = min(batch_size, 1 + sum(map(len, available.values())))
+        while len(chosen) < count:
+            for eid in cycle:
+                ids = available[eid]
+                if not ids:
+                    continue
+                ebuf = self.env_buffers[eid]
+                prios = np.array([ebuf.priorities[i] for i in ids], dtype=np.float64)
+                idx = int(np.random.choice(ids, p=prios / prios.sum()))
+                ids.remove(idx)
+                chosen.append(ebuf.segments[idx])
+                if len(chosen) == count:
+                    break
+        return chosen
+
     def sample_stratified_batch(
         self, batch_size: int, device: torch.device
     ) -> Dict[str, Any]:
-        active = self.active_env_ids()
-        assert len(active) > 0, "No segments available in MultiEnvCausalBufferPool."
-
-        lead_env = (
-            self.last_updated_env_id
-            if self.last_updated_env_id in active
-            else active[-1]
-        )
-        chosen_segments: List[List[Dict[str, Any]]] = [
-            self.env_buffers[lead_env].segments[-1]
-        ]
-
-        other_envs = [e for e in active if e != lead_env]
-        env_cycle = other_envs + [lead_env]
-
-        for slot in range(1, batch_size):
-            eid = env_cycle[(slot - 1) % len(env_cycle)]
-            ebuf = self.env_buffers[eid]
-            n_seg = len(ebuf.segments)
-            prios = np.array(ebuf.priorities, dtype=np.float64)
-            probs = prios / prios.sum()
-            pick_idx = int(np.random.choice(n_seg, p=probs))
-            chosen_segments.append(ebuf.segments[pick_idx])
-
-        return _pack_segments_to_batch(chosen_segments, self.unroll_length, device)
+        return _pack_segments_to_batch(self.choose_segments(batch_size), self.unroll_length, device)
 
 
 class ClippedAdamW(torch.optim.AdamW):
@@ -633,6 +676,12 @@ class ClippedAdamW(torch.optim.AdamW):
         return loss
 
 
+def bounded_q_bonus(expected_q: torch.Tensor) -> torch.Tensor:
+    q = expected_q.float()
+    scale = q.detach().std(dim=-1, unbiased=False, keepdim=True).clamp_min(1.0)
+    return torch.tanh((q - q.detach().mean(dim=-1, keepdim=True)) / scale)
+
+
 class DiscoWorld4ScorerLearner:
     """Dual-Pathway Learner fusing Disco103 Meta-Network with World4Scorer (24GB VRAM optimized)."""
 
@@ -648,15 +697,59 @@ class DiscoWorld4ScorerLearner:
         lr_generator: float = 1e-5,
         use_bf16: bool = True,
         path_b_max_bs: int = 1,
+        route_align_weight: float = 4.0,
+        inertial_weight: float = 0.0,
+        explore_topk: int = 8,
+        path_b_q_weight: float = 0.05,
+        path_b_inertial_weight: float = 0.5,
+        residual_cap: Optional[float] = None,
+        reference_ckpt: Optional[str] = None,
+        reference_kl_weight: float = 0.0,
+        reference_scorer_weight: float = 0.0,
+        dense_config: Optional[Dict[str, Any]] = None,
     ):
         self.device = torch.device(device)
         self.model = model.to(self.device)
+        if residual_cap is not None:
+            if model._loaded_learner_state is not None and residual_cap != model.residual_cap:
+                raise ValueError("Cannot change residual_cap while restoring the learner")
+            model.residual_cap = float(residual_cap)
+        self.reference_kl_weight = float(reference_kl_weight)
+        self.reference_scorer_weight = float(reference_scorer_weight)
+        self.reference = None
+        if self.reference_kl_weight or self.reference_scorer_weight:
+            if not reference_ckpt:
+                raise ValueError("A reference scorer requires the original pretraining checkpoint")
+            # Reload the same pretraining anchor even when the learner resumes.
+            # No additional image encoder, generator, optimizer or RPC payload.
+            raw = torch.load(reference_ckpt, map_location="cpu", weights_only=False)
+            state = raw.get("state_dict", raw)
+            self.reference = torch.nn.ModuleDict()
+            for key in ("pos_embed", "future_predictor", "scorer"):
+                module = copy.deepcopy(getattr(model.w4s, key)).eval().requires_grad_(False)
+                prefix = key + "."
+                module.load_state_dict({k[len(prefix):]: v for k, v in state.items() if k.startswith(prefix)})
+                self.reference[key] = module
+            del raw, state
+        loaded_state = self.model._loaded_learner_state
+        self.model._loaded_learner_state = None
         self.target_model = copy.deepcopy(self.model).to(self.device).eval().requires_grad_(False)
         self.vocab = Vocab(vocab_npz_path)
         self.warmup_steps = int(warmup_steps)
         self.use_bf16 = bool(use_bf16 and self.device.type == "cuda" and torch.cuda.is_bf16_supported())
         self.path_b_max_bs = max(1, int(path_b_max_bs))
+        self.route_align_weight = float(route_align_weight)
+        self.inertial_weight = float(inertial_weight)
+        self.explore_topk = int(explore_topk)
+        self.path_b_q_weight = float(path_b_q_weight)
+        self.path_b_inertial_weight = float(path_b_inertial_weight)
+        if not 1 <= self.explore_topk <= self.model.cfg.proposal_num:
+            raise ValueError("explore_topk must be within the candidate set")
         self.step_count = 0
+        self.dense_config = dict(dense_config or {})
+        self.dense_enabled = False
+        self.bank = dense.InteractionBank(per_class=self.dense_config.get("per_class", 4),
+                                          seed=self.dense_config.get("seed", 42))
 
         # 1. Load Disco103 Meta-Network (frozen meta-weights)
         settings = disco_agent_lib.get_settings_disco()
@@ -709,13 +802,54 @@ class DiscoWorld4ScorerLearner:
         )
 
         # 3. If model loaded a checkpoint with saved learner_state, restore full training state
-        if getattr(self.model, "_loaded_learner_state", None) is not None:
-            self.load_learner_state(self.model._loaded_learner_state)
+        if loaded_state is not None:
+            self.load_learner_state(loaded_state)
+
+    @classmethod
+    def from_config(cls, cfg, **kwargs):
+        return cls(**kwargs,
+                   warmup_steps=int(cfg.get("warmup_steps", 200)),
+                   lr_scorer=float(cfg.get("lr_scorer", 5e-5)),
+                   lr_disco_heads=float(cfg.get("lr_disco_heads", 3e-4)),
+                   lr_generator=float(cfg.get("lr_generator", 1e-5)),
+                   path_b_max_bs=int(cfg.get("path_b_max_bs", 1)),
+                   route_align_weight=float(cfg.get("route_align_weight", 4.0)),
+                   inertial_weight=float(cfg.get("inertial_weight", 0.0)),
+                   explore_topk=int(cfg.get("explore_topk", 8)),
+                   path_b_q_weight=float(cfg.get("path_b_q_weight", 0.05)),
+                   path_b_inertial_weight=float(cfg.get("path_b_inertial_weight", 0.5)),
+                   residual_cap=cfg.get("residual_cap"),
+                   reference_ckpt=cfg.get("ckpt"),
+                   reference_kl_weight=float(cfg.get("reference_kl_weight", 0.0)),
+                   reference_scorer_weight=float(cfg.get("reference_scorer_weight", 0.0)),
+                   dense_config=cfg.get("dense"))
+
+    def begin_epoch(self, epoch):
+        start = int(self.dense_config.get("start_epoch", 0))
+        self.dense_enabled = start > 0 and int(epoch) >= start
+        if self.dense_enabled and (self.reference is None or self.model.residual_cap <= 0):
+            raise ValueError("Dense training needs a frozen reference scorer and positive residual cap")
+        self.model.joint_residual_gradient = self.dense_enabled
+        return self.dense_enabled
+
+    def _replay_policy(self, model, batch, proposal_pool=None):
+        # Collection uses eval-mode fp32. Keep identical dropout and numerical
+        # settings for policy probabilities even when auxiliary losses use AMP.
+        model.eval()
+        with torch.autocast(self.device.type, enabled=False):
+            return model.unroll(
+                batch["observations"], detach_traj=True,
+                temperature=batch["temperature"],
+                route_align_weight=self.route_align_weight, inertial_weight=self.inertial_weight,
+                executed_actions=batch["actions"], executed_trajs=batch["executed_trajs"],
+                proposal_pool=proposal_pool,
+            )
 
     def export_learner_state(self) -> Dict[str, Any]:
         """Serialize full learner state (step_count, optimizers, target_model, Disco103 meta_state)."""
         return {
             "step_count": int(self.step_count),
+            "interaction_bank": self.bank.state_dict() if len(self.bank) else None,
             "opt_path_a": self.opt_path_a.state_dict(),
             "opt_path_b": self.opt_path_b.state_dict(),
             "target_w4s": {k: v.detach().cpu() for k, v in self.target_model.w4s.state_dict().items()},
@@ -743,6 +877,8 @@ class DiscoWorld4ScorerLearner:
     def load_learner_state(self, state: Dict[str, Any]) -> None:
         from disco_rl.networks.action_models import LSTMState
         self.step_count = int(state.get("step_count", 0))
+        if state.get("interaction_bank"):
+            self.bank.load_state_dict(state["interaction_bank"])
         if "opt_path_a" in state:
             self.opt_path_a.load_state_dict(state["opt_path_a"])
         if "opt_path_b" in state:
@@ -830,18 +966,25 @@ class DiscoWorld4ScorerLearner:
 
     @torch.no_grad()
     def _run_disco_meta_net(
-        self, rollout_batch: Dict[str, Any], agent_out: Dict[str, torch.Tensor]
+        self, rollout_batch: Dict[str, Any], agent_out: Dict[str, torch.Tensor], *, advance_state: bool = True
     ) -> Dict[str, torch.Tensor]:
         """Unroll Disco103 backward trajectory LSTM + MetaLSTM and compute Retrace Q targets.
         Sanitizes invalid padding transitions before Retrace, EMA updates, and MetaLSTM pooling
         so padded rows have strictly zero effect on Q targets, EMA statistics, and slow RNN state.
         """
-        target_out = self.target_model.unroll(
-            rollout_batch["observations"],
-            detach_traj=True,
-            executed_actions=rollout_batch.get("actions"),
-            executed_trajs=rollout_batch.get("executed_trajs"),
-        )
+        target_out = self._replay_policy(self.target_model, rollout_batch, agent_out["proposals"])
+        def sampled_q(out):
+            logits = disco_utils.batch_lookup(out["replay_q"][:-1], rollout_batch["actions"][:-1])
+            return value_utils.get_values_from_net_outs(
+                logits.float(), categorical_value=True, nonlinear_transform=True,
+                max_abs_value=self.update_rule._max_abs_value,
+            )
+
+        # Value expectations, Retrace and the frozen meta net see each policy's
+        # own Top-K distribution. The separate KL call retains dense logits.
+        agent_out = dict(agent_out)
+        for out in (agent_out, target_out):
+            out["logits"] = build_truncated_behaviour_logits(out["logits"], self.explore_topk)
         valid_mask = rollout_batch.get(
             "valid_transition",
             torch.ones_like(rollout_batch["rewards"], dtype=torch.bool),
@@ -868,6 +1011,7 @@ class DiscoWorld4ScorerLearner:
             target_value_net_out=None,
             q_net_out=rule_inputs.agent_out["q"],
             target_q_net_out=target_out["q"].float(),
+            sampled_q=sampled_q(agent_out), target_sampled_q=sampled_q(target_out),
             rollout=rule_inputs,
             pi_logits=rule_inputs.agent_out["logits"],
             discount=self.update_rule._value_discount,
@@ -921,10 +1065,51 @@ class DiscoWorld4ScorerLearner:
         meta_out["qv_adv"] = value_outs.qv_adv
         meta_out["normalized_qv_adv"] = value_outs.normalized_qv_adv
 
-        self.meta_state["rnn_state"] = disco_utils.detach(new_rnn_state)
-        self.meta_state["adv_ema_state"] = disco_utils.detach(adv_ema)
-        self.meta_state["td_ema_state"] = disco_utils.detach(td_ema)
+        meta_out["rho"] = value_outs.rho
+        meta_out["value"] = value_outs.value
+        meta_out["target_value"] = value_outs.target_value
+        if advance_state:
+            self.meta_state["rnn_state"] = disco_utils.detach(new_rnn_state)
+            self.meta_state["adv_ema_state"] = disco_utils.detach(adv_ema)
+            self.meta_state["td_ema_state"] = disco_utils.detach(td_ema)
         return meta_out
+
+    def _reference_loss(self, batch, out, valid):
+        """Constrain drift on the SAME current candidates as the dense policy KL."""
+        if self.reference is None:
+            return 0.0, {}
+        with torch.autocast(self.device.type, enabled=False):
+            with torch.no_grad():
+                props = out["proposals"][:-1][valid].float()
+                features = out["scene_features"][:-1][valid].float()
+                ego = out["ego_token"][:-1][valid].float()
+                ref = self.reference
+                states = ref["future_predictor"](ref["pos_embed"](props.flatten(2)), features) + ego
+                teacher = ref["scorer"](props, states)[0]
+                j = self.model.compute_stabilized_phys_score(teacher)
+                scores = w4s_policy.total_utility(
+                    j, out["b_route"][:-1][valid], out["psi_inert"][:-1][valid],
+                    torch.zeros_like(j), self.route_align_weight, self.inertial_weight)
+                ref_pi = F.softmax(scores / batch["temperature"][:-1][valid].unsqueeze(-1), dim=-1)
+                if self.dense_enabled:
+                    frozen = scores.new_zeros((*valid.shape, scores.shape[-1]))
+                    frozen[valid] = scores
+                    out["reference_logits"] = frozen
+            logits = out["logits"][:-1][valid].float()
+            kl = F.kl_div(logits.log_softmax(-1), ref_pi, reduction="batchmean")
+            error = []
+            for k in SUB_KEYS:
+                per_row = F.smooth_l1_loss(out["pred_logit"][k][:-1][valid].float(),
+                                           teacher[k].float(), reduction="none").mean(-1)
+                if k == "ego_progress":
+                    per_row = per_row * batch["progress_valid"][valid].float()
+                error.append(per_row.mean())
+            drift = torch.stack(error).mean()
+            loss = self.reference_kl_weight * kl + self.reference_scorer_weight * drift
+            return loss, {
+                "reference_kl": kl.detach(), "reference_scorer": drift.detach(),
+                "reference_flip_rate": (logits.argmax(-1) != ref_pi.argmax(-1)).float().mean(),
+            }
 
     def _compute_world_model_losses(
         self, rollout_batch: Dict[str, Any], agent_out: Dict[str, Any]
@@ -936,8 +1121,8 @@ class DiscoWorld4ScorerLearner:
         T, B = rollout_batch["rewards"].shape
         N_tb = T * B
         props = agent_out.get("scored_proposals", agent_out["proposals"])[:-1].reshape(N_tb, 64, 8, 3)
-        pred_logit = {k: agent_out["pred_logit"][k][:-1].reshape(N_tb, 64) for k in SUB_KEYS}
-        q_logits = agent_out["q"][:-1].reshape(N_tb, 64, -1)
+        pred_logit = {k: agent_out["replay_pred_logit"][k][:-1].reshape(N_tb, 64) for k in SUB_KEYS}
+        q_logits = agent_out["replay_q"][:-1].reshape(N_tb, 64, -1)
 
         boxes = rollout_batch["reactive_boxes"].reshape(N_tb, 9, 24, 5)
         bmask = rollout_batch["reactive_bmask"].reshape(N_tb, 9, 24)
@@ -945,7 +1130,8 @@ class DiscoWorld4ScorerLearner:
             "reactive_step_mask", torch.ones((T, B, 8), dtype=torch.bool, device=self.device)
         ).reshape(N_tb, 8)
         obs_future_frac = obs_step_mask.float().mean(dim=-1)  # (N_tb,) 0.0 when 0 future frames observed
-        gt_ref = rollout_batch["route_ref_traj"].reshape(N_tb, 8, 3)
+        gt_ref = rollout_batch["realized_ego_traj"].reshape(N_tb, 8, 3)
+        progress_valid = rollout_batch["progress_valid"].reshape(N_tb).float()
         drive = rollout_batch["drivable_patch"].reshape(N_tb, DRIVE_NF, DRIVE_NL)
         drivable_valid = rollout_batch.get(
             "drivable_valid", torch.ones((T, B), dtype=torch.bool, device=self.device)
@@ -965,6 +1151,8 @@ class DiscoWorld4ScorerLearner:
             for k in SUB_KEYS:
                 if k == "drivable_area_compliance":
                     row_w = valid_trans * drivable_valid
+                elif k == "ego_progress":
+                    row_w = valid_trans * progress_valid
                 elif k in ("no_at_fault_collisions", "time_to_collision_within_bound"):
                     # Zero weight when 0 future frames were observed (prevents terminal steps
                     # from injecting 64 false "all safe" positive examples into NOC/TTC heads).
@@ -982,7 +1170,7 @@ class DiscoWorld4ScorerLearner:
 
         # 1. Counterfactual consequence BCE on the model's own 64 proposals
         with torch.no_grad():
-            lb_own = label_candidates(props.detach().float(), boxes, bmask_masked, gt_ref, drive=drive)
+            lb_own = label_candidates(props.detach().float(), boxes, bmask_masked, gt_ref, drive=drive, center_offset=0.)
         bce_own = _masked_sub_bce(pred_logit, lb_own)
 
         # 2. Counterfactual consequence BCE on 64 vocabulary trajectories
@@ -992,12 +1180,12 @@ class DiscoWorld4ScorerLearner:
             vpool = torch.stack(
                 [torch.from_numpy(self.vocab.round1(float(v0[i]))[0]) for i in range(N_tb)]
             ).to(self.device, dtype=props.dtype)
-            lb_vocab = label_candidates(vpool.float(), boxes, bmask_masked, gt_ref, drive=drive)
+            lb_vocab = label_candidates(vpool.float(), boxes, bmask_masked, gt_ref, drive=drive, center_offset=0.)
 
         sf_flat = rollout_batch["observations"]["scene_features"][:-1].reshape(N_tb, 64, 256)
         ego_flat = agent_out["ego_token"][:-1].reshape(N_tb, 1, 256)
         emb_v = self.model.w4s.pos_embed(vpool.reshape(N_tb, 64, -1).detach())
-        with sdpa_kernel([SDPBackend.MATH]):
+        with ATTENTION_BACKEND_LOCK, sdpa_kernel([SDPBackend.MATH]):
             tr_v = self.model.w4s.future_predictor(emb_v, sf_flat)
             logit_v = self.model.w4s.scorer(vpool, tr_v + ego_flat)[0]
         bce_vocab = _masked_sub_bce(logit_v, lb_vocab)
@@ -1009,9 +1197,7 @@ class DiscoWorld4ScorerLearner:
         with torch.no_grad():
             p_det = props.detach().float()
             ego_y_short = p_det[:, :, :2, 2]
-            ego_c_short = p_det[:, :, :2, :2] + EGO_R2C * torch.stack(
-                [torch.cos(ego_y_short), torch.sin(ego_y_short)], dim=-1
-            )
+            ego_c_short = p_det[:, :, :2, :2]
             a_c_short = boxes[:, 1:3, :, :2].float()
             a_y_short = boxes[:, 1:3, :, 2].float()
             a_e_short = boxes[:, 1:3, :, 3:5].float()
@@ -1029,11 +1215,13 @@ class DiscoWorld4ScorerLearner:
             rel = c2 - c1
             fwd = rel[..., 0] * torch.cos(y1) + rel[..., 1] * torch.sin(y1)
             imm_hit = (ov & (fwd > -0.5)).any(-1).any(-1)  # (N_tb, 64)
-            imm_offroad = (
-                (lb_own["drivable_area_compliance"] < 0.5)
-                & (drivable_valid[:, None] > 0.5)
-            )
+            # Restrict the Q anchor to the same first second as collision checks.
+            imm_offroad = (_on_drivable(drive, ego_c_short) < 0.5).any(-1) & drivable_valid[:, None].bool()
             unsafe_mask = (imm_hit | imm_offroad) & (valid_trans[:, None] > 0.5)
+            # Executed slots have an observed Retrace target. Never pull the
+            # same Q distribution towards a competing synthetic -5 label.
+            executed = rollout_batch["actions"][:-1].reshape(N_tb, 1).long()
+            unsafe_mask.scatter_(1, executed, False)
 
         if unsafe_mask.any():
             r_fail = torch.full(
@@ -1050,7 +1238,7 @@ class DiscoWorld4ScorerLearner:
             loss_q_cf = torch.tensor(0.0, device=self.device)
 
         # 4. +2.0s Realized Future Visual JEPA Alignment Loss L_fut
-        real_traj = rollout_batch["realized_ego_traj"].reshape(N_tb, 8, 3)
+        real_traj = gt_ref
         fut_dino = rollout_batch["future_dino_emb"].reshape(N_tb, 384)
         fut_valid = rollout_batch["future_dino_valid"].reshape(N_tb) * valid_trans
         q_exec = self.model.w4s.pos_embed(real_traj.reshape(N_tb, 1, -1).detach())
@@ -1069,14 +1257,104 @@ class DiscoWorld4ScorerLearner:
             "loss_q_cf": loss_q_cf.detach(),
         }
 
+    @staticmethod
+    def window_metrics(batch):
+        """Count each fresh transition once, independent of replay and Path A repeats."""
+        valid = batch["valid_transition"][:, 0]
+        stop = batch["stop_in_window"][:, 0] & valid
+        ep = batch["progress_valid"][:, 0] & valid
+        counts = torch.stack([
+            valid.sum(), stop.sum(), ep.sum(), (stop & ep).sum(),
+            (valid & batch["is_terminal"][:, 0]).sum(), (valid & batch["drivable_valid"][:, 0]).sum(),
+            (valid & batch["wait_waived"][:, 0]).sum(),
+        ]).tolist()
+        return dict(zip(("transitions", "stop_windows", "progress_labels",
+                         "blocked_progress_labels", "terminal_transitions", "drivable_labels", "waived_wait_steps"), counts))
+
+    @staticmethod
+    def latest_batch(batch):
+        """Slot 0 is the segment that triggered this update, not a replay draw.
+
+        The lookahead delay can still make these data off-policy. Keep behaviour
+        probabilities and policy versions for this slice as well.
+        """
+        return disco_utils.tree_map(lambda t: t[:, :1], batch)
+
+    def _bank_forward(self, frame, coordinate_grad):
+        # No stale RL quantities enter this pass. Re-evaluate the current
+        # generator, priors and ranker on a recorded training observation.
+        with torch.autocast(self.device.type, enabled=False):
+            return self.model.forward_flat(
+                frame, detach_traj=not coordinate_grad, diag_grad_self_attn=coordinate_grad,
+                temperature=1., route_align_weight=self.route_align_weight,
+                inertial_weight=self.inertial_weight)
+
+    def _dense_path_a(self, batch, out, context):
+        cfg = self.dense_config
+        data = dense.frame_data(batch)
+        views = {k: out[k][:-1].flatten(0, 1) for k in ("proposals", "total_utility", "j_phys")}
+        margin, flags = dense.selection_loss(views, data)
+        preactivation = out["raw_delta_rl"][:-1].float()
+        penalty = dense.residual_loss(preactivation, self.model.residual_cap, batch["valid_transition"])
+        saturated = (out["delta_rl"][:-1].detach().abs() > .95 * self.model.residual_cap).float()
+        B = batch["rewards"].shape[1]
+        fresh = slice(None, None, B)
+        metrics = dense.selector_metrics(flags, out["reference_logits"][:, 0], fresh)
+        archive = None
+        if context is not None:
+            archive = self.bank.sample(int(cfg.get("bank_batch", 8)), self.step_count,
+                                       context["max_replay_lag"], self.device)
+            self.bank.observe({k: v[fresh] for k, v in data.items()}, {k: v[fresh] for k, v in flags.items()},
+                              context["skill"], context["route"], self.step_count)
+        old_loss = penalty.new_zeros(())
+        old_pairs = 0
+        if archive is not None:
+            old_loss, old_flags = dense.selection_loss(self._bank_forward(archive, False), archive)
+            old_pairs = int(old_flags["pair"].sum())
+        loss = (float(cfg.get("selection_weight", .2)) * (margin + .5 * old_loss)
+                + float(cfg.get("residual_weight", .025)) * penalty)
+        metrics.update(loss_selection=margin.detach(), loss_raw_guard=penalty.detach(),
+                       residual_saturation=saturated[batch["valid_transition"]].mean(),
+                       loss_archive_selection=old_loss.detach(), bank_size=len(self.bank),
+                       archive_samples=0 if archive is None else len(archive["ego_status"]),
+                       archive_pairs=old_pairs)
+        return loss, metrics, archive, flags["relevant"]
+
+    def _policy_target(self, batch, meta, out, valid, critical):
+        target, metrics = dense.prior_target(
+            meta["pi"], out["reference_logits"], batch["temperature"][:-1],
+            critical, valid, self.dense_config)
+        # Only the dense policy target changes. Leave the reverse LSTM,
+        # Top-K Retrace, Q/z/y supervision and rollout probabilities intact.
+        return dict(meta, pi=target), metrics
+
+    def _dense_path_b(self, batch, b_lim, out, reference, elite_idx, elite_weights, archive):
+        data = dense.frame_data(batch, slice(0, b_lim))
+        safety, flags, metrics = dense.generation_loss(out, data, reference, elite_idx)
+        weights = dense.suppress_unsafe(flags, elite_idx, elite_weights)
+        if archive is not None:
+            old = self._bank_forward(archive, True)
+            with torch.no_grad():
+                fixed = self.model.forward_ref_proposals(archive["scene_features"], archive["ego_status"])
+            repair, _, _ = dense.generation_loss(old, archive, fixed.float())
+            # Bound stale interaction updates on the original scene's modes.
+            # The action identities of this example never enter Retrace.
+            drift = F.smooth_l1_loss(old["proposals"].float(), fixed.float(), beta=.2)
+            safety = safety + .5 * (repair + drift)
+            metrics["archive_clearance_guard"] = repair.detach()
+        metrics["suppressed_elite_mass"] = (elite_weights - weights).sum(-1).mean()
+        return (float(self.dense_config.get("generation_weight", .3)) * safety,
+                weights, flags, metrics)
+
     def update_step(
         self,
         rollout_batch: Dict[str, Any],
         on_policy_batch: Optional[Dict[str, Any]] = None,
         run_path_b: Optional[bool] = None,
         top_k_elite: int = 8,
+        dense_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, float]:
-        """Execute one full Path A + Path B update iteration within <2.5GB VRAM."""
+        """Update the scorer on replay, then optionally the generator on fresh data."""
         self.step_count += 1
         if run_path_b is None:
             run_path_b = self.step_count > self.warmup_steps
@@ -1098,12 +1376,7 @@ class DiscoWorld4ScorerLearner:
 
         self.opt_path_a.zero_grad(set_to_none=True)
         with amp_ctx:
-            agent_out_a = self.model.unroll(
-                rollout_batch["observations"],
-                detach_traj=True,
-                executed_actions=rollout_batch.get("actions"),
-                executed_trajs=rollout_batch.get("executed_trajs"),
-            )
+            agent_out_a = self._replay_policy(self.model, rollout_batch)
             meta_out = self._run_disco_meta_net(rollout_batch, agent_out_a)
 
             valid_trans_bool = rollout_batch.get(
@@ -1120,11 +1393,25 @@ class DiscoWorld4ScorerLearner:
                 actions=rollout_batch["actions"],
                 rewards=clean_rewards,
                 is_terminal=clean_is_terminal,
-                agent_out={k: agent_out_a[k].float() for k in ("logits", "y", "z", "q", "aux_pi")},
+                # The KL sees dense, unmodified policy logits. Action-conditioned
+                # losses gather the recorded slot from the second scoring pass.
+                agent_out=dict(logits=agent_out_a["logits"], y=agent_out_a["y"],
+                               z=agent_out_a["replay_z"], q=agent_out_a["replay_q"],
+                               aux_pi=agent_out_a["replay_aux_pi"]),
                 behaviour_agent_out={
                     "logits": rollout_batch["behaviour_agent_out"]["logits"].float()
                 },
             )
+            raw_pi = meta_out["pi"]
+            anchor, log_anchor = self._reference_loss(rollout_batch, agent_out_a, valid_trans_bool)
+            protection, dense_metrics, archive = 0., {}, None
+            if self.dense_enabled:
+                with torch.autocast(self.device.type, enabled=False):
+                    protection, dense_metrics, archive, critical = self._dense_path_a(
+                        rollout_batch, agent_out_a, dense_context)
+                    meta_out, target_metrics = self._policy_target(
+                        rollout_batch, meta_out, agent_out_a, valid_trans_bool, critical)
+                    dense_metrics.update(target_metrics)
             loss_disco_kl, _ = self.update_rule.agent_loss(
                 rule_inputs, meta_out, self.hyper_params, backprop=False
             )
@@ -1135,10 +1422,11 @@ class DiscoWorld4ScorerLearner:
             # has valid_transition=True and MUST contribute to loss_disco; only padded/already-trained
             # transitions carry valid_transition=False.
             valid_mask = valid_trans_bool.float()
-            loss_disco = ((loss_disco_kl + loss_disco_q) * valid_mask).sum() / valid_mask.sum().clamp_min(1.0)
+            loss_disco = dense.weighted_rl_loss(
+                loss_disco_kl + loss_disco_q, valid_mask, rollout_batch.get("draw_coefficient"))
 
             loss_wm, log_wm = self._compute_world_model_losses(rollout_batch, agent_out_a)
-            loss_path_a = loss_disco + loss_wm
+            loss_path_a = loss_disco + loss_wm + anchor + protection
 
         loss_path_a.backward()
         gnorm_a = torch.nn.utils.clip_grad_norm_(self.scorer_wm_params + self.disco_head_params, 5.0)
@@ -1147,13 +1435,42 @@ class DiscoWorld4ScorerLearner:
         else:
             self.opt_path_a.zero_grad(set_to_none=True)
 
+        lag = self.step_count - 1 - rollout_batch["policy_version"][:-1]
+        with torch.no_grad():
+            delta = agent_out_a["delta_rl"][:-1][valid_trans_bool]
+            utility = agent_out_a["total_utility"][:-1][valid_trans_bool]
+            flips = (utility.argmax(-1) != (utility - delta).argmax(-1)).float()
         logs: Dict[str, float] = {
             "step": float(self.step_count),
             "loss_path_a": float(loss_path_a.detach()),
             "loss_disco": float(loss_disco.detach()),
+            "loss_disco_meta": float(loss_disco_kl.detach()[valid_trans_bool].mean()),
+            "loss_disco_q": float(loss_disco_q.detach()[valid_trans_bool].mean()),
+            "meta_entropy": float(torch.distributions.Categorical(
+                logits=raw_pi.detach()[valid_trans_bool].float()).entropy().mean()),
+            "policy_lag_max": float(lag[valid_trans_bool].max()),
+            "rho_mean": float(meta_out["rho"][valid_trans_bool].mean()),
+            "rho_zero_fraction": float((meta_out["rho"][valid_trans_bool] == 0).float().mean()),
             "gnorm_a": float(gnorm_a.detach()),
-            **{k: float(v) for k, v in log_wm.items()},
+            "delta_rl_abs_mean": float(agent_out_a["delta_rl"][:-1].detach()[valid_trans_bool].abs().mean()),
+            "progress_supervised_fraction": float(rollout_batch["progress_valid"][valid_trans_bool].float().mean()),
+            "policy_lag_mean": float(lag[valid_trans_bool].float().mean()),
+            "delta_rl_span": float((delta.amax(-1) - delta.amin(-1)).mean()),
+            "delta_rl_flip_rate": float(flips.mean()),
+            "delta_rl_raw_abs": float(agent_out_a["raw_delta_rl"][:-1].detach()[valid_trans_bool].abs().mean()),
+            **{k: float(v) for k, v in {**log_wm, **log_anchor, **dense_metrics}.items()},
         }
+        # A change of Top-K support is different from a mismatched temperature.
+        # Report the triggering segment and replay draws separately, including
+        # their valid counts so padded tails can be aggregated without bias.
+        if on_policy_batch is not None and on_policy_batch["actions"].is_set_to(rollout_batch["actions"][:, :1]):
+            for group, cols in (("fresh", slice(0, 1)), ("replay", slice(1, None))):
+                mask = valid_trans_bool[:, cols]
+                rho = meta_out["rho"][:, cols][mask]
+                if rho.numel():
+                    logs[f"{group}_count"] = rho.numel()
+                    logs[f"{group}_rho_zero_fraction"] = float((rho == 0).float().mean())
+                    logs[f"{group}_policy_lag_mean"] = float(lag[:, cols][mask].float().mean())
         del agent_out_a, rule_inputs
 
         # =====================================================================
@@ -1167,22 +1484,27 @@ class DiscoWorld4ScorerLearner:
 
             self.opt_path_b.zero_grad(set_to_none=True)
 
-            b_lim = self.path_b_max_bs
-            if on_policy_batch is not None:
-                obs_b_seq = {k: v[:-1, :b_lim] for k, v in on_policy_batch["observations"].items()}
-                valid_b = on_policy_batch.get(
-                    "valid_transition", torch.ones_like(on_policy_batch["is_first_step"])
-                )[:, :b_lim].float()
-                with torch.no_grad(), amp_ctx:
-                    out_on_a = self.model.unroll(on_policy_batch["observations"], detach_traj=True)
-                    meta_on = self._run_disco_meta_net(on_policy_batch, out_on_a)
-                pi_hat_seq = meta_on["pi"][:, :b_lim].detach()
+            batch_b = on_policy_batch if on_policy_batch is not None else rollout_batch
+            b_lim = min(self.path_b_max_bs, batch_b["actions"].shape[1])
+            obs_b_seq = {k: v[:-1, :b_lim] for k, v in batch_b["observations"].items()}
+            obs_b_seq["prev_plan_ego"] = batch_b["prev_greedy_ego"][:-1, :b_lim]
+            valid_b = batch_b["valid_transition"][:, :b_lim].float()
+            if batch_b["actions"].is_set_to(rollout_batch["actions"][:, :b_lim]) or batch_b is rollout_batch:
+                meta_b = meta_out
             else:
-                obs_b_seq = {k: v[:-1, :b_lim] for k, v in rollout_batch["observations"].items()}
-                valid_b = rollout_batch.get(
-                    "valid_transition", torch.ones_like(rollout_batch["is_first_step"])
-                )[:, :b_lim].float()
-                pi_hat_seq = meta_out["pi"][:, :b_lim].detach()
+                # Independent fresh data must not advance the same slow state twice.
+                with torch.no_grad(), amp_ctx:
+                    out_b_replay = self._replay_policy(self.model, batch_b)
+                    meta_b = self._run_disco_meta_net(batch_b, out_b_replay, advance_state=False)
+                    if self.dense_enabled:
+                        mask_b = batch_b["valid_transition"].bool()
+                        self._reference_loss(batch_b, out_b_replay, mask_b)
+                        critical_b = dense.classify(
+                            out_b_replay["proposals"][:-1].flatten(0, 1),
+                            out_b_replay["total_utility"][:-1].flatten(0, 1), dense.frame_data(batch_b))
+                        meta_b, _ = self._policy_target(
+                            batch_b, meta_b, out_b_replay, mask_b, critical_b["relevant"])
+            pi_hat_seq = meta_b["pi"][:, :b_lim].detach()
 
             Tb, Bb = obs_b_seq["ego_status"].shape[:2]
             N_b = Tb * Bb
@@ -1192,7 +1514,9 @@ class DiscoWorld4ScorerLearner:
 
             with amp_ctx:
                 out_b = self.model.forward_flat(
-                    flat_obs_b, detach_traj=False, diag_grad_self_attn=True
+                    flat_obs_b, detach_traj=False, diag_grad_self_attn=True,
+                    temperature=batch_b["temperature"][:-1, :b_lim],
+                    route_align_weight=self.route_align_weight, inertial_weight=self.inertial_weight,
                 )
                 tau_pred = out_b["proposals"].float()          # (N_b, 64, 8, 3)
                 j_phys = out_b["j_phys"].float()               # (N_b, 64)
@@ -1201,20 +1525,31 @@ class DiscoWorld4ScorerLearner:
 
                 # (a) Level 1: Disco103 meta-target pi_hat Top-K elite & optimal trajectory refinement
                 pi_probs = F.softmax(pi_hat_seq.float(), dim=-1).reshape(N_b, 64)
-                k_el = min(int(top_k_elite), 64)
+                k_el = max(1, min(int(top_k_elite), 64))
                 topk_vals, topk_idx = torch.topk(pi_probs, k=k_el, dim=-1)
                 elite_weights = topk_vals / topk_vals.sum(dim=-1, keepdim=True).clamp_min(1e-6)
-                elite_obj = torch.gather(total_utility + 0.25 * expected_q, dim=-1, index=topk_idx)
+                with torch.no_grad():
+                    tau_ref = self.model.forward_ref_proposals(
+                        flat_obs_b["scene_features"], flat_obs_b["ego_status"]
+                    ).float()
+                guard_b, dense_b = 0., {}
+                if self.dense_enabled:
+                    with torch.autocast(self.device.type, enabled=False):
+                        guard_b, elite_weights, flags_b, dense_b = self._dense_path_b(
+                            batch_b, b_lim, out_b, tau_ref, topk_idx, elite_weights, archive)
+                    # Remove the incentive to increase the scorer on a known
+                    # high-risk trajectory. Keep all other multimodal gradients.
+                    j_phys = j_phys.masked_fill(flags_b["risky"] & flags_b["valid"][:, None], 0.)
+                # No gradients through pool statistics. Use a unit scale floor
+                # for near-tied predictions and bound each Q bonus in [-w, w].
+                q_bonus = bounded_q_bonus(expected_q)
+                elite_obj = torch.gather(total_utility + self.path_b_q_weight * q_bonus, dim=-1, index=topk_idx)
                 loss_elite = -((elite_weights * elite_obj).sum(dim=-1) * flat_valid_b).sum() / flat_valid_denom
 
                 # (b) Level 2: World4Scorer all-64 multimodal physical self-improvement
                 loss_multimodal = -0.15 * (j_phys.mean(dim=-1) * flat_valid_b).sum() / flat_valid_denom
 
                 # (c) Level 3: Dynamic Scene-Conditional Mode-Slot Trust Tube (frozen ref G_theta0)
-                with torch.no_grad():
-                    tau_ref = self.model.forward_ref_proposals(
-                        flat_obs_b["scene_features"], flat_obs_b["ego_status"]
-                    ).float()
                 per_row_l1 = F.smooth_l1_loss(tau_pred, tau_ref, beta=0.2, reduction="none").mean(dim=(1, 2, 3))
                 loss_anchor_l1 = (per_row_l1 * flat_valid_b).sum() / flat_valid_denom
                 r_tube = torch.linspace(0.20, 1.60, 8, device=self.device, dtype=torch.float32).view(1, 1, 8)
@@ -1226,10 +1561,12 @@ class DiscoWorld4ScorerLearner:
                 # (d) Level 4: Differentiable cross-frame 3.5s overlap continuity loss
                 elite_inert_pen = -torch.gather(out_b["psi_inert"].float(), dim=-1, index=topk_idx)
                 loss_inertial = (
-                    0.5 * ((elite_weights * elite_inert_pen).sum(dim=-1) * flat_valid_b).sum() / flat_valid_denom
+                    self.path_b_inertial_weight * ((elite_weights * elite_inert_pen).sum(dim=-1) * flat_valid_b).sum() / flat_valid_denom
                 )
 
-                loss_path_b = loss_elite + loss_multimodal + loss_trust + loss_inertial
+                if self.dense_enabled:
+                    loss_trust = loss_trust * float(self.dense_config.get("trust_weight", 2.))
+                loss_path_b = loss_elite + loss_multimodal + loss_trust + loss_inertial + guard_b
 
             loss_path_b.backward()
             gnorm_b = torch.nn.utils.clip_grad_norm_(self.gen_params, 2.0)
@@ -1239,12 +1576,16 @@ class DiscoWorld4ScorerLearner:
                 self.opt_path_b.zero_grad(set_to_none=True)
 
             logs.update(
+                **{k: float(v) for k, v in dense_b.items()},
                 loss_path_b=float(loss_path_b.detach()),
                 loss_elite=float(loss_elite.detach()),
                 loss_multimodal=float(loss_multimodal.detach()),
                 loss_trust=float(loss_trust.detach()),
                 loss_inertial=float(loss_inertial.detach()),
                 gnorm_b=float(gnorm_b.detach()),
+                generator_xy_shift=float(disp_xy.detach()[flat_valid_b.bool()].mean()),
+                tube_violation_rate=float((disp_xy.detach() > r_tube)[flat_valid_b.bool()].float().mean()),
+                q_bonus_abs_max=float(self.path_b_q_weight * q_bonus.detach()[flat_valid_b.bool()].abs().max()),
             )
 
         # 3. Polyak EMA Target Network Update (coeff = 0.9)

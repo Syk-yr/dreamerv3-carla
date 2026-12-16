@@ -51,15 +51,20 @@ sensors_to_icons = {
 
 import socket
 
-def find_free_port(starting_port):
-    port = starting_port
-    while True:
+def find_free_port(starting_port, count=1):
+    """Check the RPC port and adjacent streaming ports before launching CARLA."""
+    from contextlib import ExitStack
+    for port in range(starting_port, 65537 - count):
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(("localhost", port))
+            with ExitStack() as stack:
+                for candidate in range(port, port + count):
+                    sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                    sock.bind(("", candidate))
                 return port
         except OSError:
-            port += 1
+            continue
+    raise RuntimeError(f"No free port range near {starting_port}")
+
 
 def get_weather_id(weather_conditions):
     from xml.etree import ElementTree as ET
@@ -165,6 +170,11 @@ class LeaderboardEvaluator(object):
         """
         Remove and destroy all actors
         """
+        agent_error = None
+        # Stop the TM while synchronized and before destroying the actors.
+        # Switching it to async after the batch destroy lets its native worker
+        # re-enable physics on stale actor IDs and abort the whole evaluator.
+        self._stop_traffic_manager()
         CarlaDataProvider.cleanup()
 
         if self._agent_watchdog:
@@ -175,6 +185,7 @@ class LeaderboardEvaluator(object):
                 self.agent_instance.destroy()
                 self.agent_instance = None
         except Exception as e:
+            agent_error = e
             print("\n\033[91mFailed to stop the agent:", flush=True)
             print(f"\n{traceback.format_exc()}\033[0m", flush=True)
 
@@ -189,62 +200,71 @@ class LeaderboardEvaluator(object):
             self.manager.cleanup()
 
         # Make sure no sensors are left streaming
-        alive_sensors = self.world.get_actors().filter('*sensor*')
+        alive_sensors = self.world.get_actors().filter('*sensor*') if self.world is not None else []
         for sensor in alive_sensors:
             sensor.stop()
             sensor.destroy()
+        if agent_error is not None and os.getenv("DISCO_STRICT_ROUTES") == "1":
+            raise RuntimeError("Agent failed to flush its episode") from agent_error
+
+    def _stop_traffic_manager(self):
+        if self.traffic_manager is not None:
+            self.traffic_manager.shut_down()
+            self.traffic_manager = None
+
+    def _stop_simulator(self):
+        """Only stop the server this evaluator started, including on worker failure."""
+        server = getattr(self, "server", None)
+        if server is None or server.poll() is not None:
+            return
+        try:
+            os.killpg(server.pid, signal.SIGTERM)
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(server.pid, signal.SIGKILL)
+            server.wait()
+        except ProcessLookupError:
+            server.wait()
 
     def _setup_simulation(self, args):
-        """
-        Prepares the simulation by getting the client, and setting up the world and traffic manager settings
-        """
-        self.carla_path = os.environ["CARLA_ROOT"]
-        args.port = find_free_port(args.port)
-        cmd1 = f"{os.path.join(self.carla_path, 'CarlaUE4.sh')} -RenderOffScreen -nosound -carla-rpc-port={args.port} -graphicsadapter={args.gpu_rank}"
-        self.server = subprocess.Popen(cmd1, shell=True, preexec_fn=os.setsid)
-        print(cmd1, self.server.returncode, flush=True)
-        atexit.register(os.killpg, self.server.pid, signal.SIGKILL)
-        time.sleep(30)
-            
-        attempts = 0
-        num_max_restarts = 20
-        while attempts < num_max_restarts:
+        root = os.environ.get("CARLA_ROOT", "/root/autodl-tmp/CARLA_0.9.15")
+        launcher = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "start_carla.sh"))
+        args.port = find_free_port(args.port, 3)
+        cmd = ["bash", launcher, str(args.port), str(args.gpu_rank), root]
+        self.server = subprocess.Popen(cmd, start_new_session=True)
+        atexit.register(self._stop_simulator)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        timeout = args.timeout or self.client_timeout
+        deadline = time.monotonic() + min(timeout, 180.0)
+        # The wrong native client ABI can crash the interpreter at get_world().
+        while True:
+            if self.server.poll() is not None:
+                raise RuntimeError(f"CARLA exited during startup ({self.server.returncode}), port {args.port}")
             try:
-                client = carla.Client(args.host, args.port)
-                if args.timeout:
-                    client_timeout = args.timeout
-                client.set_timeout(client_timeout)
-
-                settings = carla.WorldSettings(
-                    synchronous_mode = True,
-                    fixed_delta_seconds = 1.0 / self.frame_rate,
-                    deterministic_ragdolls = True,
-                    spectator_as_ego = False
-                )
-                client.get_world().apply_settings(settings)
-                print(f"load_world success , attempts={attempts}", flush=True)
+                # A native client created before listen() may never reconnect.
+                with socket.create_connection((args.host, args.port), timeout=1):
+                    pass
+                client = carla.Client(args.host, args.port, 4)
+                client.set_timeout(5.0)
+                server_version = client.get_server_version()
                 break
-            except Exception as e:
-                print(f"load_world failed , attempts={attempts}", flush=True)
-                print(e, flush=True)
-                attempts += 1
-                time.sleep(5)
-        attempts = 0
-        num_max_restarts = 40
-        while attempts < num_max_restarts:
-            try:
-                args.traffic_manager_port = find_free_port(args.traffic_manager_port)
-                traffic_manager = client.get_trafficmanager(args.traffic_manager_port)
-                traffic_manager.set_synchronous_mode(True)
-                traffic_manager.set_hybrid_physics_mode(True)
-                print(f"traffic_manager init success, try_time={attempts}", flush=True)
-                break
-            except Exception as e:
-                print(f"traffic_manager init fail, try_time={attempts}", flush=True)
-                print(e, flush=True)
-                attempts += 1
-                time.sleep(5)
-        return client, client_timeout, traffic_manager
+            except (OSError, RuntimeError) as exc:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"CARLA unavailable on port {args.port}") from exc
+                time.sleep(0.5)
+        if client.get_client_version() != server_version:
+            raise RuntimeError(f"CARLA version mismatch: client {client.get_client_version()}, "
+                               f"server {server_version}. Activate the matching environment (conda activate plan).")
+        client.set_timeout(timeout)
+        settings = carla.WorldSettings(
+            synchronous_mode=True, fixed_delta_seconds=1.0 / self.frame_rate,
+            deterministic_ragdolls=True, spectator_as_ego=False,
+        )
+        client.get_world().apply_settings(settings)
+        args.traffic_manager_port = find_free_port(args.traffic_manager_port)
+        print(f"CARLA {server_version} ready on {args.port}, reserved TM {args.traffic_manager_port}", flush=True)
+        # Create the traffic manager on the route map, not the initial world.
+        return client, timeout, None
 
     def _reset_world_settings(self):
         """
@@ -261,15 +281,25 @@ class LeaderboardEvaluator(object):
             settings.spectator_as_ego = True
             self.world.apply_settings(settings)
 
-            # Make the TM back to async
-            self.traffic_manager.set_synchronous_mode(False)
-            self.traffic_manager.set_hybrid_physics_mode(False)
+            self._stop_traffic_manager()
 
     def _load_and_wait_for_world(self, args, town):
         """
         Load a new CARLA world without changing the settings and provide data to CarlaDataProvider
         """
+        print(f"[CARLA] loading {town}", flush=True)
+        self._stop_traffic_manager()
         self.world = self.client.load_world(town, reset_settings=False)
+        # Large-map streaming can briefly return the old episode. Never bind
+        # agents, criteria, or the drivable raster to that world.
+        for _ in range(10):
+            world_map = self.world.get_map()
+            if world_map.name.split("/")[-1] == town:
+                break
+            time.sleep(0.5)
+            self.world = self.client.get_world()
+        else:
+            raise RuntimeError(f"CARLA did not load {town} (got {self.world.get_map().name})")
 
         # Large Map settings are always reset, for some reason
         settings = self.world.get_settings()
@@ -280,9 +310,14 @@ class LeaderboardEvaluator(object):
         self.world.reset_all_traffic_lights()
         CarlaDataProvider.set_client(self.client)
         CarlaDataProvider.set_traffic_manager_port(args.traffic_manager_port)
-        CarlaDataProvider.set_world(self.world)
+        print(f"[CARLA] preparing data provider for {town}", flush=True)
+        CarlaDataProvider.set_world(self.world, world_map=world_map)
 
         # This must be here so that all route repetitions use the same 'unmodified' seed
+        if self.traffic_manager is None:
+            self.traffic_manager = self.client.get_trafficmanager(args.traffic_manager_port)
+        self.traffic_manager.set_synchronous_mode(True)
+        self.traffic_manager.set_hybrid_physics_mode(True)
         self.traffic_manager.set_random_device_seed(args.traffic_manager_seed)
 
         # Wait for the world to be ready
@@ -302,6 +337,13 @@ class LeaderboardEvaluator(object):
         self.statistics_manager.compute_route_statistics(
             route_index, self.manager.scenario_duration_system, self.manager.scenario_duration_game, crash_message
         )
+
+    def _check_scenario_setup(self, config):
+        if os.getenv("DISCO_STRICT_ROUTES") != "1":
+            return
+        route = self.route_scenario
+        if len(config.scenario_configs) != len(route.scenario_configurations) or route.setup_errors:
+            raise RuntimeError(f"Filtered or skipped scenario in {config.name}: {route.setup_errors}")
 
     def _load_and_run_scenario(self, args, config):
         """
@@ -330,8 +372,10 @@ class LeaderboardEvaluator(object):
         # Load the world and the scenario
         try:
             self._load_and_wait_for_world(args, config.town)
+            print(f"[CARLA] initializing {scenario_name} in {town_name}", flush=True)
             self.route_scenario = RouteScenario(world=self.world, config=config, debug_mode=args.debug)
             self.statistics_manager.set_scenario(self.route_scenario)
+            self._check_scenario_setup(config)
 
         except Exception:
             # The scenario is wrong -> set the ejecution to crashed and stop
@@ -360,8 +404,9 @@ class LeaderboardEvaluator(object):
 
             self.agent_instance = agent_class_obj(args.host, args.port, args.debug)
             self.agent_instance.set_global_plan(self.route_scenario.gps_route, self.route_scenario.route)
-            args.agent_config = args.agent_config + '+' + save_name
-            self.agent_instance.setup(args.agent_config)
+            self.agent_instance.setup(args.agent_config + '+' + save_name)
+            if hasattr(self.agent_instance, "set_route_scenario"):
+                self.agent_instance.set_route_scenario(self.route_scenario)
 
             # Check and store the sensors
             if not self.sensors:
@@ -422,7 +467,10 @@ class LeaderboardEvaluator(object):
             return True
         
         except TickRuntimeError:
+            # This is the 4000-frame driving limit in ScenarioManager.
             entry_status, crash_message = "Started", "TickRuntime"
+            if hasattr(self.agent_instance, "on_tick_limit"):
+                self.agent_instance.on_tick_limit()
         
         except Exception:
             print("\n\033[91mError during the simulation:", flush=True)
@@ -434,6 +482,7 @@ class LeaderboardEvaluator(object):
         try:
             print("\033[1m> Stopping the route\033[0m", flush=True)
             self.manager.stop_scenario()
+            self._check_scenario_setup(config)
             self._register_statistics(config.index, entry_status, crash_message)
 
             if args.record:
@@ -448,7 +497,8 @@ class LeaderboardEvaluator(object):
             _, crash_message = FAILURE_MESSAGES["Simulation"]
 
         # If the simulation crashed, stop the leaderboard, for the rest, move to the next route
-        return crash_message == "Simulation crashed"
+        return (crash_message == "Simulation crashed"
+                or (os.getenv("DISCO_STRICT_ROUTES") == "1" and crash_message == "Agent crashed"))
 
     def run(self, args):
         """
@@ -497,11 +547,7 @@ class LeaderboardEvaluator(object):
             self.statistics_manager.compute_global_statistics()
             self.statistics_manager.validate_and_write_statistics(self.sensors_initialized, crashed)
         
-        if crashed:
-            cmd2 = "ps -ef | grep '-graphicsadapter="+ str(args.gpu_rank) + "' | grep -v grep | awk '{print $2}' | xargs -r kill -9"
-            server = subprocess.Popen(cmd2, shell=True, preexec_fn=os.setsid)
-            atexit.register(os.killpg, server.pid, signal.SIGKILL)
-
+        self._stop_simulator()
         return crashed
 
 def main():

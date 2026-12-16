@@ -1,0 +1,29 @@
+{
+  "render_replans_only": true,
+  "path_a_repeats": 1,
+  "seed": 42,
+  "max_segments_per_env": 4,
+  "max_replay_lag": 24,
+  "lr_scorer": 1e-06,
+  "lr_disco_heads": 5e-05,
+  "lr_generator": 7.5e-07,
+  "reference_kl_weight": 0.25,
+  "reference_scorer_weight": 0.25,
+  "residual_cap": 0.25,
+  "path_b_q_weight": 0.05,
+  "path_b_inertial_weight": 0.05,
+  "save_every_updates": 50,
+  "dense": {
+    "start_epoch": 2,
+    "replay_mix": 0.65,
+    "save_training_examples": true,
+    "ordinary_cap": 0.08,
+    "critical_cap": 0.25,
+    "per_class": 4,
+    "bank_batch": 8,
+    "selection_weight": 0.2,
+    "generation_weight": 0.3,
+    "residual_weight": 0.025,
+    "trust_weight": 2.0
+  }
+}

@@ -79,6 +79,7 @@ class RouteScenario(BasicScenario):
         self.criteria_node = None # criteria node created by _create_test_criteria()
 
         self.list_scenarios = []
+        self.setup_errors = []
         self.occupied_parking_locations = []
         self.available_parking_locations = []
 
@@ -339,6 +340,7 @@ class RouteScenario(BasicScenario):
                         )
 
             except Exception as e:
+                self.setup_errors.append((scenario_config.name, str(e)))
                 print(f"\033[93mSkipping scenario '{scenario_config.name}' due to setup error: {e}")
                 if debug:
                     print(f"\n{traceback.format_exc()}")

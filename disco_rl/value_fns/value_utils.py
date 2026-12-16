@@ -98,12 +98,26 @@ def estimate_values(rewards, actions, env_discounts, rho, values, target_values,
 
 
 def estimate_q_values(rewards, actions, env_discounts, rho, values, target_values,
-                      q_values, target_q_values, discount=DEFAULT_DISCOUNT, lambda_=DEFAULT_TD_LAMBDA):
+                      q_values, target_q_values, discount=DEFAULT_DISCOUNT, lambda_=DEFAULT_TD_LAMBDA,
+                      *, sampled_q=None, target_sampled_q=None):
+    """Retrace with optional scalar Q(s, recorded_action) for dynamic action sets.
+
+    Values and per-action advantages stay on the current policy's candidate set.
+    Only the sampled-action TD error and trace correction use the recorded action.
+    Both optional tensors have the same [T, B] shape as rewards.
+    """
     discounts = env_discounts * discount
     clipped_rho = rho.clamp_max(1)
     c = clipped_rho * lambda_
-    q_a = utils.tree_map(lambda q: utils.batch_lookup(q[:-1], actions), q_values)
-    target_q_a = utils.tree_map(lambda q: utils.batch_lookup(q[:-1], actions), target_q_values)
+    if (sampled_q is None) != (target_sampled_q is None):
+        raise ValueError("Supply both online and target sampled Q values")
+    if sampled_q is None:
+        q_a = utils.tree_map(lambda q: utils.batch_lookup(q[:-1], actions), q_values)
+        target_q_a = utils.tree_map(lambda q: utils.batch_lookup(q[:-1], actions), target_q_values)
+    else:
+        if any(q.shape != rewards.shape for q in utils.tree_leaves((sampled_q, target_sampled_q))):
+            raise ValueError("Sampled Q values must match rewards [T, B]")
+        q_a, target_q_a = sampled_q, target_sampled_q
     def retrace(q):
         carry = rewards[-1] + discounts[-1]*target_values[-1]
         returns = [carry]
@@ -126,7 +140,8 @@ def get_value_outs(value_net_out, q_net_out, target_value_net_out, target_q_net_
                    rollout, pi_logits, discount, lambda_=DEFAULT_TD_LAMBDA,
                    nonlinear_transform=False, categorical_value=False, max_abs_value=None,
                    drop_last=True, adv_ema_state=None, adv_ema_fn=None,
-                   td_ema_state=None, td_ema_fn=None, axis_name=None):
+                   td_ema_state=None, td_ema_fn=None, axis_name=None,
+                   *, sampled_q=None, target_sampled_q=None):
     if (adv_ema_state is None) != (adv_ema_fn is None) or (td_ema_state is None) != (td_ema_fn is None):
         raise ValueError('Each EMA state must be supplied together with its MovingAverage.')
     rewards, actions = rollout.rewards, rollout.actions
@@ -153,7 +168,8 @@ def get_value_outs(value_net_out, q_net_out, target_value_net_out, target_q_net_
                             utils.tree_map(lambda x: x[:-1], mu_logits), actions)
     if q_values is not None:
         out = estimate_q_values(rewards, actions, env_discounts, rho, values, target_values,
-                                q_values, target_q_values, discount, lambda_)
+                                q_values, target_q_values, discount, lambda_,
+                                sampled_q=sampled_q, target_sampled_q=target_sampled_q)
     else:
         out = estimate_values(rewards, actions, env_discounts, rho, values, target_values, discount, lambda_)
     if adv_ema_fn is not None:

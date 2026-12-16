@@ -56,5 +56,9 @@ def save_dict(endpoint, data):
         else:
             _ = requests.patch(url=endpoint, headers={'content-type':'application/json'}, data=json.dumps(data, indent=4, sort_keys=True))
     else:
-        with open(endpoint, 'w') as fd:
+        atomic = os.getenv("DISCO_STRICT_ROUTES") == "1"
+        tmp = endpoint + ".tmp" if atomic else endpoint
+        with open(tmp, 'w') as fd:
             json.dump(data, fd, indent=4)
+        if atomic:
+            os.replace(tmp, endpoint)

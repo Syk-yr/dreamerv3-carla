@@ -255,6 +255,11 @@ class AgentWrapper(object):
             # These are the sensors spawned on the carla world
             else:
                 bp = bp_library.find(type_)
+                stride = getattr(self._agent, "training_camera_stride", 1)
+                if stride > 1:
+                    if type_ != "sensor.camera.rgb":
+                        raise ValueError("Sparse training assumes an RGB-only agent")
+                    attributes["sensor_tick"] = stride * world.get_settings().fixed_delta_seconds
                 for key, value in attributes.items():
                     bp.set_attribute(str(key), str(value))
                 sensor = CarlaDataProvider.get_world().spawn_actor(bp, sensor_transform, vehicle)

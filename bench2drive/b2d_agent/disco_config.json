@@ -12,8 +12,21 @@
   "explore_temp": 0.5,
   "explore_topk": 8,
   "path_a_repeats": 2,
-  "lr_scorer": 5e-5,
-  "lr_disco_heads": 3e-4,
-  "lr_generator": 1e-5,
-  "save_every_updates": 10
+  "lr_scorer": 5e-05,
+  "lr_disco_heads": 0.0003,
+  "lr_generator": 1e-05,
+  "save_every_updates": 10,
+  "route_align_weight": 4.0,
+  "inertial_weight": 0.0,
+  "env_temp_schedule": [
+    0.45,
+    0.35,
+    0.6,
+    0.5
+  ],
+  "path_b_q_weight": 0.05,
+  "path_b_inertial_weight": 0.5,
+  "path_b_max_bs": 1,
+  "eval_at_end": true,
+  "eval_every_epochs": 1
 }

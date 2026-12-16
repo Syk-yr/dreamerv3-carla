@@ -283,35 +283,26 @@ class ImgEncoder(torch.nn.Module):
         
         in_chans = config.in_chans if "in_chans" in config else 3
         
-        # HACK: to deal with new numpy version that does not allow pickle by default
-        # Create a context manager to temporarily modify np.load
-        np_load_old = np.load
-        np.load = lambda *a,**k: np_load_old(*a, allow_pickle=True, **k)
-        try:
-            self.model = timm.create_model(
-                model_name,
-                pretrained=True,
-                pretrained_cfg_overlay=pretrained_cfg_overlay,
-                img_size=(config.image_size[1], config.image_size[0]),
-                num_classes=0,
-                in_chans=in_chans)
-        except Exception:
+        kwargs = dict(img_size=(config.image_size[1], config.image_size[0]),
+                      num_classes=0, in_chans=in_chans)
+        if config.get("load_pretrained", True):
+            # Preserve the legacy initialization for training from a backbone.
+            np_load_old = np.load
+            np.load = lambda *a, **k: np_load_old(*a, **{"allow_pickle": True, **k})
             try:
                 self.model = timm.create_model(
-                    model_name,
-                    pretrained=True,
-                    img_size=(config.image_size[1], config.image_size[0]),
-                    num_classes=0,
-                    in_chans=in_chans)
+                    model_name, pretrained=True, pretrained_cfg_overlay=pretrained_cfg_overlay, **kwargs)
             except Exception:
-                self.model = timm.create_model(
-                    model_name,
-                    pretrained=False,
-                    img_size=(config.image_size[1], config.image_size[0]),
-                    num_classes=0,
-                    in_chans=in_chans)
-        np.load = np_load_old
-        
+                try:
+                    self.model = timm.create_model(model_name, pretrained=True, **kwargs)
+                except Exception:
+                    self.model = timm.create_model(model_name, pretrained=False, **kwargs)
+            finally:
+                np.load = np_load_old
+        else:
+            # A complete agent checkpoint supplies every vision parameter.
+            self.model = timm.create_model(model_name, pretrained=False, **kwargs)
+
         self.model.__class__ = timm_ViT
         self.patch_size = self.model.patch_embed.patch_size[0]
         self.use_lora = config.use_lora

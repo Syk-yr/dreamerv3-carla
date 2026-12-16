@@ -2,8 +2,8 @@
 """bench2drive/test_w4s_disco_pipeline.py
 
 Comprehensive verification & regression suite for World4Scorer + DiscoRL (Disco103):
-  1. Bit-identical proposals, train/eval selection equivalence, and unified Path A replay
-     trajectory coordinates (`scored_proposals` consistent across pos_embed, scorer, b_route, q).
+  1. Bit-identical proposals, train/eval selection equivalence, and separate scoring
+     of the historical action without changing current proposals, policy or values.
   2. Reference AND online generator determinism in `model.train()` (0.0 m jitter), complete
      utility zero cross-candidate gradient leakage, and zero RL policy/Q gradient on
      physical scorer head `w4s.scorer` in Path A.
@@ -70,7 +70,9 @@ def _make_dummy_step(pose_x: float, action: int, trunc_logits_np: np.ndarray, re
         "ego_status": np.zeros(13, dtype=np.float32),
         "route_pts": np.zeros((16, 2), dtype=np.float32),
         "route_mask": np.ones(16, dtype=bool),
-        "route_ref_traj": np.zeros((8, 3), dtype=np.float32),
+        "temperature": np.float32(0.5),
+        "prev_greedy_ego": np.zeros((7, 3), dtype=np.float32),
+        "policy_version": 0,
         "prev_plan_ego": np.zeros((7, 3), dtype=np.float32),
         "has_prev": not is_first_step,
         "action": np.int64(action),
@@ -86,7 +88,78 @@ def _make_dummy_step(pose_x: float, action: int, trunc_logits_np: np.ndarray, re
     }
 
 
+def _test_replay_policy(learner, batch):
+    """Collect each observation independently, replay time-major with mixed temperatures."""
+    dev = learner.device
+    T1, B = batch["actions"].shape
+    probe = copy.deepcopy(batch)
+    temperatures = torch.tensor([0.45, 0.35, 0.60, 0.50], device=dev)
+    probe["temperature"] = temperatures.expand(T1, B).contiguous()
+    learner.route_align_weight = 1.75
+    learner.inertial_weight = 0.013
+    learner.model.eval()
+    with torch.no_grad():
+        for t in range(T1):
+            for b in range(B):
+                obs = {k: v[t, b:b+1] for k, v in probe["observations"].items()}
+                out = learner.model.forward_flat(obs, temperature=float(temperatures[b]),
+                                                 route_align_weight=1.75, inertial_weight=0.013)
+                mu = build_truncated_behaviour_logits(out["logits"][0], 8)
+                action = mu.argmax()
+                probe["actions"][t, b] = action
+                probe["executed_trajs"][t, b] = out["proposals"][0, action]
+                probe["behaviour_agent_out"]["logits"][t, b] = mu
+        replay = learner._replay_policy(learner.model, probe)
+        dense = replay["logits"].clone()
+        state = learner.meta_state["rnn_state"].hidden.clone()
+        targets = learner._run_disco_meta_net(probe, replay, advance_state=False)
+        torch.testing.assert_close(learner.meta_state["rnn_state"].hidden, state)
+        torch.testing.assert_close(replay["logits"], dense)
+        ratios = targets["rho"][probe["valid_transition"]]
+        error = (ratios - 1.0).abs().max().item()
+        assert error < 2e-3, f"Unchanged policy rho mismatch: {error}"
+        print(f"[policy] 4 temperatures, non-default priors, max |rho-1|={error:.6g}")
+        # Moving a historical action may alter the recorded Q/z and labels,
+        # but must not alter the current policy, its support, or V(s).
+        shifted = copy.deepcopy(probe)
+        shifted["executed_trajs"][..., 1] += 12.
+        moved = learner._replay_policy(learner.model, shifted)
+        moved_meta = learner._run_disco_meta_net(shifted, moved, advance_state=False)
+        for key in ("logits", "proposals", "q", "z", "b_route"):
+            torch.testing.assert_close(moved[key], replay[key], atol=0, rtol=0)
+        for key in ("rho", "value", "target_value"):
+            torch.testing.assert_close(moved_meta[key], targets[key], atol=0, rtol=0)
+        from disco_rl.utils import batch_lookup
+        torch.testing.assert_close(batch_lookup(moved["scored_proposals"], shifted["actions"]),
+                                   shifted["executed_trajs"])
+        for key in ("replay_q", "replay_z", "replay_b_route"):
+            assert not torch.equal(moved[key], replay[key]), key
+        assert not torch.equal(moved["replay_pred_logit"]["ego_progress"],
+                               replay["replay_pred_logit"]["ego_progress"])
+        # A previously selected action can leave the support entirely.
+        excluded = dense.argmin(-1)
+        out_of_support = copy.deepcopy(probe)
+        out_of_support["actions"] = excluded
+        out_of_support["behaviour_agent_out"]["logits"].scatter_(-1, excluded[..., None], 15.)
+        excluded_meta = learner._run_disco_meta_net(
+            out_of_support, learner._replay_policy(learner.model, out_of_support), advance_state=False)
+        assert (excluded_meta["rho"] == 0.).all()
+        print("[policy] historical action +12 m: current logits, V, EMA V and rho unchanged. Outside Top-8: rho=0.")
+    # Route and inertia affect ranking, but only the dedicated greedy anchor
+    # can contribute their coordinate gradients in Path B.
+    for p in learner.gen_params:
+        p.requires_grad_(True)
+    obs = {k: v[0] for k, v in probe["observations"].items()}
+    out = learner.model.forward_flat(obs, detach_traj=False, diag_grad_self_attn=True,
+                                     route_align_weight=7.0, inertial_weight=0.2)
+    prior = out["total_utility"] - out["j_phys"] - out["delta_rl"]
+    grad = torch.autograd.grad(prior.sum(), out["proposals"])[0]
+    assert grad.abs().max().item() == 0., "Path B still follows route/prior coordinate gradients"
+
+
 def main():
+    torch.manual_seed(11)
+    np.random.seed(11)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     ckpt_path = os.path.join(_B2D, "b2d_agent/weights/w4s_b2d_route_tp_ep14.ckpt")
     disco_path = os.path.join(_REPO, "disco_rl/checkpoint/disco_103.npz")
@@ -100,8 +173,9 @@ def main():
     cfg = model_config.build_b2d_config(dino_path, ego_status_dim=11 + TARGET_DIM)
 
     # =========================================================================
-    # 1. Original DrivoRModel compatibility, train/eval equivalence & unified replay coords
+    # 1. Original DrivoRModel compatibility, train/eval equivalence and two scoring passes
     # =========================================================================
+    cfg.image_backbone.load_pretrained = False
     orig_model = DrivoRModel(cfg).to(dev).eval()
     raw_ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     orig_model.load_state_dict(raw_ck["state_dict"], strict=True)
@@ -141,7 +215,34 @@ def main():
                 "Selected trajectory index mismatch between train and eval!"
             )
 
-        # Unified Path A replay coordinates: shift executed action slot laterally by +12 m
+        # Exercise actual leaderboard ranking with non-default priors and a previous plan.
+        from world4scorer_agent import World4ScorerAgent, previous_plan_ego, world_plan
+        agent = World4ScorerAgent.__new__(World4ScorerAgent)
+        agent.model = orig_model
+        agent.use_disco_residual = True
+        agent.max_route_pts = 16
+        agent.route_align_weight, agent.inertial_weight = 1.75, 0.013
+        agent._route_ahead = lambda pose, h: route_pts_dummy[0].cpu().tolist()
+        pose = np.array([22., 5., 0.3])
+        agent.plan = world_plan(pose, out_orig["proposals"][0, 1].cpu().numpy())
+        prev, valid = previous_plan_ego(pose, agent.plan)
+        frame_obs = {"scene_features": sf_dummy[:1], "ego_status": ego_dummy[:1]}
+        orig_model._disco_delta_rl_head = disco_model.delta_rl_head
+        try:
+            deployed = agent._deployment_scores(orig_model(frame_obs), pose)
+            replayed = disco_model.forward_flat(
+                dict(frame_obs, route_pts=route_pts_dummy[:1], route_mask=route_mask_dummy[:1],
+                     prev_plan_ego=torch.as_tensor(prev[None], device=dev),
+                     has_prev=torch.tensor([valid], device=dev)),
+                route_align_weight=1.75, inertial_weight=0.013,
+            )["total_utility"]
+            torch.testing.assert_close(deployed, replayed, atol=1e-5, rtol=1e-5)
+            assert deployed.argmax().item() == replayed.argmax().item()
+            print(f"[test] non-default deployment max|Δutility|={(deployed - replayed).abs().max().item():.3g}")
+        finally:
+            del orig_model._disco_delta_rl_head
+
+        # Change only the recorded trajectory. Current policy and value must be invariant.
         exec_act = torch.tensor([3, 7], dtype=torch.long, device=dev)
         shifted_exec = out_disco["proposals"][torch.arange(B, device=dev), exec_act].clone()
         shifted_exec[:, :, 1] += 12.0
@@ -160,11 +261,11 @@ def main():
             out_shifted["scored_proposals"][0].float().cpu().numpy(),
             route_pts_dummy[0].cpu().numpy(),
         )
-        b_diff = float(np.abs(out_shifted["b_route"][0].float().cpu().numpy() - expected_b0).max())
+        b_diff = float(np.abs(out_shifted["replay_b_route"][0].float().cpu().numpy() - expected_b0).max())
         assert b_diff < 1e-4, f"Path A b_route did not use scored_proposals executed_traj: diff={b_diff}"
     print(
         f"[test 1/5] Bit-identical proposals, train/eval equivalence (util_diff={util_diff:.1e}), "
-        f"& unified Path A executed_traj coordinates (b_diff={b_diff:.1e}) verified."
+        f"and separate Path A replay coordinates (b_diff={b_diff:.1e}) verified."
     )
 
     # =========================================================================
@@ -437,9 +538,31 @@ def main():
         pool.finish_episode(env_id)
 
     batch = pool.sample_stratified_batch(batch_size=4, device=torch.device(dev))
+    _test_replay_policy(learner, batch)
     gen_w_before = disco_model.w4s.traj_head[-1].mlp[-1].weight.detach().clone()
     ref_w_before = disco_model.ref_traj_head[-1].mlp[-1].weight.detach().clone()
-    learner.update_step(batch, run_path_b=True, top_k_elite=8)
+    from unittest.mock import patch
+    original_loss = learner.update_rule.agent_loss
+    def verify_dense_kl(inputs, *args, **kwargs):
+        logits = inputs.agent_out["logits"]
+        assert logits.shape[-1] == 64 and (logits > -1e8).all()
+        loss, details = original_loss(inputs, *args, **kwargs)
+        grad = torch.autograd.grad(loss.sum(), logits, retain_graph=True)[0]
+        masked_out = build_truncated_behaviour_logits(logits, 8)[:-1] < -1e8
+        assert grad[:-1][masked_out].abs().sum() > 0
+        return loss, details
+    with patch.object(learner.update_rule, "agent_loss", side_effect=verify_dense_kl) as kl:
+        logs = learner.update_step(batch, on_policy_batch=learner.latest_batch(batch),
+                                   run_path_b=True, top_k_elite=8)
+        kl.assert_called_once()
+    n = logs["fresh_count"] + logs["replay_count"]
+    assert n == int(batch["valid_transition"].sum())
+    for metric in ("rho_zero_fraction", "policy_lag_mean"):
+        weighted = sum(logs[f"{g}_count"] * logs[f"{g}_{metric}"] for g in ("fresh", "replay")) / n
+        assert abs(logs[metric] - weighted) < 1e-6, (metric, logs[metric], weighted)
+    assert 0 <= logs["tube_violation_rate"] <= 1
+    assert 0 <= logs["q_bonus_abs_max"] <= learner.path_b_q_weight + 1e-6
+    assert all(not p.requires_grad and p.grad is None for p in disco_model.w4s.hist_encoding.parameters())
     gen_delta = (disco_model.w4s.traj_head[-1].mlp[-1].weight.detach() - gen_w_before).abs().max().item()
     assert gen_delta > 0.0, "Path B did not update generator weights!"
 

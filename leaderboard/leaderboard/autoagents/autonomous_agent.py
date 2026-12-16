@@ -103,7 +103,12 @@ class AutonomousAgent(object):
         Execute the agent call, e.g. agent()
         Returns the next vehicle controls
         """
-        input_data = self.sensor_interface.get_data(GameTime.get_frame())
+        stride = getattr(self, "training_camera_stride", 1)
+        # get_data still requires an exact frame match. Never use a stale image.
+        if stride == 1 or self.tick % stride == 0:
+            input_data = self.sensor_interface.get_data(GameTime.get_frame())
+        else:
+            input_data = {}
 
         timestamp = GameTime.get_time()
 

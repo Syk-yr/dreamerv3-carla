@@ -57,28 +57,22 @@ def location_route_to_gps(route, lat_ref, lon_ref):
     return gps_route
 
 
-def _get_latlon_ref(world):
-    """
-    Convert from waypoints world coordinates to CARLA GPS coordinates
-    :return: tuple with lat and lon coordinates
-    """
-    xodr = world.get_map().to_opendrive()
-    tree = ET.ElementTree(ET.fromstring(xodr))
-
-    # default reference
-    lat_ref = 42.0
-    lon_ref = 2.0
-
-    for opendrive in tree.iter("OpenDRIVE"):
-        for header in opendrive.iter("header"):
-            for georef in header.iter("geoReference"):
-                if georef.text:
-                    str_list = georef.text.split(' ')
-                    for item in str_list:
-                        if '+lat_0' in item:
-                            lat_ref = float(item.split('=')[1])
-                        if '+lon_0' in item:
-                            lon_ref = float(item.split('=')[1])
+def _get_latlon_ref(world, world_map=None):
+    """Only OpenDRIVE's header is needed for the geo-reference."""
+    xodr = (world_map if world_map is not None else world.get_map()).to_opendrive()
+    lat_ref, lon_ref = 42.0, 2.0
+    parser = ET.XMLPullParser(events=("end",))
+    for offset in range(0, len(xodr), 8192):
+        parser.feed(xodr[offset:offset + 8192])
+        for _, elem in parser.read_events():
+            if elem.tag != "header":
+                continue
+            for item in (elem.findtext("geoReference") or "").split():
+                if item.startswith("+lat_0="):
+                    lat_ref = float(item.split("=", 1)[1])
+                elif item.startswith("+lon_0="):
+                    lon_ref = float(item.split("=", 1)[1])
+            return lat_ref, lon_ref
     return lat_ref, lon_ref
 
 
@@ -143,9 +137,10 @@ def interpolate_trajectory(waypoints_trajectory, hop_resolution=1.0):
         - hop_resolution: distance between the trajectory's waypoints
     """
 
-    grp = GlobalRoutePlanner(CarlaDataProvider.get_map(), hop_resolution)
+    world_map = CarlaDataProvider.get_map()
+    grp = GlobalRoutePlanner(world_map, hop_resolution)
     # Obtain route plan
-    lat_ref, lon_ref = _get_latlon_ref(CarlaDataProvider.get_world())
+    lat_ref, lon_ref = _get_latlon_ref(CarlaDataProvider.get_world(), world_map)
 
     route = []
     gps_route = []

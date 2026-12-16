@@ -286,6 +286,11 @@ log(0.01 + 0.99·EC) (World4Scorer + inertial re-ranking).
 <details>
 <summary><b>5. Bench2Drive</b></summary>
 
+For the DiscoRL training fork, see the [CARLA run guide](docs/disco_run.md),
+[planner and learning objectives](docs/disco_planner.md),
+[two-town validation](docs/disco_validation.md) and
+[full-run results](docs/disco_full_results.md).
+
 Requires CARLA 0.9.15 and a [Bench2Drive](https://github.com/Thinklab-SJTU/Bench2Drive)
 checkout. `B2D_DATA` is the official 1000-clip Bench2Drive-base set.
 

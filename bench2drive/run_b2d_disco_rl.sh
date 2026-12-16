@@ -20,18 +20,20 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(dirname "$HERE")
 
-export CARLA_ROOT=${CARLA_ROOT:-/home/syk/CARLA_0.9.15}
-export BENCH2DRIVE_ROOT=${BENCH2DRIVE_ROOT:-$REPO}
+source "$HERE/disco_env.sh"
+cd "$BENCH2DRIVE_ROOT"
 
 MODE=${1:-train}
+export DISCO_TRAIN_ROLLOUT=0
+unset DISCO_SERVER_SOCK
 if [ "$MODE" = "train" ]; then
+  export DISCO_TRAIN_ROLLOUT=1
   DEFAULT_ROUTES="$BENCH2DRIVE_ROOT/leaderboard/data/bench2drive_rl_train.xml"
-  [ -f "$DEFAULT_ROUTES" ] || python3 "$HERE/tools/build_rl_train_routes.py"
+  [ -f "$DEFAULT_ROUTES" ] || python "$HERE/tools/build_rl_train_routes.py"
 elif [ "$MODE" = "eval_dev" ]; then
   DEFAULT_ROUTES="$BENCH2DRIVE_ROOT/leaderboard/data/bench2drive_rl_dev20.xml"
-  [ -f "$DEFAULT_ROUTES" ] || python3 "$HERE/tools/build_rl_train_routes.py"
+  [ -f "$DEFAULT_ROUTES" ] || python "$HERE/tools/build_rl_train_routes.py"
 else
   DEFAULT_ROUTES="$BENCH2DRIVE_ROOT/leaderboard/data/bench2drive220.xml"
 fi
@@ -47,19 +49,32 @@ GPU=${4:-0}
 RAW_CKPT=${5:--}
 EXP_TAG=${6:-${EXP_TAG:-latest}}
 
-# Put $BENCH2DRIVE_ROOT before $BENCH2DRIVE_ROOT/scenario_runner so both `import srunner`
-# and `import scenario_runner.srunner` resolve cleanly without being shadowed by scenario_runner.py.
-export PYTHONPATH=$BENCH2DRIVE_ROOT:$BENCH2DRIVE_ROOT/leaderboard:$BENCH2DRIVE_ROOT/scenario_runner:$CARLA_ROOT/PythonAPI/carla:$CARLA_ROOT/PythonAPI:$HERE:$REPO:${PYTHONPATH:-}
-export SCENARIO_RUNNER_ROOT=$BENCH2DRIVE_ROOT/scenario_runner
-export LEADERBOARD_ROOT=$BENCH2DRIVE_ROOT/leaderboard
-export IS_BENCH2DRIVE=True
-export HF_HUB_OFFLINE=1
-export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
-
 SUBARG=""
 [ "$SUBSET" != "-" ] && SUBARG="--routes-subset=$SUBSET"
 
-mkdir -p "$HERE/runs/disco_rl"
+if [[ ! $EXP_TAG =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]]; then
+  echo "Use a simple experiment tag" >&2
+  exit 2
+fi
+CFG_DIR="$HERE/runs/disco_rl"
+if [[ "${DRY_RUN:-0}" == "1" ]]; then
+  CFG_DIR="$CFG_DIR/preflight"
+fi
+mkdir -p "$CFG_DIR"
+[[ -r "$ROUTES" ]] || { echo "Missing routes $ROUTES" >&2; exit 1; }
+python - "$ROUTES" "$SUBSET" "$RAW_ROUTES" "$MODE" <<'PYEOF'
+import json, os, sys
+from pathlib import Path
+from disco_runner import MANIFEST, validate_suite, validate_maps
+from drivable import route_towns
+routes, subset, raw, mode = sys.argv[1:]
+if raw == "-" and mode in ("train", "eval_dev"):
+    manifest = json.loads(MANIFEST.read_text())
+    validate_suite(manifest)
+    validate_maps(manifest, [routes], os.environ["CARLA_ROOT"], subset)
+else:
+    route_towns([routes], subset)
+PYEOF
 
 if [ "$MODE" = "eval_orig" ]; then
   AGENT="$HERE/b2d_agent/world4scorer_agent.py"
@@ -76,18 +91,30 @@ elif [ "$MODE" = "train" ]; then
   fi
   SAVE_CKPT="${SAVE_CKPT:-bench2drive/runs/disco_rl/w4s_disco_${EXP_TAG}.ckpt}"
   TRAIN_RESUME="${TRAIN_RESUME:-false}"
-  CFG="$HERE/runs/disco_rl/train_${EXP_TAG}_config.json"
-  python3 - "$HERE/b2d_agent/disco_config.json" "$CFG" "$INIT_CKPT" "$SAVE_CKPT" "$TRAIN_RESUME" "$ROUTES" "${WARMUP_STEPS:-}" <<'PYEOF'
+  CFG="$CFG_DIR/train_${EXP_TAG}_config.json"
+  python - "$HERE/b2d_agent/disco_config.json" "$CFG" "$INIT_CKPT" "$SAVE_CKPT" "$TRAIN_RESUME" "$ROUTES" "${WARMUP_STEPS:-}" "$SUBSET" <<'PYEOF'
 import json, sys
-base_cfg, out_cfg, init_ckpt, save_ckpt, train_resume, routes_xml, warmup_str = sys.argv[1:8]
+base_cfg, out_cfg, init_ckpt, save_ckpt, train_resume, routes_xml, warmup_str, subset = sys.argv[1:]
 with open(base_cfg, "r") as f:
     cfg = json.load(f)
 cfg["ckpt"] = init_ckpt
 cfg["save_ckpt"] = save_ckpt
 cfg["resume"] = str(train_resume).lower() in ("true", "1", "yes", "y")
 cfg["routes_xml"] = routes_xml
+cfg["routes_subset"] = subset
 if warmup_str:
     cfg["warmup_steps"] = int(warmup_str)
+from pathlib import Path
+if cfg["resume"] and not Path(save_ckpt).is_file():
+    raise FileNotFoundError(f"Cannot resume without {save_ckpt}")
+if not cfg["resume"] and Path(save_ckpt).resolve() == Path(init_ckpt).resolve():
+    raise ValueError("Save to a different path from the initial model")
+for key in ("ckpt", "vocab_npz", "disco_ckpt"):
+    if not Path(cfg[key]).is_file():
+        raise FileNotFoundError(cfg[key])
+from drivable import validate_rasters
+validate_rasters(cfg["drivable_dir"], [routes_xml], subset)
+cfg["metrics_jsonl"] = save_ckpt + ".jsonl"
 with open(out_cfg, "w") as f:
     json.dump(cfg, f, indent=2)
 PYEOF
@@ -102,18 +129,25 @@ elif [ "$MODE" = "eval_dev" ] || [ "$MODE" = "eval_disco" ]; then
   else
     EVAL_CKPT="bench2drive/runs/disco_rl/w4s_disco_${EXP_TAG}.ckpt"
   fi
-  CFG="$HERE/runs/disco_rl/eval_disco_${EXP_TAG}_config.json"
-  cat > "$CFG" <<EOF
-{
-  "ckpt": "${EVAL_CKPT}",
-  "use_disco_residual": true
-}
-EOF
+  CFG="$CFG_DIR/eval_disco_${EXP_TAG}_config.json"
+  python - "$CFG" "$EVAL_CKPT" <<'PYEOF'
+import json, sys
+from pathlib import Path
+cfg, weights = sys.argv[1:]
+if not Path(weights).is_file():
+    raise FileNotFoundError(weights)
+Path(cfg).write_text(json.dumps({"ckpt": str(Path(weights).resolve()), "use_disco_residual": True}))
+PYEOF
   RESULT="$HERE/runs/disco_rl/${MODE}_${EXP_TAG}_results.json"
   RESUME_EVAL=${RESUME:-False}
 else
   echo "Unknown mode: $MODE (expected: train | eval_orig | eval_dev | eval_disco)" >&2
   exit 1
+fi
+
+if [[ "${DRY_RUN:-0}" == "1" ]]; then
+  echo "Checked $MODE routes=$ROUTES config=$CFG"
+  exit 0
 fi
 
 # Only pass --resume=True when explicitly requested; otherwise omit --resume and back up any stale result JSON
@@ -123,11 +157,11 @@ if [[ "${RESUME_EVAL,,}" =~ ^(true|1|yes|y)$ ]]; then
   RESUME_ARG="--resume=True"
 else
   if [ -f "$RESULT" ]; then
-    rm -f "$RESULT"
+    mv "$RESULT" "$RESULT.$(date +%Y%m%d_%H%M%S).bak"
   fi
 fi
 
-cd "$BENCH2DRIVE_ROOT" && exec env CUDA_VISIBLE_DEVICES=$GPU python \
+exec env CUDA_VISIBLE_DEVICES=$GPU python \
   leaderboard/leaderboard/leaderboard_evaluator.py \
   --routes="$ROUTES" $SUBARG --repetitions=1 --track=SENSORS \
   --checkpoint="$RESULT" \
