@@ -71,7 +71,7 @@ class Valeo(object):
         lat_angle_threshold=90.0,
         stuck_steps=150,
         stuck_speed=0.2,
-        eval_time=1200.0,
+        eval_time=100.0,
         # --- terminal reward ----------------------------------------------
         w_collision=100.0,
         w_off_route=80.0,
@@ -97,6 +97,8 @@ class Valeo(object):
         self.om_pedestrian.attach_ego_vehicle(self._ego_vehicle)
 
         self._vehicle_stuck_step = int(stuck_steps)
+        if self._vehicle_stuck_step <= 0 or max_step <= 0 or eval_time <= 0:
+            raise ValueError("Episode limits must be positive")
         self._vehicle_stuck_counter = 0
         self._vehicle_stuck_speed = float(stuck_speed)
         self._speed_queue = deque(maxlen=10)
@@ -134,7 +136,10 @@ class Valeo(object):
         obs_vehicle = self.om_vehicle.get_observation()
         obs_pedestrian = self.om_pedestrian.get_observation()
         hazard_vehicle_loc = lbc_hazard_vehicle(obs_vehicle, proximity_threshold=9.5)
-        hazard_ped_loc = lbc_hazard_walker(obs_pedestrian, proximity_threshold=9.5)
+        hazard_ped_loc = lbc_hazard_walker(obs_pedestrian, proximity_threshold=15.0)
+        # The reward is evaluated immediately after this check. Share only the
+        # current frame's hazard, never a future event or a policy input.
+        self._ego_vehicle.info_criteria["pedestrian_hazard"] = hazard_ped_loc
 
         light_state, light_loc, _ = TrafficLightHandler.get_light_state(
             self._ego_vehicle.vehicle, offset=self._tl_offset, dist_threshold=18.0
@@ -148,7 +153,8 @@ class Valeo(object):
         )
         if is_free_road and np.mean(self._speed_queue) < self._vehicle_stuck_speed:
             self._vehicle_stuck_counter += 1
-        if np.mean(self._speed_queue) >= self._vehicle_stuck_speed:
+        else:
+            # Only consecutive low-speed frames on a free road count.
             self._vehicle_stuck_counter = 0
         c_vehicle_stuck = self._vehicle_stuck_counter >= self._vehicle_stuck_step
 
@@ -184,7 +190,8 @@ class Valeo(object):
         c_run_stop = (
             stop_info is not None and stop_info.get("event") == "run" and self._no_run_stop
         )
-        c_blocked = self._ego_vehicle.info_criteria["blocked"] is not None
+        c_blocked = (self._ego_vehicle.info_criteria["blocked"] is not None
+                     and light_state not in (carla.TrafficLightState.Red, carla.TrafficLightState.Yellow))
         c_route_deviation = self._ego_vehicle.info_criteria["route_deviation"] is not None
         failure = bool(c_collision or c_route_deviation or c_lat_dist or c_lat_angle
                        or c_blocked or c_vehicle_stuck or c_run_rl or c_run_stop)
@@ -198,6 +205,9 @@ class Valeo(object):
         else:
             timeout = timestamp["step"] >= self._max_step and self._is_timeout
 
+        # A collision/completion at the horizon is a terminal transition.
+        # A time limit alone is a truncation and should still bootstrap.
+        timeout = bool(timeout and not failure and not c_success)
         done = (
             c_blocked
             or c_route_deviation
@@ -223,7 +233,7 @@ class Valeo(object):
         if c_collision:
             collision_type = int(collision_info.get("collision_type", 3))
             factor = self._collision_type_factor[
-                min(collision_type, len(self._collision_type_factor) - 1)
+                max(0, min(collision_type, len(self._collision_type_factor) - 1))
             ]
             terminal_reward -= self._w_collision * severity * float(factor)
         elif c_route_deviation or c_lat_dist or c_lat_angle:

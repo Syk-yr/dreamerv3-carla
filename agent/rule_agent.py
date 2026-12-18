@@ -420,7 +420,7 @@ class RuleAgentMulti:
     """
 
     def __init__(self, envs, target_speed=7.0, fps=None, discrete=False):
-        self.envs = list(envs)
+        self.envs = envs if isinstance(envs, list) else list(envs)
         self.num_envs = len(self.envs)
         self.discrete = discrete
         if fps is None:

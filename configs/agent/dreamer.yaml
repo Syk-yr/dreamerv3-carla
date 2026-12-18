@@ -7,4 +7,4 @@ dreamer:
         input_states: [control, vel_xy, acc_xy, yaw_rate, route_heading, speed_limit]
         acc_as_action: True
         # 0 disables diagnostic output; otherwise save every N policy steps.
-        diagnostic_interval: 100
+        diagnostic_interval: 0

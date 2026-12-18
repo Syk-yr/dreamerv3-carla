@@ -1,4 +1,6 @@
 import argparse
+from collections import deque
+from utils.train_state import restore_training, save_training
 import os
 import pathlib
 import sys
@@ -14,6 +16,7 @@ from agent.rule_agent import RuleAgentMulti
 from agent.dreamer_agent import Dreamer
 from envs.gym_carla_rlbirdview import (
     create_env,
+    CarlaTrainingEnv,
     make_env_fn,
     start_carla_servers,
     stop_carla_servers,
@@ -68,7 +71,7 @@ def get_cfg(argv=None):
     parser.add_argument('--total_frames', default=1000, type=int)
     parser.add_argument('--simsr_scale', default=1, type=float)
     parser.add_argument('--mbr_scale', default=1, type=float)
-    parser.add_argument('--simple_log', action='store_true')
+    parser.add_argument('--simple_log', default=True, type=bool)
     parser.add_argument('--bev_noise_train', action='store_true')
     parser.add_argument('--nomlr', action='store_true')
     parser.add_argument('--nosimsr', action='store_true')
@@ -76,13 +79,15 @@ def get_cfg(argv=None):
     return parser.parse_known_args(remaining)
 
 
-@hydra.main(config_path='configs', config_name='train_dreamer.yaml')
+@hydra.main(config_path='configs', config_name='train_dreamer_remote.yaml')
 def main(cfg):
     config = _dreamer_config
     configure_risk_labels(
         config.risk_horizon, config.risk_dist_cap, config.risk_ttc_safe
     )
     set_seed_everywhere(config.seed)
+    if getattr(config, "tf32", False):
+        torch.backends.cuda.matmul.allow_tf32 = True
     if config.deterministic_run:
         enable_deterministic_run()
     logdir = pathlib.Path(config.logdir).expanduser()
@@ -101,6 +106,16 @@ def main(cfg):
     if not config.simple_log:
         config.videodir.mkdir(parents=True, exist_ok=True)
     step = count_steps(config.traindir)
+    full_state = getattr(config, "save_training_state", False)
+    training_path = logdir / "training_state.pt"
+    resume = None
+    if full_state and training_path.exists():
+        resume = torch.load(training_path, weights_only=True, map_location="cpu")
+        step = resume["step"]
+        cfg.seed += step  # fresh tasks after restarting the simulators
+    if full_state and step >= config.steps:
+        print(f"Already at {step} steps.")
+        return
     # step in logger is environmental step
     logger = SimpleLogger(logdir, config.action_repeat * step) if config.simple_log else FullLogger(logdir, config.videodir, config.action_repeat * step)
 
@@ -108,7 +123,10 @@ def main(cfg):
     train_eps = load_episodes(config.traindir, limit=config.dataset_size) # collections.OrderedDict()
     server_manager = start_carla_servers(cfg)
     env_configs = server_manager.env_configs
-    config.envs = len(env_configs)
+    reserve = getattr(config, "reset_reserve", 0)
+    config.envs = len(env_configs) - reserve
+    if reserve < 0 or config.envs < 1:
+        raise ValueError("reset_reserve must leave at least one active server")
     print(f"CARLA envs={config.envs} ports={[c['port'] for c in env_configs]}")
 
     bev_noise_config = None
@@ -132,17 +150,26 @@ def main(cfg):
         env_fns.append(make_env_fn(cfg, env_cfg, env_bev_noise_config))
 
     if config.parallel:
-        train_envs = [Parallel(fn, "process") for fn in env_fns]
+        train_envs = [
+            CarlaTrainingEnv(fn, server_manager, ec["port"])
+            if ec["env_id"] == "Bench2Drive-v0" else Parallel(fn, "process")
+            for fn, ec in zip(env_fns, env_configs)
+        ]
     else:
         train_envs = [Damy(fn()) for fn in env_fns]
-    prepare_carla_envs(train_envs)
+    all_envs = train_envs
+    prepare_carla_envs(all_envs, global_step=step)
+    train_envs = all_envs[:config.envs]
+    reset_pool = None
+    if hasattr(config, "reset_reserve"):
+        reset_pool = deque((env, env.reset(global_step=step)) for env in all_envs[config.envs:])
     action_spaces = [env.action_space for env in train_envs]
     acts = action_spaces[0]
     config.num_actions = acts.n if hasattr(acts, "n") else acts.shape[0]
 
     state = None
     if not config.offline_traindir and step < config.prefill:
-        prefill = max(0, config.prefill - count_steps(config.traindir))
+        prefill = max(0, min(config.prefill, config.steps) - step)
         print(f"Prefill dataset ({prefill} steps).")
         if hasattr(acts, "discrete"):
             random_actor = OneHotDist(torch.zeros(config.num_actions).repeat(config.envs, 1))
@@ -158,8 +185,11 @@ def main(cfg):
             logger,
             limit=config.dataset_size,
             steps=prefill,
+            reset_pool=reset_pool,
+            prefill=True,
         )
-        logger.step += prefill * config.action_repeat
+        if config.action_repeat != 1:
+            logger.step = (step + prefill) * config.action_repeat
         print(f"Logger: ({logger.step} steps).")
 
     print("Simulate agent.")
@@ -172,7 +202,9 @@ def main(cfg):
         train_dataset,
     ).to(config.device)
     agent.requires_grad_(requires_grad=False)
-    checkpoint_path = logdir / "latest.pt"
+    checkpoint_path = logdir / (f"{step}.pt" if resume is not None else "latest.pt")
+    if resume is not None and not checkpoint_path.is_file():
+        raise FileNotFoundError(checkpoint_path)
     if checkpoint_path.exists():
         print(f"Loading checkpoint from {checkpoint_path}")
         # A GPU checkpoint duplicates the live model and survives through training.
@@ -184,9 +216,13 @@ def main(cfg):
         if unexpected:
             print(f"[checkpoint] Unexpected keys ({len(unexpected)}): {unexpected[:5]}"+ (" ..." if len(unexpected) > 5 else ""))
         print(f"[checkpoint] Resumed agent at step {agent._step}")
+    if resume is not None:
+        if missing or unexpected:
+            raise RuntimeError("Training checkpoint architecture mismatch")
+        restore_training(agent, resume)
+        del resume
 
-    # make sure eval will be executed once after config.steps
-    while agent._step < config.steps + config.eval_every:
+    while agent._step < config.steps:
         logger.write()
         print("Start training.")
         state = simulate(
@@ -196,12 +232,16 @@ def main(cfg):
             config.traindir,
             logger,
             limit=config.dataset_size,
-            steps=config.eval_every,
+            steps=min(config.eval_every - agent._step % config.eval_every, config.steps - agent._step),
             state=state,
+            reset_pool=reset_pool,
         )
-        torch.save(agent.state_dict(), logdir / "latest.pt")
-        torch.save(agent.state_dict(), logdir / f"{agent._step}.pt")
-    for env in train_envs:
+        if full_state:
+            save_training(agent, logdir)
+        else:
+            torch.save(agent.state_dict(), logdir / "latest.pt")
+            torch.save(agent.state_dict(), logdir / f"{agent._step}.pt")
+    for env in all_envs:
         try:
             env.close()
         except Exception:

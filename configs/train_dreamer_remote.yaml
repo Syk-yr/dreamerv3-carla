@@ -1,0 +1,49 @@
+defaults:
+  - agent: dreamer
+  - train_envs: v2_short
+  - agent/dreamer/obs_configs: birdview
+  - _self_
+actors:
+  hero:
+    agent: dreamer
+    reward:
+      entry_point: reward.valeo_action:ValeoAction
+    terminal:
+      entry_point: terminal.valeo:Valeo
+      kwargs: 
+        is_timeout: true
+        max_step: 1000
+        exploration_suggest: true
+        eval_mode: false
+        no_run_rl: true
+        no_run_stop: true
+        success_counts_timeout: false
+
+      
+ev_id: hero
+carla_sh_path: /root/autodl-tmp/HR_CARLA_0.9.15/CarlaUE4.sh
+carla_run_user: carla_runner  # set to a non-root account when the trainer runs as root
+# BEV uses map and actor state. Avoid UE4's separate RenderThread and its 60 s fence.
+carla_extra_args: -RenderOffScreen -nosound -unattended -norenderthread
+total_timesteps: 1e8
+seed: 1002
+kill_running: true
+dummy: true
+curriculum: false
+# BEV uses map/actor state, so Unreal rendering is unnecessary. RGB needs false.
+no_rendering: true
+carla_quality: Low
+remove_final_steps: true
+resume: true
+log_video: false
+log_level: INFO
+env_idx: 0
+port: 32300
+
+# 测试读取该目录中的 config.json 和 latest.pt；测试环境由 train_envs 选择。
+test_logdir: /home/syk/workspace/HR/outputs/HR
+test_episodes: 500
+
+
+
+

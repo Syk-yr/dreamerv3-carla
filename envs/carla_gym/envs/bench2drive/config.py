@@ -231,7 +231,10 @@ def build_task_metas(
             )
         )
 
-    metas.sort(key=lambda m: (str(m['scenario_type']), int(m['route_id']), int(m['scenario_index'])))
+    if cfg.extra.get('sequential'):
+        metas.sort(key=lambda m: (int(m['route_id']), int(m['scenario_index'])))
+    else:
+        metas.sort(key=lambda m: (str(m['scenario_type']), int(m['route_id']), int(m['scenario_index'])))
     max_tasks = int(cfg.max_tasks)
     if max_tasks > 0 and len(metas) > max_tasks:
         step = len(metas) / float(max_tasks)

@@ -119,50 +119,22 @@ class Optimizer:
 
 
 def static_scan(fn, inputs, start):
+    """Collect each time step once. Avoid repeatedly copying the whole prefix."""
     last = start
-    indices = range(inputs[0].shape[0])
-    flag = True
-    for index in indices:
-        inp = lambda x: (_input[x] for _input in inputs)
-        last = fn(last, *inp(index))
-        if flag:
-            if type(last) == type({}):
-                outputs = {
-                    key: value.clone().unsqueeze(0) for key, value in last.items()
-                }
+    outputs = []
+    for index in range(inputs[0].shape[0]):
+        last = fn(last, *(x[index] for x in inputs))
+        parts = [last] if isinstance(last, dict) else last
+        if not outputs:
+            outputs = [{k: [] for k in part} if isinstance(part, dict) else [] for part in parts]
+        for buf, part in zip(outputs, parts):
+            if isinstance(part, dict):
+                for key, value in part.items():
+                    buf[key].append(value)
             else:
-                outputs = []
-                for _last in last:
-                    if type(_last) == type({}):
-                        outputs.append(
-                            {
-                                key: value.clone().unsqueeze(0)
-                                for key, value in _last.items()
-                            }
-                        )
-                    else:
-                        outputs.append(_last.clone().unsqueeze(0))
-            flag = False
-        else:
-            if type(last) == type({}):
-                for key in last.keys():
-                    outputs[key] = torch.cat(
-                        [outputs[key], last[key].unsqueeze(0)], dim=0
-                    )
-            else:
-                for j in range(len(outputs)):
-                    if type(last[j]) == type({}):
-                        for key in last[j].keys():
-                            outputs[j][key] = torch.cat(
-                                [outputs[j][key], last[j][key].unsqueeze(0)], dim=0
-                            )
-                    else:
-                        outputs[j] = torch.cat(
-                            [outputs[j], last[j].unsqueeze(0)], dim=0
-                        )
-    if type(last) == type({}):
-        outputs = [outputs]
-    return outputs
+                buf.append(part)
+    return [{k: torch.stack(v) for k, v in buf.items()} if isinstance(buf, dict)
+            else torch.stack(buf) for buf in outputs]
 
 
 # Original version

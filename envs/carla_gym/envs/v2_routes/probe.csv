@@ -1,0 +1,13 @@
+route_id,town,scenario,source,source_id,source_type,source_event,origin,anchor_x,anchor_y,length_m,approach_m,geometry_sha256
+0,Town13,LaneFollow,routes_validation.xml,8,,,generated,-4539.35,4918.41,86.002,34.0,fee750255d663ee8348a495d1713f5a677d8b1dd827e63db0c56b0e0032c2491
+1,Town13,LaneFollow,routes_validation.xml,12,,,generated,2119.53,5428.18,98.0,44.0,b754a7dc3fef3b49245b8f26e437e6f1e61fd088465ed3fb0e67b7847f4583a0
+2,Town13,LaneFollow,routes_validation.xml,9,,,generated,5114.69,3073.17,80.003,30.001,2eda14c062aab4b9c7e145f060448b535397f17867786fc89b123d51792c70c2
+3,Town13,LaneFollow,routes_validation.xml,4,,,generated,1091.22,5820.2,108.001,42.0,a4f64eef2e5608e6aac37fbe461e78def0c9d35832068b4f7fca8ec2a72b8fd2
+4,Town13,LaneFollow,routes_validation.xml,3,,,generated,2385.03,4402.02,97.505,35.818,59527f2be0d65f18dd380da345c3f619db5f4c30562b3c7d086a7977a3632624
+5,Town13,LaneFollow,routes_validation.xml,11,,,generated,5948.15,4509.94,94.015,30.005,6d2c542810c18d93174da3195a9a6cd08ae2f577df532dc88871d628a7b1fa2b
+6,Town13,VanillaTurn,routes_validation.xml,13,,,generated,2230.86,935.4,101.594,39.736,3319488cc69bc4a1117ef60b19ffae90dc9ed2feec7d02485d55c75b17cac552
+7,Town13,VanillaTurn,routes_validation.xml,6,,,generated,-1461.21,2623.54,98.861,34.45,22d0ebf2bae5ee7222ead5b22389284ebba5e69c45c0061ac5aadc32bfb0fd67
+8,Town13,VanillaTurn,routes_validation.xml,8,,,generated,-4533.86,4727.47,109.46,44.356,8dc99001619aa199d05abc4f3bf1468f139bfdeea712bd32e46d1327676bb67f
+9,Town13,VanillaTurn,routes_validation.xml,9,,,generated,3413.62,4901.34,95.114,30.751,090c087023d7e8ad58cdea552101c0510e7460a84f0a398af449a72630e98f33
+10,Town13,VanillaTurn,routes_validation.xml,9,,,generated,5221.74,3570.16,87.762,39.044,91e6db1468407677f4df1b074f5b66eecafaf48c098b30c6b8227dca1518c376
+11,Town13,VanillaTurn,routes_validation.xml,4,,,generated,1099.65,6007.55,107.54,40.407,04f77d4fc5d9601178a05020fc420e2a6a191b9ba82ab8532b652bda02603565

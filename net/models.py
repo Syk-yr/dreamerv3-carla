@@ -464,17 +464,18 @@ class WorldModel(nn.Module):
     def preprocess(self, obs):
         obs = obs.copy()
         if "image" in obs:
-            obs["image"] = torch.Tensor(obs["image"]) / 255.0 - 0.5
+            # Transfer compact uint8 frames before normalization (50 MiB/batch
+            # instead of materializing three 200 MiB CPU temporaries).
+            image = torch.as_tensor(obs["image"], device=self._config.device)
+            obs["image"] = image.float() / 255.0 - 0.5
         if "discount" in obs:
-            obs["discount"] *= self._config.discount
-            # (batch_size, batch_length) -> (batch_size, batch_length, 1)
-            obs["discount"] = torch.Tensor(obs["discount"]).unsqueeze(-1)
+            obs["discount"] = torch.as_tensor(obs["discount"]).unsqueeze(-1) * self._config.discount
         # 'is_first' is necesarry to initialize hidden state at training
         assert "is_first" in obs
         # 'is_terminal' is necesarry to train cont_head
         assert "is_terminal" in obs
         obs["cont"] = torch.Tensor(1.0 - obs["is_terminal"]).unsqueeze(-1)
-        obs = {k: torch.Tensor(v).to(self._config.device) for k, v in obs.items()}
+        obs = {k: torch.as_tensor(v, device=self._config.device, dtype=torch.float32) for k, v in obs.items()}
         return obs
 
     # def video_pred(self, data):

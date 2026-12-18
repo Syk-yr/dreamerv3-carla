@@ -44,6 +44,7 @@ def tint(color, factor):
 class ObsManager(ObsManagerBase):
     def __init__(self, obs_configs):
         self._width = int(obs_configs['width_in_pixels'])
+        self._actor_boxes = bool(obs_configs.get('actor_boxes', False))
         self._pixels_ev_to_bottom = obs_configs['pixels_ev_to_bottom']
         self._pixels_per_meter = obs_configs['pixels_per_meter']
         self._history_idx = obs_configs['history_idx']
@@ -201,6 +202,25 @@ class ObsManager(ObsManagerBase):
             stops = [(carla.Transform(trans.location, trans.rotation), bb_loc, bb_ext)]
         return stops
 
+    def _dynamic_boxes(self):
+        # get_level_bbs performs one full UE scene query per semantic class.
+        # The v2 tasks use spawned actors, whose boxes are already on the client.
+        actors = self._world.get_actors()
+        def boxes(pattern):
+            result = []
+            for actor in actors.filter(pattern):
+                tf = actor.get_transform()
+                bb = actor.bounding_box
+                center = tf.transform(carla.Location(bb.location))
+                world_box = carla.BoundingBox(carla.Location(center), bb.extent)
+                world_box.rotation = carla.Rotation(
+                    pitch=tf.rotation.pitch + bb.rotation.pitch,
+                    yaw=tf.rotation.yaw + bb.rotation.yaw,
+                    roll=tf.rotation.roll + bb.rotation.roll)
+                result.append(world_box)
+            return result
+        return boxes('vehicle.*'), boxes('walker.pedestrian.*')
+
     def get_observation(self):
         ev_transform = self._parent_actor.vehicle.get_transform()
         ev_loc = ev_transform.location
@@ -217,12 +237,14 @@ class ObsManager(ObsManagerBase):
         def ego_is_within_distance(w):
             c_ev = abs(ev_loc.x - w.location.x) < 1.0 and abs(ev_loc.y - w.location.y) < 1.0
             return c_ev
-        vehicle_bbox_list = []
-        for label in [carla.CityObjectLabel.Car,carla.CityObjectLabel.Bus,carla.CityObjectLabel.Truck,\
-                      carla.CityObjectLabel.Motorcycle,carla.CityObjectLabel.Bicycle]:
-            vehicle_bbox_list += self._world.get_level_bbs(label)
-        # vehicle_bbox_list = self._world.get_level_bbs(carla.CityObjectLabel.Vehicles)
-        walker_bbox_list = self._world.get_level_bbs(carla.CityObjectLabel.Pedestrians)
+        if self._actor_boxes:
+            vehicle_bbox_list, walker_bbox_list = self._dynamic_boxes()
+        else:
+            vehicle_bbox_list = []
+            for label in (carla.CityObjectLabel.Car, carla.CityObjectLabel.Bus, carla.CityObjectLabel.Truck,
+                          carla.CityObjectLabel.Motorcycle, carla.CityObjectLabel.Bicycle):
+                vehicle_bbox_list += self._world.get_level_bbs(label)
+            walker_bbox_list = self._world.get_level_bbs(carla.CityObjectLabel.Pedestrians)
         if self._scale_bbox:
             vehicles = self._get_surrounding_actors(vehicle_bbox_list, is_within_distance, 1.0)
             egos = self._get_surrounding_actors(vehicle_bbox_list, ego_is_within_distance, 1.0)

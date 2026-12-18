@@ -259,12 +259,17 @@ def _parse_route(route_elem: ET.Element, source: str) -> Optional[RouteSpec]:
     except (TypeError, ValueError):
         road_id = None
 
+    scenarios = _parse_scenarios(route_elem)
+    if not scenarios and route_elem.get('hr_plain') == 'true':
+        # Only the HR sampler needs an anchor. The XML has no scenario actors.
+        scenarios = [ScenarioSpec('LaneFollow', 'LaneFollow', points[len(points) // 2])]
+
     return RouteSpec(
         route_id=int(route_elem.attrib.get('id', -1)),
         town=town,
         points=points,
         weathers=_parse_weathers(route_elem),
-        scenarios=_parse_scenarios(route_elem),
+        scenarios=scenarios,
         road_id=road_id,
         source=source,
     )

@@ -21,6 +21,10 @@ class SceneActorSpawnError(RuntimeError):
     pass
 
 
+class EgoVehicleSpawnError(RuntimeError):
+    pass
+
+
 class FakeCarlaMultiAgentEnv:
     """The real parent owns cleanup after failed scene creation."""
 
@@ -78,6 +82,7 @@ def load_reset_class():
     tree = ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[]))
     namespace = {'CarlaMultiAgentEnv': FakeCarlaMultiAgentEnv,
                  'SceneActorSpawnError': SceneActorSpawnError,
+                 'EgoVehicleSpawnError': EgoVehicleSpawnError,
                  'random': random, 'logging': logging,
                  'logger': logging.getLogger('test_scene_spawn_retry')}
     exec(compile(tree, str(ENV_PATH), 'exec'), namespace)
@@ -134,6 +139,21 @@ class RetryTests(unittest.TestCase):
                 self.assertIs(env.reset(), expected)
                 self.assertEqual(env.attempts, [0, 0, 0])
                 self.assertEqual(len(env.cleanups), 5)
+
+    def test_ego_retry_preserves_warmup_and_evaluation_routes(self):
+        rejected = EgoVehicleSpawnError('spawn rejected')
+        env = self.environment([rejected, {'ready': True}])
+        self.assertEqual(env.reset(), {'ready': True})
+        self.assertEqual(env.attempts, [0, 0])
+        env = self.environment([rejected, rejected, {'ready': True}])
+        env._warmup, env._warmup_tasks = True, [0, 6]
+        self.assertEqual(env.reset(), {'ready': True})
+        self.assertEqual(env.attempts, [0, 0, 6])
+        for flag in ('evaluation', 'terminal_eval'):
+            env = self.environment([rejected] * 5, **{flag: True})
+            with self.assertRaises(EgoVehicleSpawnError):
+                env.reset()
+            self.assertEqual(env.attempts, [0] * 5)
 
     def test_unexpected_error_is_not_retried(self):
         failure = RuntimeError('CARLA connection lost')

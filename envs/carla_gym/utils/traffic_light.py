@@ -45,8 +45,13 @@ def _get_traffic_light_waypoints(traffic_light, carla_map):
         # loc_right = wpx.transform.location + 0.4 * wpx.lane_width * vec_right
         # stopline_vertices.append([loc_left, loc_right])
 
-        while not wpx.is_intersection:
-            next_wp = wpx.next(0.5)[0]
+        for _ in range(200):
+            if wpx.is_intersection:
+                break
+            successors = wpx.next(0.5)
+            if not successors:
+                break
+            next_wp = successors[0]
             if next_wp and not next_wp.is_intersection:
                 wpx = next_wp
             else:
@@ -81,6 +86,7 @@ def _get_traffic_light_waypoints(traffic_light, carla_map):
 
 class TrafficLightHandler:
     num_tl = 0
+    stop_xy = np.empty((0, 2))
     list_tl_actor = []
     list_tv_loc = []
     list_stopline_wps = []
@@ -105,6 +111,8 @@ class TrafficLightHandler:
                 tv_loc, stopline_wps, stopline_vtx, junction_paths = _get_traffic_light_waypoints(
                     _actor, TrafficLightHandler.carla_map)
 
+                if not stopline_wps:
+                    continue
                 TrafficLightHandler.list_tl_actor.append(_actor)
                 TrafficLightHandler.list_tv_loc.append(tv_loc)
                 TrafficLightHandler.list_stopline_wps.append(stopline_wps)
@@ -112,6 +120,11 @@ class TrafficLightHandler:
                 TrafficLightHandler.list_junction_paths.append(junction_paths)
 
                 TrafficLightHandler.num_tl += 1
+
+        # Town12/13 have thousands of lights. Stop lines are static for a world.
+        centers = [0.5 * wps[0].transform.location + 0.5 * wps[-1].transform.location
+                   for wps in TrafficLightHandler.list_stopline_wps]
+        TrafficLightHandler.stop_xy = np.asarray([(p.x, p.y) for p in centers]).reshape(-1, 2)
 
     @staticmethod
     def get_light_state(vehicle, offset=0.0, dist_threshold=15.0):
@@ -127,21 +140,17 @@ class TrafficLightHandler:
         light_loc = None
         light_state = None
         light_id = None
-        for i in range(TrafficLightHandler.num_tl):
+        xy = TrafficLightHandler.stop_xy
+        nearby = np.flatnonzero((xy[:, 0] - hit_loc.x)**2 + (xy[:, 1] - hit_loc.y)**2 <= dist_threshold**2)
+        for i in nearby:
             traffic_light = TrafficLightHandler.list_tl_actor[i]
-            tv_loc = 0.5*TrafficLightHandler.list_stopline_wps[i][0].transform.location \
-                + 0.5*TrafficLightHandler.list_stopline_wps[i][-1].transform.location
-
-            distance = np.sqrt((tv_loc.x-hit_loc.x)**2 + (tv_loc.y-hit_loc.y)**2)
-            if distance > dist_threshold:
-                continue
-
             for wp in TrafficLightHandler.list_stopline_wps[i]:
 
                 wp_dir = wp.transform.get_forward_vector()
                 dot_ve_wp = veh_dir.x * wp_dir.x + veh_dir.y * wp_dir.y + veh_dir.z * wp_dir.z
 
-                wp_1 = wp.previous(4.0)[0]
+                previous = wp.previous(4.0)
+                wp_1 = previous[0] if previous else wp
                 same_road = (hit_wp.road_id == wp.road_id) and (hit_wp.lane_id == wp.lane_id)
                 same_road_1 = (hit_wp.road_id == wp_1.road_id) and (hit_wp.lane_id == wp_1.lane_id)
 

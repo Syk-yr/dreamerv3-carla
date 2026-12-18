@@ -2,6 +2,8 @@ from ast import Dict
 import atexit
 import os
 import time as _time
+from functools import partial
+from utils.parallel import Parallel
 
 import gym
 import numpy as np
@@ -44,26 +46,32 @@ def env_configs_from_cfg(cfg):
     return manager.env_configs
 
 
-def _wait_carla_ready(port, timeout=180.0, interval=2.0, no_rendering=False):
+def _wait_carla_ready(port, timeout=180.0, interval=2.0, no_rendering=False, check_running=None):
     """Block until the simulator behind `port` answers RPC.
 
     CarlaServerManager.start() only sleeps a fixed 5s; a cold start can take
     longer, and a server that failed to come up would otherwise surface as a
     60s client timeout deep inside gym.make().
     """
-    client = carla.Client("localhost", int(port))
-    client.set_timeout(5.0)
     deadline = _time.time() + timeout
     waited = 0.0
     while _time.time() < deadline:
+        if check_running is not None:
+            check_running(port)
         try:
+            # A client created before the RPC listener is ready may remain
+            # disconnected even after the next server has finished loading.
+            client = carla.Client("localhost", int(port))
+            client.set_timeout(5.0)
             client.get_server_version()
             if no_rendering:
                 world = client.get_world()
                 settings = world.get_settings()
                 settings.no_rendering_mode = True
+                # Suspend this idle world while the other servers start.
+                settings.synchronous_mode = True
                 world.apply_settings(settings)
-            print(f"[carla] port {port} ready after {waited:.0f}s (no_rendering={no_rendering})", flush=True)
+            print(f"[carla] port {port} RPC ready after {waited:.0f}s (no_rendering={no_rendering})", flush=True)
             return
         except RuntimeError:
             _time.sleep(interval)
@@ -80,10 +88,95 @@ def _no_rendering_from_cfg(cfg, obs_configs):
     return no_rendering
 
 
-def prepare_carla_envs(envs):
+class CarlaTrainingEnv:
+    """Restart only the failed training server. Never retry an uncertain action."""
+
+    def __init__(self, factory, manager, port):
+        self._factory, self._manager, self._port = factory, manager, port
+        self._env = self._worker(factory)
+        self._restarts = 0
+
+    @staticmethod
+    def _worker(factory):
+        # Keep gym.make() and Town12 loading inside the monitored future.
+        return Parallel(factory, "process", methods=("prepare", "reset", "step"))
+
+    def __getattr__(self, name):
+        return getattr(self._env, name)
+
+    def prepare(self, global_step=0):
+        return self._submit("prepare", global_step)
+
+    def reset(self, global_step=0):
+        return self._submit("reset", global_step)
+
+    def step_train(self, action, global_step):
+        """A lost frame returns None so the collector can discard this episode."""
+        return self._submit("step", global_step, action)
+
+    def _wait_scene(self, pending):
+        # Poll the same request. A dead UE4 process cannot answer load_world,
+        # but a live server may legitimately need minutes to load a large map.
+        for _ in range(0, 300, 2):
+            try:
+                return pending(timeout=2)
+            except TimeoutError:
+                self._manager.check_running(self._port)
+        raise TimeoutError(f"CARLA scene on port {self._port} not ready after 300s")
+
+    def _submit(self, method, step, action=None):
+        # Dispatch now, wait only when this slot is needed by the collector.
+        try:
+            if method == "step":
+                pending = self._env.step(action)
+            else:
+                pending = getattr(self._env, method)(global_step=step)
+        except Exception as exc:
+            return self._recover(method, step, exc)
+
+        def wait():
+            try:
+                if method != "step":
+                    return self._wait_scene(pending)
+                # CARLA normally times out in 60s. Also bound a wedged client.
+                result = pending(timeout=90)
+            except Exception as exc:
+                return self._recover(method, step, exc)()
+            if result is None:
+                raise RuntimeError("CARLA step returned no transition")
+            self._restarts = 0
+            return result
+
+        return wait
+
+    def _recover(self, method, step, exc):
+        # Parallel serializes worker errors as traceback strings. Only inspect
+        # the last exception. Never replay a step or hide configuration errors.
+        reason = str(exc).strip().split("\n")[-1] or type(exc).__name__
+        timed_out = "time-out of" in reason and "waiting for the simulator" in reason
+        disconnected = (isinstance(exc, (EOFError, ConnectionError, TimeoutError))
+                        or reason == "Lost connection to worker.")
+        # A replacement may itself die during load_world or the first reset.
+        # Share the budget across calls until the first valid driving frame.
+        if not (timed_out or disconnected) or self._restarts >= 2:
+            raise exc
+        self._restarts += 1
+        print(f"[carla] {method} port={self._port} step={step}: {reason.rstrip('.')}. "
+              f"Restarting this training server ({self._restarts}/2).", flush=True)
+        self._env.close()
+        self._manager.restart(self._port, fallback=self._restarts == 2)
+        factory = partial(self._factory, seed_offset=step + self._restarts - 1)
+        self._env = self._worker(factory)
+        if method == "step":
+            return lambda: None
+        # Guard both dispatch and result collection on the new worker too.
+        return self._submit(method, step)
+
+
+def prepare_carla_envs(envs, global_step=0):
     """Finish each initial scene before allocating the model/checkpoint on GPU."""
     for env in envs:
-        ready = env.prepare()
+        ready = env.prepare(global_step=global_step) if global_step else env.prepare()
         if callable(ready):  # Parallel future; Damy returns the result directly.
             ready = ready()
         print(f'[carla] scene ready: {ready}', flush=True)
@@ -100,7 +193,7 @@ def start_carla_servers(cfg):
     }
     no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
-    extra_args = cfg.get("carla_extra_args", "-RenderOffScreen")
+    extra_args = cfg.get("carla_extra_args", "-RenderOffScreen -nosound -unattended")
     if not os.environ.get("DISPLAY"):
         print("[carla] no DISPLAY -> starting simulators with -RenderOffScreen", flush=True)
     manager = server_utils.CarlaServerManager(
@@ -108,12 +201,14 @@ def start_carla_servers(cfg):
         port=cfg.port,
         configs=cfg.train_envs,
         extra_args=extra_args,
+        run_user=cfg.get('carla_run_user'),
         quality=cfg.get('carla_quality', 'Low'),
     )
     atexit.register(manager.stop)
     # Disable rendering on each default world before starting the next server.
     def on_ready(env_cfg):
-        _wait_carla_ready(int(env_cfg['port']), no_rendering=no_rendering)
+        _wait_carla_ready(int(env_cfg['port']), no_rendering=no_rendering,
+                          check_running=manager.check_running)
     manager.start(on_ready=on_ready)
     _owned_server_managers.append(manager)
     return manager
@@ -153,16 +248,17 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
     }
     wrapper_entry_point = cfg_agent["env_wrapper"]["entry_point"]
     wrapper_kwargs = dict(cfg_agent["env_wrapper"]["kwargs"] or {})
-    seed = int(cfg.seed)
     env_id = str(env_cfg["env_id"])
     port = int(env_cfg["port"])
-    seed = int(cfg.seed) + (port - int(cfg.port)) // 5
+    seed = int(cfg.seed) + (port - int(cfg.get('port', port))) // 5
     if wrapper_entry_point == "envs.gym_carla_rlbirdview:RlBirdviewWrapper":
         wrapper_kwargs.setdefault("task_seed", seed)
     env_kwargs = dict(env_cfg["env_configs"])
+    if env_kwargs.pop('actor_boxes', False):
+        obs_configs[cfg.ev_id]['birdview']['actor_boxes'] = True
     no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
 
-    def thunk():
+    def thunk(seed_offset=0):
         env_wrapper = config_utils.load_entry_point(wrapper_entry_point)
         env = gym.make(
             env_id,
@@ -171,11 +267,14 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
             terminal_configs=terminal_configs,
             host="localhost",
             port=port,
-            seed=seed,
+            seed=seed + seed_offset,
             no_rendering=no_rendering,
             **env_kwargs,
         )
-        env = env_wrapper(env, id_suffix=f"sim{port}", **wrapper_kwargs)
+        kwargs = dict(wrapper_kwargs)
+        if seed_offset and kwargs.get('task_seed') is not None:
+            kwargs['task_seed'] += seed_offset
+        env = env_wrapper(env, id_suffix=f"sim{port}", **kwargs)
         env.eval_mode = bool(evaluation)
         return env
 
@@ -193,7 +292,8 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
     # start carla servers
     server_manager = server_utils.CarlaServerManager(
         cfg.carla_sh_path, port=cfg.port, configs=cfg.train_envs,
-        quality=cfg.get('carla_quality', 'Low'), extra_args='-RenderOffScreen')
+        quality=cfg.get('carla_quality', 'Low'), run_user=cfg.get('carla_run_user'),
+        extra_args=cfg.get('carla_extra_args', '-RenderOffScreen -nosound -unattended'))
     obs_configs = {cfg.ev_id: OmegaConf.to_container(cfg_agent.obs_configs)}
     no_rendering = _no_rendering_from_cfg(cfg, obs_configs)
     if bev_noise_config is not None:
@@ -210,11 +310,12 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
 
     config_utils.check_h5_maps(cfg.train_envs, obs_configs, cfg.carla_sh_path)
     atexit.register(server_manager.stop)
-    server_manager.start(on_ready=lambda config: _wait_carla_ready(int(config['port']), no_rendering=no_rendering))
+    server_manager.start(on_ready=lambda config: _wait_carla_ready(
+        int(config['port']), no_rendering=no_rendering, check_running=server_manager.check_running))
 
     def env_maker(config):
         port = int(config['port'])
-        seed = int(cfg.seed) + (port - int(cfg.port)) // 5
+        seed = int(cfg.seed) + (port - int(cfg.get('port', port))) // 5
         env = gym.make(config['env_id'], obs_configs=obs_configs, reward_configs=reward_configs,
                        terminal_configs=terminal_configs, host='localhost', port=port,
                        seed=seed, no_rendering=no_rendering, **config['env_configs'])
@@ -351,13 +452,13 @@ class RlBirdviewWrapper(gym.Wrapper):
         self.eval_mode = False
         
 
-    def prepare(self):
+    def prepare(self, global_step=0):
         """Warm route, actors and the initial BEV once; retain its reset result."""
         if self._prepared_reset is None:
-            self._prepared_reset = self.reset()
+            self._prepared_reset = self.reset(global_step=global_step)
         return {'sim': self._id_suffix, 'town': self.env.unwrapped.carla_map}
 
-    def reset(self):
+    def reset(self, global_step=0):
         if self._prepared_reset is not None:
             obs, self._prepared_reset = self._prepared_reset, None
             return obs
@@ -366,7 +467,18 @@ class RlBirdviewWrapper(gym.Wrapper):
             obs = self._sensor_observation(self.env.reset())
             return obs
         self._drift_latest = None
-        self.env.set_task_idx(self._fixed_task_index if self._fixed_task_index is not None else self._task_rng.choice(self.env.num_tasks))
+        base_env = self.env.unwrapped
+        task_idx = self._fixed_task_index
+        if task_idx is None and base_env.name == 'Bench2DriveEnv':
+            extra = base_env.bench2drive_config.extra
+            if self.eval_mode and extra.get('sequential', False):
+                task_idx = self._episode_count % base_env.num_tasks
+            else:
+                warmup = not self.eval_mode and global_step < extra.get('warmup_steps', 0)
+                task_idx = base_env.sample_task(self._task_rng, warmup)
+        if task_idx is None:
+            task_idx = self._task_rng.choice(self.env.num_tasks)
+        self.env.set_task_idx(task_idx)
         self.last_steer = 0
         if self.eval_mode:
             base_env = self.env.unwrapped
@@ -619,6 +731,8 @@ class RlBirdviewWrapper(gym.Wrapper):
         obs = self.update_obs(obs, is_first=False, done = done, info = info,reward=reward)
         info["discount"] = np.float32(not obs["is_terminal"])
         info["sim_time"] = self.env.unwrapped.timestamp["relative_simulation_time"]
+        if done and self.env.unwrapped.name == 'Bench2DriveEnv':
+            info.update(self.env.unwrapped.episode_summary())
         obs = self.add_interaction_metrics(obs, ttc_hint=self.ttc_from_info(info))
 
         if self._diagnostic is not None:

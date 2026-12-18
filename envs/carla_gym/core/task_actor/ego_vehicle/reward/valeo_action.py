@@ -1,4 +1,4 @@
-﻿"""Urban-driving reward for CARLA: safety / efficiency / comfort.
+"""Urban-driving reward for CARLA: safety / efficiency / comfort.
 
 This file replaces the carla-roach derived `valeo_action.py` that was in use.
 The old version summed a few heterogeneous terms and divided everything by 10,
@@ -94,6 +94,7 @@ DEFAULT_WEIGHTS = {
     "accel_max": 3.0,       # m/s^2, acceleration that saturates the comfort term
     "jerk_max": 15.0,       # m/s^3
     "lat_acc_max": 2.0,     # m/s^2
+    "pedestrian_buffer": 1.5,  # additional gap ahead of the front bumper, m
     "lead_horizon": 25.0,   # centre distance: includes both vehicle half-lengths
 }
 
@@ -112,6 +113,8 @@ class ValeoAction(object):
             )
         self._w = dict(DEFAULT_WEIGHTS)
         self._w.update(weights)
+        if self._w['v_max'] <= 0 or self._w['a_brake'] <= 0:
+            raise ValueError('v_max and a_brake must be positive')
 
         # 25 m detection range: the TTC term needs ~2 s of headway at city speed.
         self.om_vehicle = OmVehicle(
@@ -136,6 +139,17 @@ class ValeoAction(object):
         self._has_last_action = False
 
     # ------------------------------------------------------------- utilities
+    def _lead(self, obs_vehicle):
+        # A parallel vehicle in another lane can fall inside the 30 degree
+        # cone. Keep only boxes overlapping the ego vehicle's travel corridor.
+        obs = dict(obs_vehicle)
+        extent = self._ego_vehicle.vehicle.bounding_box.extent
+        corridor = float(extent.y) + obs['extent'][:, 1] + 0.25
+        obs['binary_mask'] = np.asarray(obs['binary_mask'], bool) & (
+            np.abs(obs['location'][:, 1]) <= corridor)
+        return lbc_hazard_vehicle(obs, proximity_threshold=self._w["lead_horizon"],
+                                  up_angle_th=30, if_return_obs=True)
+
     def _safe_speed(self, obs_vehicle, ev_transform, ev_speed, light_state, light_loc):
         """min(v_limit, v_curve, v_lead, v_red, v_stop): an IDM/RSS-like profile."""
         w = self._w
@@ -166,12 +180,7 @@ class ValeoAction(object):
         v_des = min(v_des, details["v_curve"])
 
         # --- lead vehicle: keep a time headway, not just a distance --------
-        hazard = lbc_hazard_vehicle(
-            obs_vehicle,
-            proximity_threshold=w["lead_horizon"],
-            up_angle_th=30,
-            if_return_obs=True,
-        )
+        hazard = self._lead(obs_vehicle)
         if hazard is not None:
             ego_extent = float(self._ego_vehicle.vehicle.bounding_box.extent.x)
             sv_extent = float(hazard["extent"][0])
@@ -185,10 +194,20 @@ class ValeoAction(object):
                 details["v_lead"] = 0.0
         v_des = min(v_des, details["v_lead"])
 
+        # Match the stop/stuck check for a pedestrian crossing the ego lane.
+        details["v_pedestrian"] = w["v_max"]
+        pedestrian = self._ego_vehicle.info_criteria.get("pedestrian_hazard")
+        if pedestrian is not None and pedestrian[0] > 0:
+            gap = (float(pedestrian[0]) - self._ego_vehicle.vehicle.bounding_box.extent.x
+                   - w["pedestrian_buffer"])
+            details["v_pedestrian"] = min(w["v_max"], np.sqrt(2 * w["a_brake"] * max(gap, 0.)))
+            v_des = min(v_des, details["v_pedestrian"])
+
         # --- traffic light ------------------------------------------------
         if light_state in (carla.TrafficLightState.Red, carla.TrafficLightState.Yellow):
             if light_loc is not None:
-                dist = float(np.linalg.norm(light_loc[0:2]))
+                # Stop the front bumper before the line, not the rear axle.
+                dist = float(light_loc[0]) - self._ego_vehicle.vehicle.bounding_box.extent.x
                 v_light = np.sqrt(2.0 * w["a_brake"] * max(0.0, dist - 1.0))
                 details["v_light"] = float(np.clip(v_light, 0.0, w["v_max"]))
                 if dist < 2.0:
@@ -279,12 +298,7 @@ class ValeoAction(object):
         r_headway = 0.0
         ttc = float("inf")
         thw = float("inf")
-        hazard = lbc_hazard_vehicle(
-            obs_vehicle,
-            proximity_threshold=w["lead_horizon"],
-            up_angle_th=30,
-            if_return_obs=True,
-        )
+        hazard = self._lead(obs_vehicle)
         if hazard is not None:
             ego_extent = float(self._ego_vehicle.vehicle.bounding_box.extent.x)
             sv_extent = float(hazard["extent"][0])
@@ -390,6 +404,7 @@ class ValeoAction(object):
             "v_lead": v_details["v_lead"],
             "v_light": v_details["v_light"],
             "v_stop": v_details["v_stop"],
+            "v_pedestrian": v_details["v_pedestrian"],
             "ttc": min(ttc, 99.0),
             "thw": min(thw, 99.0),
             "lat_acc": lat_acc,

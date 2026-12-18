@@ -1,0 +1,19 @@
+# @package train_envs
+- env_id: Bench2Drive-v0
+  env_configs:
+    carla_map: Town13
+    route_file: envs/carla_gym/envs/v2_routes/eval.xml
+    full_route: true
+    max_tasks: 0
+    sequential: true
+    actor_boxes: true
+    tile_stream_distance: 450.0
+    scene_distance_cap: 48.0
+    actor_activation_distance: 24.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: eval
+    weather_follow_route: true
+    num_zombie_vehicles: [8, 16]
+    num_zombie_walkers: [0, 0]
+  gpu: [0]

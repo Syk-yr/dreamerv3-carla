@@ -146,6 +146,8 @@ SCENARIO_FAMILIES: Dict[str, str] = {
     'OppositeVehicleRunningRedLight': 'oncoming',
     'InvadingTurn': 'oncoming',
     # route-only scenes
+    'LaneFollow': 'none',
+    'VanillaTurn': 'none',
     'T_Junction': 'none',
     'PriorityAtJunction': 'none',
     'VanillaNonSignalizedTurn': 'none',

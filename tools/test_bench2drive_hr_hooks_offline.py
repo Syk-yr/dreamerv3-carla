@@ -116,7 +116,7 @@ class OfflineHooks(unittest.TestCase):
         handler._world.try_spawn_actor.return_value = actor
         handler._world.get_blueprint_library.return_value.filter.return_value = [blueprint]
         handler._map = Mock()
-        handler._map.get_waypoint.return_value.transform.location.z = 5
+        handler._map.get_waypoint.return_value.transform.location = Location(1, 0, 5)
         transforms = [Transform(Location(x=i, z=1), Rotation(yaw=10)) for i in range(4)]
         config = {'actors': {'hero': {'model': 'vehicle.*'}}, 'routes': {'hero': transforms},
                   'endless': {'hero': False}}
@@ -137,12 +137,25 @@ class OfflineHooks(unittest.TestCase):
     def test_failed_spawn_is_reported(self):
         handler = ego_mod.EgoVehicleHandler.__new__(ego_mod.EgoVehicleHandler)
         handler._world, handler._map, handler._spawn_transforms = Mock(), Mock(), []
-        handler._map.get_waypoint.return_value.transform.location.z = 0
+        handler._map.get_waypoint.return_value.transform.location = Location()
         handler._world.get_blueprint_library.return_value.filter.return_value = [Mock()]
         handler._world.try_spawn_actor.return_value = None
         cfg = {'actors': {'hero': {'model': 'vehicle.*'}},
                'routes': {'hero': [Transform(), Transform()]}}
-        with self.assertRaisesRegex(RuntimeError, 'Failed to spawn ego hero'):
+        with self.assertRaisesRegex(ego_mod.EgoVehicleSpawnError, 'Failed to spawn ego hero'):
+            handler.reset(cfg, spawn_index=0, align_spawn_to_road=True)
+        handler._world.tick.assert_not_called()
+        # A transport error after CARLA accepts the spawn must not leak a hero
+        # that the handler has not yet registered for cleanup.
+        actor = Mock()
+        handler._world.try_spawn_actor.return_value = actor
+        handler._world.tick.side_effect = RuntimeError('tick failed')
+        with self.assertRaisesRegex(RuntimeError, 'tick failed'):
+            handler.reset(cfg, spawn_index=0, align_spawn_to_road=True)
+        actor.destroy.assert_called_once_with()
+        handler._world.tick.side_effect = None
+        handler._map.get_waypoint.return_value.transform.location = Location(7, 0, 0)
+        with self.assertRaisesRegex(RuntimeError, 'from the nearest driving lane'):
             handler.reset(cfg, spawn_index=0, align_spawn_to_road=True)
 
 

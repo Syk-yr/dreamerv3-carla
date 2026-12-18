@@ -128,8 +128,15 @@ class CarlaMultiAgentEnv(gym.Env):
                 zombie_count = [zombie_count[0], zombie_count[1] + 1]
             self._zv_handler.reset(zombie_count, ev_spawn_locations)
             self._om_handler.reset(self._ev_handler.ego_vehicles)
-        except Exception:
-            self.clean()
+        except Exception as setup_error:
+            try:
+                self.clean()
+            except RuntimeError as cleanup_error:
+                # An unresponsive world needs a fresh server, not another
+                # spawn attempt. Preserve the failed route and both errors.
+                logger.error('Reset failed on port %s, route %s: %s; cleanup: %s',
+                             self._port, self._task.get('route_id'), setup_error, cleanup_error)
+                raise cleanup_error from setup_error
             raise
 
         self._world.tick()
@@ -301,8 +308,8 @@ class CarlaMultiAgentEnv(gym.Env):
         client = None
         while client is None:
             try:
-                client = carla.Client(host, port)
-                client.set_timeout(60.0)
+                client = carla.Client(host, port, 4)
+                client.set_timeout(150.0)
             except RuntimeError as re:
                 if "timeout" not in str(re) and "time-out" not in str(re):
                     print("Could not connect to Carla server because:", re)
@@ -316,10 +323,13 @@ class CarlaMultiAgentEnv(gym.Env):
             settings = current_world.get_settings()
             settings.synchronous_mode = False
             settings.no_rendering_mode = True
+            if getattr(getattr(self, '_cfg', None), 'extra', {}).get('tile_stream_distance'):
+                settings.spectator_as_ego = False
             current_world.apply_settings(settings)
             self._world = client.load_world(carla_map, reset_settings=False)
         else:
             self._world = client.load_world(carla_map)
+        client.set_timeout(60.0)
         self._tm = client.get_trafficmanager(port+6000)
 
         self.set_sync_mode(True)
@@ -347,6 +357,11 @@ class CarlaMultiAgentEnv(gym.Env):
             settings.substepping = True
             settings.max_substep_delta_time = 0.01
             settings.max_substeps = 10
+        # CARLA resets the streaming radius to 2 km when loading a large town.
+        stream = getattr(getattr(self, '_cfg', None), 'extra', {}).get('tile_stream_distance')
+        if stream is not None:
+            settings.tile_stream_distance = settings.actor_active_distance = float(stream)
+            settings.spectator_as_ego = False
         settings.deterministic_ragdolls = True
         self._world.apply_settings(settings)
         self._tm.set_synchronous_mode(sync)

@@ -15,6 +15,10 @@ PENALTY_OUTSIDE_LANE = 0.60
 PENALTY_WRONG_LANE = 0.65
 
 
+class EgoVehicleSpawnError(RuntimeError):
+    """CARLA rejected an ego spawn at an otherwise valid route position."""
+
+
 class EgoVehicleHandler(object):
     def __init__(self, client, reward_configs, terminal_configs):
         self.ego_vehicles = {}
@@ -84,17 +88,20 @@ class EgoVehicleHandler(object):
 
             carla_vehicle = self._world.try_spawn_actor(blueprint, spawn_transform)
             if carla_vehicle is None:
-                raise RuntimeError('Failed to spawn ego {} at {}'.format(ev_id, spawn_transform))
-            self._world.tick()
-
-            if endless_config is None:
-                endless = False
-            else:
-                endless = endless_config[ev_id]
-            target_transforms = route_config[ev_id][(idx+1):]
-            self.ego_vehicles[ev_id] = TaskVehicle(
-                carla_vehicle, target_transforms, self._spawn_transforms, endless,
-                route_plan=None if route_plan is None else route_plan[idx:])
+                raise EgoVehicleSpawnError('Failed to spawn ego {} at {}'.format(ev_id, spawn_transform))
+            # Until registration succeeds, clean() cannot see this actor.
+            try:
+                self._world.tick()
+                self.ego_vehicles[ev_id] = TaskVehicle(
+                    carla_vehicle, route_config[ev_id][idx+1:], self._spawn_transforms,
+                    False if endless_config is None else endless_config[ev_id],
+                    route_plan=None if route_plan is None else route_plan[idx:])
+            except Exception:
+                try:
+                    carla_vehicle.destroy()
+                except RuntimeError:
+                    pass  # The simulator may already be unreachable.
+                raise
 
             self.reward_handlers[ev_id] = self._build_instance(
                 self._reward_configs[ev_id], self.ego_vehicles[ev_id])

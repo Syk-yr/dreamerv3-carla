@@ -1,5 +1,7 @@
 
 import os
+import json
+from pathlib import Path
 import random
 import numpy as np
 import torch
@@ -34,6 +36,8 @@ def simulate(
     steps=0,
     episodes=0,
     state=None,
+    reset_pool=None,
+    prefill=False,
 ):
     # initialize or unpack simulation state
     if state is None:
@@ -45,11 +49,23 @@ def simulate(
         reward = [0] * len(envs)
     else:
         step, episode, done, length, obs, agent_state, reward = state
+    episode_ids = [None if finished else env.id for env, finished in zip(envs, done)]
     while (steps and step < steps) or (episodes and episode < episodes):
         # reset envs if necessary
         if done.any():
             indices = [index for index, d in enumerate(done) if d]
-            results = [envs[i].reset() for i in indices]
+            results = []
+            for i in indices:
+                if reset_pool is not None:
+                    future = envs[i].reset(global_step=logger.step)
+                    if reset_pool and obs[i] is not None:
+                        # Replace only a finished slot. The freshly submitted
+                        # reset runs concurrently with the next rollout.
+                        reset_pool.append((envs[i], future))
+                        envs[i], future = reset_pool.popleft()
+                    results.append(future)
+                else:
+                    results.append(envs[i].reset())
             results = [r() for r in results]
             for index, result in zip(indices, results):
                 t = result.copy()
@@ -58,7 +74,11 @@ def simulate(
                 t["reward"] = 0.0
                 t["discount"] = 1.0
                 # initial state should be added to cache
-                add_to_cache(cache, envs[index].id, t)
+                episode_ids[index] = envs[index].id
+                if reset_pool is not None:
+                    t["sim_time"] = 0.
+                    t["is_demo"] = False
+                add_to_cache(cache, episode_ids[index], t)
                 # replace obs with done by initial state
                 obs[index] = result
         # step agents
@@ -73,18 +93,32 @@ def simulate(
             action = np.array(action)
         assert len(action) == len(envs)
         # step envs
-        results = [e.step(a) for e, a in zip(envs, action)]
-        results = [r() for r in results]
-        obs, reward, done = zip(*[p[:3] for p in results])
-        obs = list(obs)
-        reward = list(reward)
-        done = np.stack(done)
-        episode += int(done.sum())
+        # Inspect the class to avoid an RPC via Parallel.__getattr__.
+        pending = [
+            e.step_train(a, logger.step) if not is_eval and hasattr(type(e), "step_train")
+            else e.step(a) for e, a in zip(envs, action)
+        ]
+        results = [call() for call in pending]
+        if not is_eval and getattr(agent, "temporal_exploration", None) is not None:
+            agent.temporal_exploration.observe(p[3] if p is not None else {} for p in results)
+        # A lost action still counts as an attempt. Reset the affected slot
+        # without inventing a reward, terminal label or completed episode.
+        obs = [p[0] if p is not None else None for p in results]
+        reward = [p[1] if p is not None else None for p in results]
+        completed = np.array([p is not None and p[2] for p in results], dtype=bool)
+        done = completed.copy()
+        episode += int(completed.sum())
         length += 1
         step += len(envs)
         length *= 1 - done
         # add to cache
-        for a, result, env in zip(action, results, envs):
+        for i, (a, result, episode_id) in enumerate(zip(action, results, episode_ids)):
+            if result is None:
+                cache.pop(episode_id)
+                done[i] = True
+                length[i] = 0
+                print(f"[collector] Discarded interrupted episode {episode_id}", flush=True)
+                continue
             o, r, d, info = result
             o = {k: convert(v) for k, v in o.items()}
             transition = o.copy()
@@ -95,36 +129,60 @@ def simulate(
             transition["reward"] = r
             transition["discount"] = info.get("discount", np.array(1 - float(d)))
             transition["success"] = info.get("success", 0.0)
-            add_to_cache(cache, env.id, transition)
+            if reset_pool is not None:
+                transition["sim_time"] = info["sim_time"]
+                transition["is_demo"] = prefill
+            add_to_cache(cache, episode_id, transition)
             if is_eval and d:
-                cache[env.id]['done_info'] = info
+                cache[episode_id]['done_info'] = info
 
-        if done.any():
-            indices = [index for index, d in enumerate(done) if d]
+        if prefill:
+            logger.step += len(envs)
+        if completed.any():
+            indices = np.flatnonzero(completed)
             # logging for done episode
             for i in indices:
-                save_episodes(directory, {envs[i].id: cache[envs[i].id]})
-                length = len(cache[envs[i].id]["reward"]) - 1
-                score = float(np.array(cache[envs[i].id]["reward"]).sum())
-                success = float(np.array(cache[envs[i].id]["success"][-1]))
+                ep_id = episode_ids[i]
+                finished = cache[ep_id]
+                save_episodes(directory, {ep_id: finished})
+                ep_length = len(finished["reward"]) - 1
+                score = float(np.sum(finished["reward"]))
+                success = float(finished["success"][-1])
+                info = results[i][3]
+                if "b2d_route_id" in info:
+                    end = info["terminal_debug"]["end_info"]
+                    events = info["episode_event"]
+                    demo = int(np.sum(finished.get("is_demo", 0)))
+                    record = dict(step=int(logger.step), episode_id=ep_id, length=ep_length,
+                                  controller="pid" if demo == ep_length else "mixed" if demo else "hr",
+                                  route=info["b2d_route_id"], scenario=info["b2d_scenario_type"],
+                                  actors=info["b2d_scene_actors"], length_m=info["b2d_route_length_m"],
+                                  rc=float(end["route_completion_ratio"]), outcome=end["outcome"],
+                                  reward=score, sim_time=float(info["sim_time"]),
+                                  collisions=int(np.sum(finished['collision'])),
+                                  red=len(events["red_light"]), stop=len(events["stop_infraction"]),
+                                  outside=len(events["outside_lane"]), wrong_lane=len(events["wrong_lane"]))
+                    with (Path(directory).parent / ("eval_episodes.jsonl" if is_eval else "episodes.jsonl")).open("a") as f:
+                        f.write(json.dumps(record, allow_nan=False) + "\n")
+                    logger.scalar("route_completion", record["rc"])
                 if logger.full_log:
-                    if "image" in cache[envs[i].id]:
-                        video = cache[envs[i].id]["image"]
+                    if "image" in finished:
+                        video = finished["image"]
                 # record logs given from environments
-                    for key in list(cache[envs[i].id].keys()):
+                    for key in list(finished.keys()):
                         if "log_" in key:
                             logger.scalar(
-                                key, float(np.array(cache[envs[i].id][key]).sum())
+                                key, float(np.array(finished[key]).sum())
                             )
                             # log items won't be used later
-                            cache[envs[i].id].pop(key)
+                            finished.pop(key)
 
                 if not is_eval:
                     step_in_dataset = erase_over_episodes(cache, limit)
                     logger.scalar(f"train_return", score)
                     logger.scalar(f"train_success", success)
                     logger.scalar(f"dataset_size", step_in_dataset)
-                    logger.scalar(f"train_length", length)
+                    logger.scalar(f"train_length", ep_length)
                     logger.scalar(f"train_episodes", len(cache))
                     logger.write(step=logger.step)
                 else:
@@ -135,11 +193,11 @@ def simulate(
                         eval_done = False
                     # start counting scores for evaluation
                     eval_scores.append(score)
-                    eval_lengths.append(length)
+                    eval_lengths.append(ep_length)
                     eval_successes.append(success)
 
                     score = sum(eval_scores) / len(eval_scores)
-                    length = sum(eval_lengths) / len(eval_lengths)
+                    avg_length = sum(eval_lengths) / len(eval_lengths)
                     success = sum(eval_successes) / len(eval_successes)
                     if "video" in locals():
                         logger.video(f"eval_policy", np.array(video)[None])
@@ -147,7 +205,7 @@ def simulate(
                     if len(eval_scores) >= episodes and not eval_done:
                         logger.scalar(f"eval_return", score)
                         logger.scalar(f"eval_success", success)
-                        logger.scalar(f"eval_length", length)
+                        logger.scalar(f"eval_length", avg_length)
                         logger.scalar(f"eval_episodes", len(eval_scores))
                         logger.write(step=logger.step)
                         eval_done = True

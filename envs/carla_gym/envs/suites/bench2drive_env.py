@@ -26,6 +26,7 @@ from envs.carla_gym.envs.bench2drive.scene_actors import SceneActorManager, Scen
 from envs.carla_gym.envs.bench2drive.scene_builder import ActorSpec, SceneBuilder
 from envs.carla_gym.envs.bench2drive.weather import WeatherTimeline, resolve_weather
 from envs.carla_gym.carla_multi_agent_env import CarlaMultiAgentEnv
+from envs.carla_gym.core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleSpawnError
 
 
 class Bench2DriveEnv(CarlaMultiAgentEnv):
@@ -53,6 +54,9 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
         }
         task_metas = build_task_metas(routes, self._cfg, town=carla_map)
 
+        self._warmup_tasks = [idx for idx, meta in enumerate(task_metas)
+                              if meta['scenario_type'] in ('LaneFollow', 'VanillaTurn')]
+        self._warmup = False
         self._rng = random.Random(int(seed))
         self._path_builder: Optional[RoutePathBuilder] = None
         self._scene_builder: Optional[SceneBuilder] = None
@@ -90,6 +94,12 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
             task_metas,
         )
 
+    def sample_task(self, rng, warmup=False):
+        self._warmup = bool(warmup)
+        if self._warmup and not self._warmup_tasks:
+            raise ValueError('Warm-up requires LaneFollow or VanillaTurn routes')
+        return int(rng.choice(self._warmup_tasks if warmup else self.num_tasks))
+
     def reset(self):
         """Retry complete scenes on recoverable spawn failures, never partial scenes."""
         original_shuffle = self._shuffle_task
@@ -102,7 +112,7 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
             for attempt in range(5):
                 try:
                     return super().reset()
-                except SceneActorSpawnError as exc:
+                except (EgoVehicleSpawnError, SceneActorSpawnError) as exc:
                     attempted_tasks.add(self._task_idx)
                     print('[bench2drive] spawn failure port={} town={} route={} scenario={} '
                           'attempt={}/5: {}'.format(
@@ -112,10 +122,11 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
                         raise
                     # The parent reset cleaned all actors before re-raising.
                     self._shuffle_task = False
-                    # One retry of the same scene allows a different vehicle blueprint.
+                    # Give the original start one more try after a clean simulation tick.
                     # Evaluation must never silently substitute a different task.
                     if attempt > 0 and not evaluation:
-                        remaining = [i for i in range(self.num_tasks) if i not in attempted_tasks]
+                        eligible = self._warmup_tasks if getattr(self, '_warmup', False) else range(self.num_tasks)
+                        remaining = [i for i in eligible if i not in attempted_tasks]
                         if remaining:
                             self.set_task_idx(self._rng.choice(remaining))
         finally:
@@ -125,6 +136,8 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
     def _prepare_episode(self) -> None:
         """Build the ego route / weather / scene actors for the selected task."""
         meta = self._task
+        if self._warmup:
+            meta['num_zombie_vehicles'] = self._cfg.extra.get('warmup_vehicles', [0, 0])
         key = (str(meta['route_file']), int(meta['route_id']))
         route = self._routes.get(key)
         if route is None:

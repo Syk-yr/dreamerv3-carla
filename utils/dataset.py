@@ -45,13 +45,17 @@ def erase_over_episodes(cache, dataset_size):
         ):
             step_in_dataset += len(ep["reward"]) - 1
         else:
-            del cache[key]
+            # Never discard an in-flight episode on another CARLA worker.
+            if bool(ep.get("is_last", [True])[-1]):
+                del cache[key]
     return step_in_dataset
 
 def sample_episodes(episodes, length, seed=0, risk_event_fraction=0.0,
-                    risk_event_threshold=0.4):
+                    risk_event_threshold=0.4, terminal_fraction=0.0):
     if not 0 <= risk_event_fraction <= 1 or not 0 < risk_event_threshold <= 1:
         raise ValueError("Invalid risk replay mixture or score threshold.")
+    if not 0 <= terminal_fraction <= 1 - risk_event_fraction:
+        raise ValueError("Terminal and risk replay fractions must sum to at most one.")
     np_random = np.random.RandomState(seed)
     while True:
         size = 0
@@ -64,7 +68,11 @@ def sample_episodes(episodes, length, seed=0, risk_event_fraction=0.0,
         p = np.array([len(ep["reward"]) for ep in ready], dtype=np.float64)
         p = p / np.sum(p)
         event_windows = []
-        if risk_event_fraction and np_random.rand() < risk_event_fraction:
+        draw = np_random.rand() if risk_event_fraction or terminal_fraction else 1.
+        # Uniformly pick an episode end for the termination branch. Sampling
+        # uniformly by frame would overweight long waits at lights.
+        terminal_window = draw < terminal_fraction
+        if terminal_fraction <= draw < terminal_fraction + risk_event_fraction:
             for ep in ready:
                 annotate_episode(ep)
                 if "risk" in ep:
@@ -73,7 +81,10 @@ def sample_episodes(episodes, length, seed=0, risk_event_fraction=0.0,
                     if event.size:
                         event_windows.append((ep, event))
         while size < length:
-            if not ret and event_windows:
+            if not ret and terminal_window:
+                episode = ready[np_random.randint(len(ready))]
+                start = max(0, len(episode["reward"]) - length)
+            elif not ret and event_windows:
                 counts = np.array([len(events) for _, events in event_windows], dtype=float)
                 episode, events = event_windows[np_random.choice(len(event_windows), p=counts/counts.sum())]
                 anchor = int(np_random.choice(events))
@@ -159,13 +170,18 @@ def save_episodes(directory, episodes):
         # one pass over the finished episode: the only place where the whole
         # future is known, so this is where `risk_dist` is built
         annotate_episode(episode)
+        for key, values in episode.items():
+            if isinstance(values, list):
+                episode[key] = np.asarray(values)
         length = len(episode["reward"])
         filename = directory / f"{filename}-{length}.npz"
         with io.BytesIO() as f1:
             np.savez_compressed(f1, **episode)
             f1.seek(0)
-            with filename.open("wb") as f2:
-                f2.write(f1.read())
+            partial = filename.with_suffix(".partial")
+            with partial.open("wb") as f2:
+                f2.write(f1.getbuffer())
+            partial.replace(filename)
     return True
 
 
@@ -187,6 +203,7 @@ def make_dataset(episodes, config):
         episodes, config.batch_length, seed=config.seed,
         risk_event_fraction=getattr(config, "risk_event_fraction", 0.0),
         risk_event_threshold=getattr(config, "risk_event_threshold", 0.4),
+        terminal_fraction=getattr(config, "terminal_fraction", 0.0),
     )
     dataset = from_generator(generator, config.batch_size)
     return dataset

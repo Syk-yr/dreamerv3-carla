@@ -1,0 +1,48 @@
+# ==============================================================================
+# PyTorch (已预装，保持注释避免 pip 覆盖 CUDA 版本；如需复现可取消注释并配合 --index-url)
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.5.1+cu124
+torchvision==0.20.1+cu124
+# ==============================================================================
+
+numpy>=1.26.4,<2.0.0
+scipy>=1.11.0,<1.15.0
+scikit-learn>=1.3.0
+setuptools<70.0.0          # leaderboard 依赖 pkg_resources，高版本 setuptools 已移除
+
+# --- World4Scorer (DrivoRModel / DINOv2-LoRA / Config) ---
+timm==1.0.15
+safetensors>=0.4.3
+einops>=0.7.0
+omegaconf>=2.3.0
+hydra-core==1.3.2
+pytorch-lightning==2.4.0   # navsim/agents/drivoR/utils/pylogger.py 直接导入 rank_zero_only
+huggingface-hub>=0.23.0
+Pillow>=10.0.0
+opencv-python==4.11.0.86
+tqdm>=4.66.0
+
+# --- DiscoRL (Disco103 Meta-Network) ---
+dm-env>=1.6
+ml-collections>=1.0.0
+
+# --- CARLA 0.9.15 / Bench2Drive Leaderboard & ScenarioRunner ---
+py-trees==0.8.3            # 必须严格锁定 0.8.3，py-trees 2.x API 不兼容
+networkx==2.8.8            # 替代原 2.2（2.2 在 Python 3.10 下报 collections.Mapping 错误）
+Shapely>=2.0.0,<2.1.0      # 替代原 1.7.1（1.7.1 在 Python 3.10 下无法编译）
+xmlschema>=2.0.0           # 替代原 1.0.18
+dictor>=0.1.12
+requests>=2.31.0
+pygame>=2.5.0
+tabulate>=0.9.0
+pexpect>=4.9.0
+transforms3d>=0.4.1
+ephem>=4.1.5
+six>=1.16.0
+simple-watchdog-timer>=0.1.1
+simplejson>=3.19.0
+psutil>=5.9.0
+matplotlib>=3.8.0
+pytest>=8.0.0
+# open3d>=0.18.0
+carla==0.9.15

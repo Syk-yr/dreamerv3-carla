@@ -37,6 +37,11 @@ class Dreamer(nn.Module):
             random=lambda: Random(config, act_space),
             plan2explore=lambda: Plan2Explore(config, self._wm, reward),
         )[config.expl_behavior]().to(self._config.device)
+        self.temporal_exploration = None
+        if (getattr(config, "temporal_exploration", False) and config.task == "carla"
+                and config.expl_behavior == "greedy" and config.actor_dist == "normal"
+                and config.num_actions == 2):
+            self.temporal_exploration = TemporalExploration()
 
     def __call__(self, obs, reset, state=None, training=True):
         step = self._step
@@ -92,15 +97,25 @@ class Dreamer(nn.Module):
         if self._config.eval_state_mean:
             latent["stoch"] = latent["mean"]
         feat = self._wm.dynamics.get_feat(latent)
+        temporal = self.temporal_exploration if training else None
         if not training:
             actor = self._task_behavior.actor(feat)
             action = actor.mode()
+        elif temporal is not None:
+            actor = self._task_behavior.actor(feat)
+            first = obs["is_first"] if state is not None else None
+            action = temporal.sample(
+                actor, first, max(0, self._step - self._config.prefill)
+            )
         elif self._should_expl(self._step):
             actor = self._expl_behavior.actor(feat)
             action = actor.sample()
         else:
             actor = self._task_behavior.actor(feat)
             action = actor.sample()
+        if temporal is not None or getattr(self._config, "clip_actions", False):
+            action = action.clamp(-1, 1)
+        # Base actor score of the command, not a temporal behavior likelihood.
         logprob = actor.log_prob(action)
         latent = {k: v.detach() for k, v in latent.items()}
         action = action.detach()
@@ -108,7 +123,8 @@ class Dreamer(nn.Module):
             action = torch.one_hot(
                 torch.argmax(action, dim=-1), self._config.num_actions
             )
-        action = self._exploration(action, training)
+        if temporal is None:
+            action = self._exploration(action, training)
         policy_output = {"action": action, "logprob": logprob}
         state = (latent, action)
         return policy_output, state
@@ -131,7 +147,11 @@ class Dreamer(nn.Module):
         reward = lambda f, s, a: self._wm.heads["reward"](
             self._wm.dynamics.get_feat(s)
         ).mode()
-        metrics.update(self._task_behavior._train(start, reward)[-1])
+        max_ratio = getattr(self._config, "planner_ratio_max", 1)
+        ratio = min(max_ratio, 1 + int(max_ratio * self._step / self._config.steps))
+        for _ in range(ratio):
+            metrics.update(self._task_behavior._train(start, reward)[-1])
+        metrics["planner_ratio"] = ratio
         if self._config.expl_behavior != "greedy":
             mets = self._expl_behavior.train(start, context, data)[-1]
             metrics.update({"expl_" + key: value for key, value in mets.items()})

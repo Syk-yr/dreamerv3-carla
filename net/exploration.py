@@ -7,6 +7,52 @@ import net.networks as networks
 import utils.tools as tools
 
 
+class TemporalExploration:
+    """Per-environment AR(1) noise and occasional actor-independent commands."""
+
+    def __init__(self):
+        self.noise = None
+
+    def observe(self, infos):
+        # Only the collector uses these speed and TTC diagnostics.
+        debug = (info.get("reward_debug") or {} for info in infos)
+        self.clear = self.active.new_tensor([
+            d.get("v_des", 0) > max(0.5, d.get("v_long", float("inf"))) and d.get("ttc", 0) > 2
+            for d in debug
+        ])[:, None]
+
+    @torch.no_grad()
+    def sample(self, actor, first, step):
+        mean = actor.mean
+        if first is None or self.noise is None or self.noise.shape != mean.shape:
+            self.rho = mean.new_tensor([0.90, 0.65])  # signed acceleration, steering
+            self.scale = (1 - self.rho.square()).sqrt()
+            self.noise = torch.zeros_like(mean)
+            self.command = torch.zeros_like(mean)
+            self.left = torch.zeros_like(mean[:, :1], dtype=torch.long)
+            self.active = torch.zeros_like(self.left, dtype=torch.bool)
+            self.clear = torch.zeros_like(self.active)
+            first = torch.ones_like(self.active)
+        first = first.bool().reshape(-1, 1)
+        eps = torch.randn_like(mean)
+        self.noise = torch.where(first, eps, self.rho * self.noise + self.scale * eps)
+        action = mean + actor.stddev * self.noise
+
+        # Decide once per 5-12 step window for both branches. A reset waits
+        # one frame for fresh diagnostics. An interrupted command stays off.
+        start = self.left == 0
+        prob = 0.20 - 0.18 * min(step / 150_000, 1.0)
+        draw = torch.rand_like(mean[:, :1]) < prob
+        self.active = torch.where(start, draw, self.active) & self.clear & ~first
+        command = torch.empty_like(mean)
+        command[:, 0].uniform_(0.30, 0.80)
+        command[:, 1].uniform_(-0.15, 0.15)
+        self.command = torch.where(start, command, self.command)
+        self.left = torch.where(start, torch.randint_like(self.left, 5, 13), self.left) - 1
+        self.left.masked_fill_(first, 0)
+        return torch.where(self.active, self.command, action)
+
+
 class Random(nn.Module):
     def __init__(self, config, act_space):
         super(Random, self).__init__()

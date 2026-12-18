@@ -8,9 +8,10 @@ from functools import partial as bind
 
 
 class Parallel:
-    def __init__(self, ctor, strategy):
+    def __init__(self, ctor, strategy, *, methods=()):
         self.worker = Worker(bind(self._respond, ctor), strategy, state=True)
-        self.callables = {}
+        # Known methods skip the blocking CALLABLE query, which also runs ctor().
+        self.callables = dict.fromkeys(methods, True)
 
     def __getattr__(self, name):
         if name.startswith("_"):
@@ -128,10 +129,14 @@ class ProcessPipeWorker:
         self._pipe.send((message, callid, payload))
         return Future(self._receive, callid)
 
-    def _receive(self, callid):
+    def _receive(self, callid, timeout=None):
         while callid not in self._results:
             try:
+                if timeout is not None and not self._pipe.poll(timeout):
+                    raise TimeoutError(f"No response from worker within {timeout}s")
                 message, callid, payload = self._pipe.recv()
+            except TimeoutError:
+                raise
             except (OSError, EOFError):
                 raise RuntimeError("Lost connection to worker.")
             if message == Message.ERROR:
@@ -193,9 +198,9 @@ class Future:
         self._result = None
         self._complete = False
 
-    def __call__(self):
+    def __call__(self, timeout=None):
         if not self._complete:
-            self._result = self._receive(self._callid)
+            self._result = self._receive(self._callid, timeout=timeout)
             self._complete = True
         return self._result
 
@@ -210,5 +215,5 @@ class Damy:
     def step(self, action):
         return lambda: self._env.step(action)
 
-    def reset(self):
-        return lambda: self._env.reset()
+    def reset(self, **kwargs):
+        return lambda: self._env.reset(**kwargs)
