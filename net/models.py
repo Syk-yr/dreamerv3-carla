@@ -512,6 +512,11 @@ class ImagBehavior(nn.Module):
         # reward, i.e. make the actor explicitly averse to predicted crashes
         self._risk_penalty = float(getattr(config, "risk_imagination_penalty", 0.0))
         self._risk_tau = max(1.0, float(getattr(config, "risk_horizon", 10)) / 2.0)
+        self._actor_risk_scale = float(getattr(config, "actor_risk_scale", 0.0))
+        if self._actor_risk_scale > 0 and (
+            config.task != "carla" or config.num_actions != 2 or "risk" not in world_model.heads
+        ):
+            raise ValueError("actor_risk_scale requires CARLA [acc, steer] and the risk head")
         if config.dyn_discrete:
             feat_size = config.dyn_stoch * config.dyn_discrete + config.dyn_deter
         else:
@@ -759,6 +764,23 @@ class ImagBehavior(nn.Module):
             actor_target += state_entropy
             metrics["actor_state_entropy"] = to_np(torch.mean(state_entropy))
         actor_loss = -torch.mean(weights[:-1] * actor_target)
+        if self._actor_risk_scale > 0:
+            # a[t] produces s[t+1]. Average danger over the two-hot bins so a
+            # short time-to-collision is not hidden by the safe-distance tail.
+            with torch.no_grad():
+                pred = self._world_model.heads["risk"](imag_feat[1:])
+                steps = pred.transbwd(pred.buckets).clamp_min(0)
+                danger = (pred.probs @ torch.exp(-steps / self._risk_tau)).unsqueeze(-1)
+                floor = np.exp(-self._config.risk_dist_cap / self._risk_tau)
+                danger = ((danger - floor) / (1 - floor)).clamp(0, 1)
+            # Only push the longitudinal mean down to -danger. Leave stronger
+            # braking, steering and the policy's exploration variance unconstrained.
+            acc = policy.mode()[:-1, ..., :1]
+            excess = F.relu(acc + danger) * 0.5
+            risk_loss = (weights[:-1] * danger * excess.square()).mean()
+            actor_loss = actor_loss + self._actor_risk_scale * risk_loss
+            metrics["actor_risk_loss"] = to_np(risk_loss)
+            metrics["actor_danger"] = to_np(danger.mean())
         return actor_loss, metrics
 
     def _update_slow_target(self):

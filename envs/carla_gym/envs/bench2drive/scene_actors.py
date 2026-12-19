@@ -7,6 +7,7 @@ The manager owns every actor created from a :class:`ActorSpec`:
   oncoming), driven by the same ``LocalPlanner`` PID controller used by the
   carla-roach scenario actors;
 * ``walker``           -- pedestrian crossing the ego lane on activation.
+* ``prop``             -- a fixed collision-enabled obstruction.
 
 All actors are spawned after the ego vehicle and destroyed on ``clean()``.
 Actor creation and control failures abort the episode with a useful error.
@@ -20,10 +21,13 @@ from typing import List, Sequence
 
 import carla
 
+from envs.carla_gym.utils.constants import CARLA_FPS
+
 from envs.carla_gym.envs.bench2drive.scene_builder import (
     BEHAVIOR_BRAKE_ON_APPROACH,
     BEHAVIOR_STATIC,
     ActorSpec,
+    KIND_PROP,
     KIND_VEHICLE_STATIC,
     KIND_WALKER,
 )
@@ -54,6 +58,10 @@ class _SpawnedActor(object):
             self._active = True
         return self._active
 
+    def tick(self):
+        # Fixed props need no controls.
+        pass
+
     def clean(self) -> None:
         if self._destroyed:
             return
@@ -72,6 +80,8 @@ class _VehicleActor(_SpawnedActor):
         if spec.behavior != BEHAVIOR_STATIC and len(self._route_plan) < 2:
             raise ValueError('Scene actor {} has no usable road plan'.format(spec.actor_id))
         self._route_idx = 0
+        self._brake_ticks = None
+        self._opened = False
 
     @staticmethod
     def _build_plan(carla_map, transforms: Sequence[carla.Transform]):
@@ -90,6 +100,9 @@ class _VehicleActor(_SpawnedActor):
 
     def tick(self) -> None:
         if self.spec.behavior == BEHAVIOR_STATIC:
+            if self.spec.door is not None and not self._opened and self.update_activation():
+                self.actor.open_door(self.spec.door)
+                self._opened = True
             self._hold()
             return
         if not self.update_activation():
@@ -116,16 +129,16 @@ class _VehicleActor(_SpawnedActor):
             self._hold()
             return
 
-        if (
-            self.spec.behavior == BEHAVIOR_BRAKE_ON_APPROACH
-            and self.ego_distance() < 30.0
-        ):
-            self._hold()
-            return
-
         velocity = self.actor.get_velocity()
         forward = transform.get_forward_vector()
         forward_speed = velocity.x * forward.x + velocity.y * forward.y + velocity.z * forward.z
+        if self.spec.behavior == BEHAVIOR_BRAKE_ON_APPROACH:
+            if self._brake_ticks is None and forward_speed > 2. and self.ego_distance() < 15.:
+                self._brake_ticks = round(1.5 * CARLA_FPS)
+            if self._brake_ticks:
+                self._brake_ticks -= 1
+                self.actor.apply_control(carla.VehicleControl(brake=1.))
+                return
         try:
             throttle, steer, brake = self._planner.run_step(
                 self._route_plan[self._route_idx:], transform, forward_speed
@@ -205,7 +218,10 @@ class SceneActorManager(object):
             for spec in specs:
                 actor = self._spawn_one(spec)
                 try:
-                    if spec.kind == KIND_WALKER:
+                    if spec.kind == KIND_PROP:
+                        actor.set_simulate_physics(False)
+                        wrapped = _SpawnedActor(spec, actor, self._ego)
+                    elif spec.kind == KIND_WALKER:
                         wrapped = _WalkerActor(spec, actor, self._ego)
                     else:
                         wrapped = _VehicleActor(spec, actor, self._ego, self._world.get_map())
@@ -260,6 +276,8 @@ class SceneActorManager(object):
 
     def _blueprint(self, spec: ActorSpec):
         library = self._world.get_blueprint_library()
+        if spec.kind == KIND_PROP:
+            return library.find(spec.model)
         if spec.kind == KIND_WALKER:
             candidates = list(library.filter(spec.model or 'walker.pedestrian.*'))
             if not candidates:
@@ -276,6 +294,10 @@ class SceneActorManager(object):
             for bp in library.filter(spec.model or 'vehicle.*')
             if bp.has_attribute('number_of_wheels')
             and int(bp.get_attribute('number_of_wheels')) == 4
+            and (spec.kind != KIND_VEHICLE_STATIC or spec.model != 'vehicle.*'
+                 or not bp.has_attribute('base_type') or bp.get_attribute('base_type').as_str() == 'car')
+            and (spec.door is None or (bp.has_attribute('has_dynamic_doors')
+                                       and bp.get_attribute('has_dynamic_doors').as_bool()))
         ]
         if not candidates:
             return None

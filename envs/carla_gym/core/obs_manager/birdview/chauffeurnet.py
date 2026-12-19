@@ -10,6 +10,7 @@ from pathlib import Path
 
 from envs.carla_gym.core.obs_manager.obs_manager import ObsManagerBase
 from envs.carla_gym.utils.traffic_light import TrafficLightHandler
+from envs.carla_gym.utils.obstacles import obstacle_boxes
 from envs.carla_gym.core.obs_manager.birdview.warp_utils import warp_map_mask
 
 from envs.carla_gym.core.obs_manager.birdview.map_cache import load_map_data
@@ -202,31 +203,12 @@ class ObsManager(ObsManagerBase):
             stops = [(carla.Transform(trans.location, trans.rotation), bb_loc, bb_ext)]
         return stops
 
-    def _dynamic_boxes(self):
-        # get_level_bbs performs one full UE scene query per semantic class.
-        # The v2 tasks use spawned actors, whose boxes are already on the client.
-        actors = self._world.get_actors()
-        def boxes(pattern):
-            result = []
-            for actor in actors.filter(pattern):
-                tf = actor.get_transform()
-                bb = actor.bounding_box
-                center = tf.transform(carla.Location(bb.location))
-                world_box = carla.BoundingBox(carla.Location(center), bb.extent)
-                world_box.rotation = carla.Rotation(
-                    pitch=tf.rotation.pitch + bb.rotation.pitch,
-                    yaw=tf.rotation.yaw + bb.rotation.yaw,
-                    roll=tf.rotation.roll + bb.rotation.roll)
-                result.append(world_box)
-            return result
-        return boxes('vehicle.*'), boxes('walker.pedestrian.*')
-
     def get_observation(self):
         ev_transform = self._parent_actor.vehicle.get_transform()
         ev_loc = ev_transform.location
         ev_rot = ev_transform.rotation
         ev_bbox = self._parent_actor.vehicle.bounding_box
-        snap_shot = self._world.get_snapshot()
+        obstacles = obstacle_boxes(self._parent_actor)
 
         def is_within_distance(w):
             c_distance = abs(ev_loc.x - w.location.x) < self._distance_threshold \
@@ -238,7 +220,8 @@ class ObsManager(ObsManagerBase):
             c_ev = abs(ev_loc.x - w.location.x) < 1.0 and abs(ev_loc.y - w.location.y) < 1.0
             return c_ev
         if self._actor_boxes:
-            vehicle_bbox_list, walker_bbox_list = self._dynamic_boxes()
+            vehicle_bbox_list = [b for k, b, _ in obstacles if k in ('vehicle', 'ego')]
+            walker_bbox_list = [b for k, b, _ in obstacles if k == 'walker']
         else:
             vehicle_bbox_list = []
             for label in (carla.CityObjectLabel.Car, carla.CityObjectLabel.Bus, carla.CityObjectLabel.Truck,
@@ -264,6 +247,10 @@ class ObsManager(ObsManagerBase):
                     vehicles, tl_green, tl_yellow, tl_red, ev_rot
                 )
 
+        # Keep the original RGB / mask layout. Fixed obstacles use the vehicle
+        # occupancy colour, with the true footprint rather than vehicle padding.
+        vehicles.extend(self._get_surrounding_actors(
+            (b for k, b, _ in obstacles if k == 'static'), is_within_distance))
         self._history_queue.append((egos, vehicles, walkers, tl_green, tl_yellow, tl_red, stops))
 
         M_warp = self._get_warp_transform(ev_loc, ev_rot)

@@ -28,6 +28,7 @@ from envs.carla_gym.envs.bench2drive.route_parser import ScenarioSpec
 KIND_VEHICLE_STATIC = 'vehicle_static'
 KIND_VEHICLE_ROUTE = 'vehicle_route'
 KIND_WALKER = 'walker'
+KIND_PROP = 'prop'
 
 BEHAVIOR_STATIC = 'static'
 BEHAVIOR_FOLLOW = 'follow'
@@ -53,6 +54,7 @@ class ActorSpec:
     crossing_direction: Tuple[float, float, float] = (1.0, 0.0, 0.0)
     crossing_distance: float = 0.0
     role_name: str = ''
+    door: Optional[carla.VehicleDoor] = None
 
     def is_valid(self) -> bool:
         if self.kind == KIND_VEHICLE_ROUTE:
@@ -73,6 +75,7 @@ class SceneBuilder:
         scenario: ScenarioSpec,
         cfg: Bench2DriveConfig,
     ) -> List[ActorSpec]:
+        self.parking_spawn = None
         if cfg.scenario_actors == 'off':
             return []
         family = scenario_family(scenario.type)
@@ -116,35 +119,62 @@ class SceneBuilder:
     ) -> List[ActorSpec]:
         lane = self._lane_width(episode, episode.trigger_index)
         direction = scenario.str_param('direction', 'right').lower()
-        offset = -lane if direction == 'left' else 0.0
-        distance = self._scene_distance(
-            episode, scenario.float_param('distance', 120.0), cfg
-        )
-
+        side = -1. if direction == 'left' else 1.
+        distance = self._scene_distance(episode, scenario.float_param('distance', 120.), cfg)
         specs: List[ActorSpec] = []
-        if scenario.type in ('HazardAtSideLane', 'HazardAtSideLaneTwoWays'):
-            offsets = (lane * 1.35, -lane * 1.35)
-            for idx, lateral in enumerate(offsets):
-                transform = self._pose(episode, distance + idx * 4.0, lateral)
+
+        def prop(model, along, offset=0., yaw=0.):
+            pose = self._offset_pose(episode, along, offset, yaw, .08)
+            specs.append(ActorSpec(f'b2d_{model}_{len(specs)}', KIND_PROP,
+                                   'static.prop.' + model, pose))
+
+        if scenario.type.startswith('ConstructionObstacle'):
+            prop('trafficwarning', distance - 4., 0., 180.)
+            prop('constructioncone', distance, -.35 * lane)
+            prop('constructioncone', distance + 4., .35 * lane)
+        elif scenario.type.startswith('HazardAtSideLane'):
+            for idx, lateral in enumerate((lane * 1.35, -lane * 1.35)):
+                transform = self._pose(episode, distance + idx * 4., lateral)
                 if transform is not None:
                     specs.append(self._static_vehicle(scenario, idx, transform))
         elif scenario.type == 'VehicleOpensDoorTwoWays':
-            transform = self._pose(episode, distance, lane * 1.2)
-            if transform is not None:
-                specs.append(self._static_vehicle(scenario, 0, transform))
+            # Do not project the parked car back onto the driving lane.
+            transform = self._offset_pose(episode, distance, side * (lane/2 + .85))
+            car = self._static_vehicle(scenario, 0, transform)
+            car.door = carla.VehicleDoor.FL if side > 0 else carla.VehicleDoor.FR
+            car.activation_distance = min(float(cfg.actor_activation_distance), 12.)
+            specs.append(car)
         elif scenario.type == 'BlockedIntersection':
-            for idx, delta in enumerate((-8.0, 0.0, 8.0)):
-                transform = self._pose(episode, max(8.0, distance + delta), offset)
+            for idx, delta in enumerate((-8., 0., 8.)):
+                transform = self._pose(episode, max(8., distance + delta), 0.)
                 if transform is not None:
                     specs.append(self._static_vehicle(scenario, idx, transform))
         else:
-            transform = self._pose(episode, distance, offset)
-            if transform is not None:
-                specs.append(self._static_vehicle(scenario, 0, transform))
-            if scenario.type.endswith('TwoWays'):
-                opposite = self._pose(episode, distance + 6.0, -lane)
-                if opposite is not None:
-                    specs.append(self._static_vehicle(scenario, 1, opposite))
+            # Leave space for a bypass on the free side of a parked vehicle.
+            pose = self._offset_pose(episode, distance, side * .5)
+            specs.append(self._static_vehicle(scenario, 0, pose))
+            if scenario.type.startswith(('Accident', 'ParkedObstacle')):
+                prop('warningaccident', max(6., distance - 7.), side * .45, 90.)
+
+        if scenario.type.endswith('TwoWays') and cfg.scenario_actors == 'all':
+            # Only actual opposing lanes qualify. A second stationary car
+            # across the centre line would permanently block both lanes.
+            wp = episode.waypoint_at(min(episode.length, distance + 22.)).get_left_lane()
+            ref = episode.waypoint_at(distance)
+            if (wp and wp.lane_type == carla.LaneType.Driving and
+                    wp.transform.get_forward_vector().dot_2d(ref.transform.get_forward_vector()) < -.65):
+                route = [wp.transform]
+                for _ in range(18):
+                    nxt = wp.next(4.)
+                    if not nxt:
+                        break
+                    wp = nxt[0]
+                    route.append(wp.transform)
+                if len(route) >= 9:
+                    route[0].location.z += .3
+                    specs.append(ActorSpec('b2d_opposing', KIND_VEHICLE_ROUTE, VEHICLE_MODEL,
+                                           route[0], BEHAVIOR_FOLLOW, route, target_speed=6.,
+                                           activation_distance=44., role_name='b2d_oncoming'))
         return specs
 
     def _slow_lead(
@@ -153,12 +183,8 @@ class SceneBuilder:
         distance = self._scene_distance(
             episode, scenario.float_param('distance', 45.0), cfg
         )
-        # HardBreakRoute must force a brake without parking in the lane forever:
-        # a very slow (not stopped) lead keeps the episode recoverable.
-        if scenario.type == 'HardBreakRoute':
-            speed = 0.5
-        else:
-            speed = scenario.float_param('speed', 3.0)
+        hard_brake = scenario.type == 'HardBreakRoute'
+        speed = 5. if hard_brake else scenario.float_param('speed', 3.)
         start = max(12.0, distance)
         route = self._route_transforms(
             episode, start, min(start + 150.0, episode.length)
@@ -172,10 +198,10 @@ class SceneBuilder:
                 kind=KIND_VEHICLE_ROUTE,
                 model=VEHICLE_MODEL,
                 spawn=transform,
-                behavior=BEHAVIOR_FOLLOW,
+                behavior=BEHAVIOR_BRAKE_ON_APPROACH if hard_brake else BEHAVIOR_FOLLOW,
                 route=route,
                 target_speed=max(0.0, speed),
-                activation_distance=0.0,
+                activation_distance=26. if hard_brake else 0.,
                 role_name='b2d_lead',
             )
         ]
@@ -184,6 +210,28 @@ class SceneBuilder:
         self, episode: EpisodeRoute, scenario: ScenarioSpec, cfg: Bench2DriveConfig
     ) -> List[ActorSpec]:
         lane = self._lane_width(episode, episode.trigger_index)
+        if scenario.type == 'ParkingExit':
+            # Move only the spawn pose. The driving route must still lead out of the bay.
+            ref = episode.waypoints[0]
+            left = scenario.str_param('direction', 'right').lower() == 'left'
+            bay = ref.get_left_lane() if left else ref.get_right_lane()
+            if bay is None or bay.lane_type not in (carla.LaneType.Parking, carla.LaneType.Shoulder):
+                raise ValueError('ParkingExit requires an adjacent parking lane or shoulder')
+            self.parking_spawn = bay.transform
+            specs = []
+            for index, (param, advance) in enumerate((('front_vehicle_distance', bay.next),
+                                                      ('behind_vehicle_distance', bay.previous))):
+                distance = min(20., max(7., scenario.float_param(param, 9.)))
+                candidates = advance(distance)
+                if candidates and candidates[0].lane_type == bay.lane_type:
+                    pose = candidates[0].transform
+                else:
+                    pose = bay.transform
+                    pose.location += pose.get_forward_vector() * (distance if index == 0 else -distance)
+                pose.location.z += .3
+                specs.append(self._static_vehicle(scenario, index, pose))
+            return specs
+
         # Spawn slightly behind the trigger in the adjacent lane, then merge
         # into the ego lane shortly after the trigger.
         merge_at = min(
@@ -192,8 +240,6 @@ class SceneBuilder:
         )
         start = max(6.0, merge_at - 45.0)
         lateral = -lane if scenario.type == 'ParkingCutIn' else lane
-        if scenario.type == 'ParkingExit':
-            lateral = lane * 1.6
         route = self._merge_route(episode, start, merge_at, lateral, cfg)
         transform = self._pose(episode, start, lateral)
         if transform is None or len(route) < 2:
@@ -221,10 +267,8 @@ class SceneBuilder:
         )
         direction = scenario.str_param('direction', 'right').lower()
         side = 1.0 if direction == 'right' else -1.0
-        lateral = side * lane * 1.8
-        transform = self._pose(episode, distance, lateral)
-        if transform is None:
-            return []
+        lateral = side * (lane / 2 + 1.6)
+        transform = self._offset_pose(episode, distance, lateral, lift=.05)
 
         yaw = math.radians(transform.rotation.yaw)
         right = (-math.sin(yaw), math.cos(yaw), 0.0)
@@ -238,23 +282,50 @@ class SceneBuilder:
                 model=WALKER_MODEL,
                 spawn=transform,
                 behavior=BEHAVIOR_CROSS,
-                activation_distance=float(cfg.actor_activation_distance),
+                activation_distance=min(17., float(cfg.actor_activation_distance)),
                 crossing_direction=crossing_dir,
                 crossing_distance=width * 3.0 + 4.0,
                 target_speed=1.6,
                 role_name='b2d_pedestrian',
             )
         ]
-        # DynamicObjectCrossing uses a parked blocker that hides the pedestrian.
         if scenario.type == 'DynamicObjectCrossing':
-            blocker = self._pose(episode, distance + 6.0, -lane * 1.2)
-            if blocker is not None:
-                specs.append(self._static_vehicle(scenario, 1, blocker))
+            # Place the occluder BEFORE the crossing, on the walker's side.
+            blocker = self._offset_pose(episode, max(6., distance - 3.5), side * (lane/2 + .7), lift=.05)
+            model = scenario.str_param('blocker_model', 'static.prop.busstoplb')
+            if model.startswith('vehicle.'):
+                blocker.location.z += .25
+                car = self._static_vehicle(scenario, 1, blocker)
+                car.model = model
+                specs.append(car)
+            else:
+                specs.append(ActorSpec('b2d_crossing_screen', KIND_PROP, model, blocker))
         return specs
 
     def _flow(
         self, episode: EpisodeRoute, scenario: ScenarioSpec, cfg: Bench2DriveConfig
     ) -> List[ActorSpec]:
+        # Resolve the actual crossing/merging road whenever the XML provides it.
+        # Projecting all flows into the reversed neighbouring lane creates head-ons.
+        if {'start_actor_flow', 'end_actor_flow'} <= scenario.parameters.keys():
+            start, end = [carla.Location(*[float(scenario.parameters[key][k]) for k in 'xyz'])
+                          for key in ('start_actor_flow', 'end_actor_flow')]
+            wp = self._map.get_waypoint(start)
+            route = [wp.transform]
+            for _ in range(100):
+                options = wp.next(4.)
+                if not options or route[-1].location.distance(end) < 5.:
+                    break
+                wp = min(options, key=lambda w: w.transform.location.distance(end))
+                route.append(wp.transform)
+            if len(route) >= 6 and route[0].location.distance(episode.transforms[0].location) >= 6.:
+                route[0].location.z += .3
+                speed = max(4., scenario.float_param('flow_speed', 8.))
+                trigger = episode.transforms[episode.trigger_index].location
+                return [ActorSpec('b2d_flow0', KIND_VEHICLE_ROUTE, VEHICLE_MODEL,
+                                  route[0], BEHAVIOR_FOLLOW, route, target_speed=speed,
+                                  activation_distance=route[0].location.distance(trigger) + 12.,
+                                  role_name='b2d_flow')]
         if scenario.type in ('MergerIntoSlowTraffic', 'MergerIntoSlowTrafficV2'):
             return self._slow_lead(episode, scenario, cfg)
 
@@ -336,6 +407,14 @@ class SceneBuilder:
             return float(episode.waypoints[index].lane_width) or 3.5
         except (AttributeError, IndexError, TypeError, ValueError):
             return 3.5
+
+    @staticmethod
+    def _offset_pose(episode, distance, lateral, yaw=0., lift=.3):
+        """Preserve the lateral offset of props, pedestrians and parked cars."""
+        base = episode.transform_at(max(0., min(distance, episode.length)))
+        loc = base.location + base.get_right_vector() * lateral
+        loc.z += lift
+        return carla.Transform(loc, carla.Rotation(yaw=base.rotation.yaw + yaw))
 
     def _pose(
         self, episode: EpisodeRoute, distance: float, lateral: float

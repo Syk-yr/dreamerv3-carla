@@ -1,101 +1,76 @@
 """Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
 
-import carla
-import numpy as np
-
 import logging
+import random
+
+import carla
+
 from .zombie_walker import ZombieWalker
 
 
-class ZombieWalkerHandler(object):
+class ZombieWalkerHandler:
+    """Spawn background pedestrians near the current route, including on maps without Nav files."""
 
-    def __init__(self, client, spawn_distance_to_ev=10.0):
-        self._logger = logging.getLogger(__name__)
-        self.zombie_walkers = {}
-        self._client = client
+    def __init__(self, client, spawn_distance_to_ev=10., seed=0):
         self._world = client.get_world()
+        self._map = self._world.get_map()
+        self._rng = random.Random(seed)
         self._spawn_distance_to_ev = spawn_distance_to_ev
+        self.zombie_walkers = {}
 
-    def reset(self, num_zombie_walkers, ev_spawn_locations):
-        if type(num_zombie_walkers) is list:
-            n_spawn = np.random.randint(num_zombie_walkers[0], num_zombie_walkers[1])
-        else:
-            n_spawn = num_zombie_walkers
-        self._spawn(n_spawn, ev_spawn_locations)
-        self._logger.debug(f'Spawned {len(self.zombie_walkers)} zombie walkers. '
-                           f'Should Spawn {num_zombie_walkers}')
-
-    def _spawn(self, num_zombie_walkers, ev_spawn_locations, max_trial=10, tick=True):
-        SpawnActor = carla.command.SpawnActor
-        walker_bp_library = self._world.get_blueprint_library().filter('walker.pedestrian.*')
-        walker_controller_bp = self._world.get_blueprint_library().find('controller.ai.walker')
-
-        def proximity_to_ev(location): return any([ev_loc.distance(location) < self._spawn_distance_to_ev
-                                                   for ev_loc in ev_spawn_locations])
-
-        controller_ids = []
-        walker_ids = []
-        num_spawned = 0
-        n_trial = 0
-        while num_spawned < num_zombie_walkers:
-            spawn_points = []
-            _walkers = []
-            _controllers = []
-
-            for i in range(num_zombie_walkers - num_spawned):
-                is_proximity_to_ev = True
-                spawn_loc = None
-                while is_proximity_to_ev:
-                    spawn_loc = self._world.get_random_location_from_navigation()
-                    if spawn_loc is not None:
-                        is_proximity_to_ev = proximity_to_ev(spawn_loc)
-                spawn_points.append(carla.Transform(location=spawn_loc))
-
-            batch = []
-            for spawn_point in spawn_points:
-                walker_bp = np.random.choice(walker_bp_library)
-                if walker_bp.has_attribute('is_invincible'):
-                    walker_bp.set_attribute('is_invincible', 'false')
-                batch.append(SpawnActor(walker_bp, spawn_point))
-
-            for result in self._client.apply_batch_sync(batch, tick):
-                if not result.error:
-                    num_spawned += 1
-                    _walkers.append(result.actor_id)
-
-            batch = [SpawnActor(walker_controller_bp, carla.Transform(), walker) for walker in _walkers]
-            for result in self._client.apply_batch_sync(batch, tick):
-                if result.error:
-                    self._logger.error(result.error)
-                else:
-                    _controllers.append(result.actor_id)
-
-            controller_ids.extend(_controllers)
-            walker_ids.extend(_walkers)
-
-            n_trial += 1
-            if n_trial == max_trial and (num_zombie_walkers - num_spawned)>0:
-                self._logger.warning(f'{self._world.get_map().name}: '
-                                     f'Spawning zombie walkers max trial {n_trial} reached! '
-                                     f'spawned/to_spawn: {num_spawned}/{num_zombie_walkers}')
+    def reset(self, num_zombie_walkers, egos):
+        bounds = num_zombie_walkers
+        count = int(bounds) if isinstance(bounds, (int, float)) else self._rng.randint(*map(int, bounds))
+        if count <= 0:
+            return
+        egos = tuple(egos)
+        starts = [ev.vehicle.get_location() for ev in egos]
+        candidates = [(wp, side) for ev in egos for wp, _ in ev.route_plan[:90:3] for side in (-1, 1)]
+        self._rng.shuffle(candidates)
+        library = list(self._world.get_blueprint_library().filter('walker.pedestrian.*'))
+        placed = []
+        # A finite candidate list avoids waiting forever for a navigation mesh.
+        for road, side in candidates:
+            tf = road.transform
+            sample = tf.location + tf.get_right_vector() * (side * 8.)
+            wp = self._map.get_waypoint(carla.Location(sample), lane_type=carla.LaneType.Sidewalk)
+            if not wp or wp.lane_width < .9:
+                continue
+            loc = wp.transform.location
+            if (loc.distance(tf.location) > 24. or abs(loc.z - tf.location.z) > 2.
+                    or any(loc.distance(p) < self._spawn_distance_to_ev for p in starts)
+                    or any(loc.distance(p) < 3. for p in placed)):
+                continue
+            path = [loc]
+            reverse = self._rng.choice((True, False))
+            for _ in range(10):
+                options = wp.previous(2.) if reverse else wp.next(2.)
+                if not options or options[0].lane_type != carla.LaneType.Sidewalk:
+                    break
+                wp = options[0]
+                if wp.transform.location.distance(path[-1]) > 3.:
+                    break
+                path.append(wp.transform.location)
+            if len(path) < 4:
+                continue
+            bp = self._rng.choice(library)
+            if bp.has_attribute('is_invincible'):
+                bp.set_attribute('is_invincible', 'false')
+            spawn = carla.Transform(carla.Location(loc.x, loc.y, loc.z + .95))
+            walker = self._world.try_spawn_actor(bp, spawn)
+            if walker is None:
+                continue
+            self.zombie_walkers[walker.id] = ZombieWalker(walker, path, self._rng.uniform(1., 1.8))
+            placed.append(loc)
+            if len(placed) == count:
                 break
-
-        # wait for a tick to ensure client receives the last transform of the walkers we have just created
-        # self._world.tick()
-
-        for w_id, c_id in zip(walker_ids, controller_ids):
-            self.zombie_walkers[w_id] = ZombieWalker(w_id, c_id, self._world)
-
-        return self.zombie_walkers
+        logging.getLogger(__name__).debug('Background walkers placed %d/%d', len(placed), count)
 
     def tick(self):
-        pass
+        for walker in self.zombie_walkers.values():
+            walker.tick()
 
     def clean(self):
-        live_walkers_list = [walker.id for walker in self._world.get_actors().filter("*walker.pedestrian*")]
-
-        for zw_id, zw in self.zombie_walkers.items():
-            if zw_id in live_walkers_list:
-                zw.clean()
-
-        self.zombie_walkers = {}
+        for walker in self.zombie_walkers.values():
+            walker.clean()
+        self.zombie_walkers.clear()

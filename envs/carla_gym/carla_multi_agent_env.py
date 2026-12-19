@@ -7,7 +7,7 @@ import numpy as np
 
 import carla
 import cv2
-# from .core.zombie_walker.zombie_walker_handler import ZombieWalkerHandler
+from .core.zombie_walker.zombie_walker_handler import ZombieWalkerHandler
 from .core.zombie_vehicle.zombie_vehicle_handler import ZombieVehicleHandler
 from .core.obs_manager.obs_manager_handler import ObsManagerHandler
 from .core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleHandler
@@ -40,7 +40,7 @@ class CarlaMultiAgentEnv(gym.Env):
         self._om_handler.preload_map(self._world.get_map().name)
         # this contains all info related to reward, traffic lights violations etc
         self._ev_handler = EgoVehicleHandler(self._client, reward_configs, terminal_configs)
-        # self._zw_handler = ZombieWalkerHandler(self._client)
+        self._zw_handler = ZombieWalkerHandler(self._client, seed=self._seed)
         self._zv_handler = ZombieVehicleHandler(self._client, tm_port=self._tm.get_port())
         self._sa_handler = ScenarioActorHandler(self._client)
         # self._wt_handler = WeatherHandler(self._world)
@@ -127,6 +127,8 @@ class CarlaMultiAgentEnv(gym.Env):
             if len(zombie_count) == 2 and zombie_count[0] == zombie_count[1]:
                 zombie_count = [zombie_count[0], zombie_count[1] + 1]
             self._zv_handler.reset(zombie_count, ev_spawn_locations)
+            self._zw_handler.reset(self._task.get('num_zombie_walkers', 0),
+                                   self._ev_handler.ego_vehicles.values())
             self._om_handler.reset(self._ev_handler.ego_vehicles)
         except Exception as setup_error:
             try:
@@ -267,6 +269,7 @@ class CarlaMultiAgentEnv(gym.Env):
     def step(self, control_dict):
         self._ev_handler.apply_control(control_dict)
         self._sa_handler.tick()
+        self._zw_handler.tick()
         self._tick_scene_actors()
         # tick world
         self._world.tick()
@@ -389,7 +392,7 @@ class CarlaMultiAgentEnv(gym.Env):
 
     def clean(self):
         self._sa_handler.clean()
-        # self._zw_handler.clean()
+        self._zw_handler.clean()
         self._zv_handler.clean()
         self._om_handler.clean()
         self._ev_handler.clean()

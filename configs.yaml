@@ -75,6 +75,7 @@ defaults: # python -u dreamer.py --configs b2d
   risk_layers: 2
   risk_scale: 0.2           # 只缩放 loss，不改目标；目标是 episode 里存好的软标签
   risk_imagination_penalty: 0.0   # >0: 惩罚危险分数；需先验证 risk 的区分能力
+  actor_risk_scale: 0.1          # 0 disables risk-aware acceleration loss.
   risk_event_fraction: 0.0      # 25% replay windows anchored on valid dangerous states
   risk_event_threshold: 0.4      # danger score used for replay, not a probability threshold
   weight_decay: 0.0
@@ -160,7 +161,7 @@ defaults: # python -u dreamer.py --configs b2d
 
 # Independent 10 Hz CARLA run. Enable with python -u dreamer.py --configs b2d
 b2d:
-  logdir: '/root/autodl-tmp/HR-b2d-segment-v2'
+  logdir: '/root/autodl-tmp/HR-b2d-risk'
   carla_fps: 10
   grad_heads: ['reward', 'cont', 'risk', 'b2d']
   b2d_scale: 0.15

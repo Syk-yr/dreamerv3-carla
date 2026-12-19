@@ -26,6 +26,7 @@ from envs.carla_gym.envs.bench2drive.scene_actors import SceneActorManager, Scen
 from envs.carla_gym.envs.bench2drive.scene_builder import ActorSpec, SceneBuilder
 from envs.carla_gym.envs.bench2drive.weather import WeatherTimeline, resolve_weather
 from envs.carla_gym.carla_multi_agent_env import CarlaMultiAgentEnv
+from envs.carla_gym.utils.obstacles import reserve_parking, set_parked_visible
 from envs.carla_gym.core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleSpawnError
 
 
@@ -66,6 +67,7 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
         self._pending_actor_specs: List[ActorSpec] = []
         self._weather_step = -1
         self._spawned_scene_actors = 0
+        self._reserved_parking = set()
 
         print(
             '[bench2drive] town={} route_file={} tasks={} scenario_types={} '
@@ -164,9 +166,17 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
         self._weather.apply(self._world, 0.0)
         self._weather_step = -1
 
-        self._pending_actor_specs = self._get_scene_builder().build(
-            episode, scenario, self._cfg
-        )
+        builder = self._get_scene_builder()
+        self._pending_actor_specs = builder.build(episode, scenario, self._cfg)
+        if builder.parking_spawn is not None:
+            self._task['ego_vehicles']['routes']['hero'][0] = builder.parking_spawn
+            # Aim ahead of the bay, not perpendicular to the first road point.
+            self._task['route_plans']['hero'] = self._task['route_plans']['hero'][1:]
+            if self.carla_map == 'Town15':
+                slots = [builder.parking_spawn] + [spec.spawn for spec in self._pending_actor_specs]
+                self._reserved_parking = reserve_parking(self._world, slots)
+                if self._reserved_parking:
+                    self._world.tick()
         self._spawned_scene_actors = 0
 
     def _spawn_scene_actors(self, ev_spawn_locations) -> None:
@@ -236,7 +246,12 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
                 self._scene_actors = None
         self._pending_actor_specs = []
         self._spawned_scene_actors = 0
-        super(Bench2DriveEnv, self).clean()
+        try:
+            super(Bench2DriveEnv, self).clean()
+        finally:
+            if self._reserved_parking:
+                set_parked_visible(self._world, self._reserved_parking, True)
+                self._reserved_parking.clear()
 
     # ------------------------------------------------------ diagnostics API
     @property

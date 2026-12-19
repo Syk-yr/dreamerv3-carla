@@ -1,21 +1,34 @@
 """Adapted from https://github.com/zhejz/carla-roach/ CC-BY-NC 4.0 license."""
 
-import numpy as np
+import carla
 
 
+class ZombieWalker:
+    """Walk along a bounded sidewalk segment. No external navigation controller."""
 
-class ZombieWalker(object):
-    def __init__(self, walker_id, controller_id, world):
+    def __init__(self, walker, path, speed):
+        self._walker = walker
+        self._path = path
+        self._speed = speed
+        self._target = 1
+        self._step = 1
 
-        self._walker = world.get_actor(walker_id)
-        self._controller = world.get_actor(controller_id)
-
-        self._controller.start()
-        self._controller.go_to_location(world.get_random_location_from_navigation())
-        self._controller.set_max_speed(1 + np.random.random())
-
+    def tick(self):
+        if not self._walker.is_alive:
+            return
+        loc = self._walker.get_location()
+        if loc.distance_2d(self._path[self._target]) < .55:
+            if self._target in (0, len(self._path) - 1):
+                self._step *= -1
+            self._target += self._step
+        direction = self._path[self._target] - loc
+        direction.z = 0.
+        control = carla.WalkerControl()
+        if direction.length() > .01:
+            control.direction = direction.make_unit_vector()
+            control.speed = self._speed
+        self._walker.apply_control(control)
 
     def clean(self):
-        self._controller.stop()
-        self._controller.destroy()
-        self._walker.destroy()
+        if self._walker.is_alive:
+            self._walker.destroy()

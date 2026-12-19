@@ -1,6 +1,6 @@
 defaults:
   - agent: dreamer
-  - train_envs: v2_short
+  - train_envs: v2_multitown
   - agent/dreamer/obs_configs: birdview
   - _self_
 actors:

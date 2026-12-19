@@ -43,6 +43,8 @@ acceleration, the lead vehicle is followed at a time headway, and traffic
 lights / stop signs produce a braking profile instead of a fixed 9.5 m ramp.
 """
 
+import math
+
 import numpy as np
 
 import carla
@@ -51,8 +53,34 @@ import envs.carla_gym.utils.transforms as trans_utils
 from envs.carla_gym.core.obs_manager.object_finder.vehicle import ObsManager as OmVehicle
 from envs.carla_gym.core.task_actor.common.task_vehicle import TaskVehicle
 from envs.carla_gym.utils.constants import CARLA_FPS
-from envs.carla_gym.utils.hazard_actor import lbc_hazard_vehicle
+from envs.carla_gym.utils.obstacles import obstacle_boxes
 from envs.carla_gym.utils.traffic_light import TrafficLightHandler
+
+
+def _box_entry(x, y, vx, vy, a, b, c, s):
+    """First intersection under relative translation, or infinity if the boxes miss.
+
+    Positions and closing velocity are in ego axes. Both oriented rectangles
+    must overlap on all four separating axes at the same time.
+    """
+    u, v = abs(c), abs(s)
+    enter, leave = 0., math.inf
+    for d, speed, radius in (
+        (x, vx, a.x + b.x*u + b.y*v),
+        (y, vy, a.y + b.x*v + b.y*u),
+        (x*c + y*s, vx*c + vy*s, b.x + a.x*u + a.y*v),
+        (y*c - x*s, vy*c - vx*s, b.y + a.x*v + a.y*u),
+    ):
+        if abs(speed) < 1e-5:
+            if abs(d) > radius:
+                return math.inf
+            continue
+        t0, t1 = (d-radius)/speed, (d+radius)/speed
+        enter = max(enter, min(t0, t1))
+        leave = min(leave, max(t0, t1))
+        if leave < enter:
+            return math.inf
+    return enter
 
 
 DEFAULT_WEIGHTS = {
@@ -139,18 +167,46 @@ class ValeoAction(object):
         self._has_last_action = False
 
     # ------------------------------------------------------------- utilities
-    def _lead(self, obs_vehicle):
-        # A parallel vehicle in another lane can fall inside the 30 degree
-        # cone. Keep only boxes overlapping the ego vehicle's travel corridor.
-        obs = dict(obs_vehicle)
-        extent = self._ego_vehicle.vehicle.bounding_box.extent
-        corridor = float(extent.y) + obs['extent'][:, 1] + 0.25
-        obs['binary_mask'] = np.asarray(obs['binary_mask'], bool) & (
-            np.abs(obs['location'][:, 1]) <= corridor)
-        return lbc_hazard_vehicle(obs, proximity_threshold=self._w["lead_horizon"],
-                                  up_angle_th=30, if_return_obs=True)
+    def _conflicts(self, transform, speed, lateral):
+        """Use one geometric query for the speed cap, headway and replay TTC."""
+        w = self._w
+        limit = w["v_max"]
+        ttc = thw = math.inf
+        yaw = math.radians(transform.rotation.yaw)
+        co, si = math.cos(yaw), math.sin(yaw)
+        ego_box = self._ego_vehicle.vehicle.bounding_box
+        center = transform.transform(carla.Location(ego_box.location))
+        for kind, box, velocity in obstacle_boxes(self._ego_vehicle):
+            if kind == 'ego':
+                continue
+            delta = box.location - center
+            if abs(delta.z) > ego_box.extent.z + box.extent.z + .5:
+                continue
+            x, y = delta.x*co + delta.y*si, delta.y*co - delta.x*si
+            if x <= 0 or x > w["lead_horizon"] + box.extent.x or abs(y) > w["lead_horizon"]:
+                continue
+            vx, vy = velocity.x*co + velocity.y*si, velocity.y*co - velocity.x*si
+            angle = math.radians(box.rotation.yaw) - yaw
+            c, s = math.cos(angle), math.sin(angle)
+            args = ego_box.extent, box.extent, c, s
+            hit = _box_entry(x, y, speed-vx, lateral-vy, *args)
+            ttc = min(ttc, hit)
+            # A unit-speed sweep gives bumper clearance even at a standstill.
+            # Use the travel direction so a clear detour releases the cap.
+            gap = _box_entry(x, y, 1., lateral/max(speed, 1.), *args)
+            if math.isfinite(gap) and (kind == 'static' or vx*vx + vy*vy < .09):
+                limit = min(limit, math.sqrt(2*w["a_brake"]*max(0., gap-2.)))
+                thw = min(thw, gap/max(speed, .1))
+            elif kind == 'vehicle' and c > .7 and abs(vy) < 1. and math.isfinite(gap):
+                target = max(2., w["thw_target"]*max(speed, 0.))
+                limit = min(limit, max(0., vx + (gap-target)*w["follow_gain"]) if gap > 1. else 0.)
+                thw = min(thw, gap/max(speed, .1))
+            elif hit < w["ttc_min"]:
+                # Crossing and oncoming traffic can be outside the lane now.
+                limit = min(limit, math.sqrt(2*w["a_brake"]*max(0., speed*hit-2.)))
+        return limit, ttc, thw
 
-    def _safe_speed(self, obs_vehicle, ev_transform, ev_speed, light_state, light_loc):
+    def _safe_speed(self, ev_transform, ev_speed, lateral, light_state, light_loc):
         """min(v_limit, v_curve, v_lead, v_red, v_stop): an IDM/RSS-like profile."""
         w = self._w
         v_des = w["v_max"]
@@ -179,19 +235,8 @@ class ValeoAction(object):
             pass
         v_des = min(v_des, details["v_curve"])
 
-        # --- lead vehicle: keep a time headway, not just a distance --------
-        hazard = self._lead(obs_vehicle)
-        if hazard is not None:
-            ego_extent = float(self._ego_vehicle.vehicle.bounding_box.extent.x)
-            sv_extent = float(hazard["extent"][0])
-            gap = float(hazard["delta_location"][0]) - ego_extent - sv_extent
-            # `absolute_velocity` is already expressed in the ego frame.
-            v_lead = float(hazard["absolute_velocity"][0])
-            target_gap = max(2.0, w["thw_target"] * max(ev_speed, 0.0))
-            v_safe = v_lead + (gap - target_gap) * w["follow_gain"]
-            details["v_lead"] = float(np.clip(v_safe, 0.0, w["v_max"]))
-            if gap <= 1.0:
-                details["v_lead"] = 0.0
+        details["v_lead"], details["ttc"], details["thw"] = self._conflicts(
+            ev_transform, ev_speed, lateral)
         v_des = min(v_des, details["v_lead"])
 
         # Match the stop/stuck check for a pedestrian crossing the ego lane.
@@ -245,15 +290,14 @@ class ValeoAction(object):
         forward_vec = np.array([np.cos(yaw), np.sin(yaw)])
         vel_vec = np.array([ev_vel.x, ev_vel.y])
         v_long = float(np.dot(vel_vec, forward_vec))
-        v_perp = float(abs(np.dot(vel_vec, np.array([-forward_vec[1], forward_vec[0]]))))
+        lateral = float(np.dot(vel_vec, [-forward_vec[1], forward_vec[0]]))
         speed = float(np.linalg.norm(vel_vec))
 
-        obs_vehicle = self.om_vehicle.get_observation()
         light_state, light_loc, _ = TrafficLightHandler.get_light_state(
             self._ego_vehicle.vehicle, offset=self._tl_offset, dist_threshold=18.0
         ) if getattr(TrafficLightHandler, "num_tl", 0) else (None, None, None)
 
-        v_des, v_details = self._safe_speed(obs_vehicle, ev_transform, v_long, light_state, light_loc)
+        v_des, v_details = self._safe_speed(ev_transform, v_long, lateral, light_state, light_loc)
 
         # ---------------------------------------------------------- efficiency
         psi_err = abs(np.deg2rad(trans_utils.cast_angle(ev_transform.rotation.yaw - wp_transform.rotation.yaw)))
@@ -294,23 +338,12 @@ class ValeoAction(object):
         r_time = 0.0 if v_des < 0.1 and abs(v_long) < 0.1 else -1.0
 
         # -------------------------------------------------------------- safety
-        # headway: TTC to the lead car (only when closing), plus time headway
+        ttc, thw = v_details["ttc"], v_details["thw"]
         r_headway = 0.0
-        ttc = float("inf")
-        thw = float("inf")
-        hazard = self._lead(obs_vehicle)
-        if hazard is not None:
-            ego_extent = float(self._ego_vehicle.vehicle.bounding_box.extent.x)
-            sv_extent = float(hazard["extent"][0])
-            gap = max(0.0, float(hazard["delta_location"][0]) - ego_extent - sv_extent)
-            v_lead = float(hazard["absolute_velocity"][0])
-            closing = max(0.0, v_long - v_lead)
-            ttc = gap / closing if closing > 1e-3 else float("inf")
-            thw = gap / max(v_long, 0.1)
-            if ttc < w["ttc_min"]:
-                r_headway -= float(np.clip((w["ttc_min"] - ttc) / w["ttc_min"], 0.0, 1.0))
-            if thw < w["thw_min"]:
-                r_headway -= 0.5 * float(np.clip((w["thw_min"] - thw) / w["thw_min"], 0.0, 1.0))
+        if ttc < w["ttc_min"]:
+            r_headway -= (w["ttc_min"] - ttc) / w["ttc_min"]
+        if thw < w["thw_min"]:
+            r_headway -= .5 * (w["thw_min"] - thw) / w["thw_min"]
         r_headway = float(np.clip(r_headway, -1.0, 0.0))
 
         outside = ego_info.get("outside_route_lane") or {}

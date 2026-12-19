@@ -1,0 +1,39 @@
+# @package train_envs
+# Offline HR/LEAD split. Each GPU entry keeps one server on a fixed map.
+- env_id: Bench2Drive-v0
+  env_configs: &short
+    carla_map: Town12
+    route_file: envs/carla_gym/envs/v2_routes/multitown/Town12.xml
+    full_route: true
+    max_tasks: 0
+    warmup_steps: 40000
+    warmup_vehicles: [0, 3]
+    actor_boxes: true
+    tile_stream_distance: 450.0
+    scene_distance_cap: 48.0
+    actor_activation_distance: 24.0
+    scenario_actors: all
+    weather_mode: xml
+    weather_group: train
+    weather_follow_route: true
+    num_zombie_vehicles: [16, 24]
+    num_zombie_walkers: [4, 8]
+  gpu: [0, 0, 0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    <<: *short
+    carla_map: Town13
+    route_file: envs/carla_gym/envs/v2_routes/multitown/Town13.xml
+  gpu: [0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    <<: *short
+    carla_map: Town15
+    route_file: envs/carla_gym/envs/v2_routes/multitown/Town15.xml
+  gpu: [0]
+- env_id: Bench2Drive-v0
+  env_configs:
+    <<: *short
+    carla_map: Town03
+    route_file: envs/carla_gym/envs/v2_routes/multitown/Town03.xml
+  gpu: [0]

@@ -16,6 +16,6 @@
     weather_mode: xml
     weather_group: train
     weather_follow_route: true
-    num_zombie_vehicles: [8, 16]
-    num_zombie_walkers: [0, 0]
+    num_zombie_vehicles: [16, 24]
+    num_zombie_walkers: [4, 8]
   gpu: [0, 0, 0, 0, 0, 0]

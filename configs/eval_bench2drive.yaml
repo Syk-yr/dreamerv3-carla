@@ -4,7 +4,7 @@ defaults:
   - override train_envs: b2d_220
   - _self_
 
-test_logdir: /root/autodl-tmp/HR-b2d-segment-v2
+test_logdir: /root/autodl-tmp/HR-b2d
 eval_checkpoint: latest  # Highest complete numbered checkpoint, resolved once per invocation.
 eval_suffix: ""
 route_ids: []            # XML IDs, e.g. [26537], empty selects all 220 in XML order.

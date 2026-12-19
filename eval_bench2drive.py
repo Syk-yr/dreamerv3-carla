@@ -18,7 +18,7 @@ from omegaconf import OmegaConf
 from envs.carla_gym.utils.server_utils import CarlaServerManager
 from envs.gym_carla_rlbirdview import _wait_carla_ready
 from utils.tools import set_seed_everywhere
-
+# python -u eval_bench2drive.py servers=4 eval_checkpoint=990000
 ROOT = Path(__file__).resolve().parent
 XML_SHA256 = '885debbc3d87f14351b521d8da0dc9d25fcee1f0d926ed1c92cc9ff62504ca45'
 
@@ -38,7 +38,8 @@ def pin_checkpoint(cfg, suite, xml):
     spec = dict(step=int(step), weights=str(weights), sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
                 model_config=json.loads((logdir / 'config.json').read_text()), seed=cfg.seed,
                 routes=str(xml), xml_sha256=hashlib.sha256(xml.read_bytes()).hexdigest(),
-                protocol='Bench2Drive 0.0.4 / privileged HR BEV', simulator_hz=suite.carla_fps,
+                protocol='Bench2Drive 0.0.4 / privileged HR BEV + static obstacles', simulator_hz=suite.carla_fps,
+                town15_parking='reserve ParkingExit slots',
                 hero=cfg.ev_id, observations={cfg.ev_id: obs}, wrapper=agent['env_wrapper']['kwargs'],
                 quality=cfg.carla_quality, no_rendering=cfg.no_rendering, server_args=cfg.carla_extra_args)
     if spec['xml_sha256'] != XML_SHA256 or suite.carla_fps != 20:
@@ -97,10 +98,28 @@ def run_shard(cfg, manifest, ids):
     from leaderboard.leaderboard_evaluator import LeaderboardEvaluator, RouteIndexer, StatisticsManager
     from leaderboard.utils import parked_vehicles
     from hr_bench2drive_agent import load_policy
+    from envs.carla_gym.utils.obstacles import reserve_parking, set_parked_visible
 
     class HREvaluator(LeaderboardEvaluator):
         def _setup_simulation(self, args):
             return client, cfg.timeout, tm
+
+        def _load_and_wait_for_world(self, args, town):
+            super()._load_and_wait_for_world(args, town)
+            scene = args.scenario
+            if town != 'Town15' or scene.type != 'ParkingExit':
+                return
+            # Town15 has baked-in cars in the slots reserved for the ego and two blockers.
+            params = scene.other_parameters
+            lane = self.world.get_map().get_waypoint(scene.trigger_points[0].location)
+            park = lane.get_left_lane() if params['direction']['value'] == 'left' else lane.get_right_lane()
+            front = park.next(float(params['front_vehicle_distance']['value']))[0]
+            rear = park.previous(float(params['behind_vehicle_distance']['value']))[0]
+            slots = [wp.transform for wp in (park, front, rear)]
+            self.parked_ids = reserve_parking(self.world, slots)
+            if self.parked_ids:
+                self.world.tick()
+                print(f'ParkingExit: reserved slots by hiding {len(self.parked_ids)} static cars')
 
         def _register_statistics(self, route_index, entry_status, crash_message=''):
             self.error = crash_message
@@ -139,6 +158,7 @@ def run_shard(cfg, manifest, ids):
             set_seed_everywhere(cfg.seed)
             args = SimpleNamespace(host='localhost', port=cfg.port, traffic_manager_port=cfg.port + 6000,
                                    traffic_manager_seed=cfg.seed, debug=0, timeout=cfg.timeout,
+                                   scenario=route.scenario_configs[0],
                                    track='MAP', record='', agent=str(ROOT / 'agent/hr_bench2drive_agent.py'),
                                    agent_config=str(manifest))
             # Use official scenario and statistics code without the GPU-wide cleanup in run().
@@ -148,8 +168,15 @@ def run_shard(cfg, manifest, ids):
             stats.save_progress(0, 1)
             route.index = 0
             runner.error = 'No statistics registered'
-            crashed = runner._load_and_run_scenario(args, route)
-            if crashed or runner.error:
+            runner.parked_ids = set()
+            try:
+                crashed = runner._load_and_run_scenario(args, route)
+            finally:
+                if runner.parked_ids:
+                    set_parked_visible(runner.world, runner.parked_ids, True)
+            # At 4000 ticks Bench2Drive scores an unfinished drive as Failed - TickRuntime.
+            # Commit that record and keep this worker on its remaining routes.
+            if crashed or runner.error not in ('', 'TickRuntime'):
                 raise RuntimeError(f'Route {rid} not saved: {runner.error or "simulation interrupted"}')
             stats.save_progress(1, 1)
             stats.compute_global_statistics()
