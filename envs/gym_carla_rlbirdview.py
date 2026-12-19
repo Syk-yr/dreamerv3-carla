@@ -225,7 +225,7 @@ def stop_carla_servers(env_configs):
             _owned_server_managers.remove(manager)
 
 
-def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
+def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False, collect_b2d=False):
     """Zero-arg factory building ONE single-agent CARLA env on env_cfg['port'].
 
     The factory is executed inside the Parallel worker process, so everything
@@ -276,6 +276,7 @@ def make_env_fn(cfg, env_cfg, bev_noise_config=None, evaluation=False):
             kwargs['task_seed'] += seed_offset
         env = env_wrapper(env, id_suffix=f"sim{port}", **kwargs)
         env.eval_mode = bool(evaluation)
+        env.collect_b2d = collect_b2d
         return env
 
     return thunk
@@ -341,6 +342,8 @@ def create_env(cfg, if_dummy=False, bev_noise_config=None):
         raise
 
 class RlBirdviewWrapper(gym.Wrapper):
+    collect_b2d = False
+
     def __init__(self, env, input_states=[], acc_as_action=False, id_suffix="", diagnostic_interval=0,
                  task_seed=None, timestamp_tolerance=0.001, **kwargs):
         assert len(env.obs_configs) == 1
@@ -731,6 +734,9 @@ class RlBirdviewWrapper(gym.Wrapper):
         obs = self.update_obs(obs, is_first=False, done = done, info = info,reward=reward)
         info["discount"] = np.float32(not obs["is_terminal"])
         info["sim_time"] = self.env.unwrapped.timestamp["relative_simulation_time"]
+        if self.collect_b2d:
+            from utils.b2d import measure
+            info["b2d_raw"] = measure(self.env.unwrapped, info, obs_ma[self._ev_id]["velocity"])
         if done and self.env.unwrapped.name == 'Bench2DriveEnv':
             info.update(self.env.unwrapped.episode_summary())
         obs = self.add_interaction_metrics(obs, ttc_hint=self.ttc_from_info(info))

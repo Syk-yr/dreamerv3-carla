@@ -1,0 +1,25 @@
+# Reuse the training BEV, state, action and server configuration.
+defaults:
+  - train_dreamer_remote
+  - override train_envs: b2d_220
+  - _self_
+
+test_logdir: /root/autodl-tmp/HR-b2d-segment-v2
+eval_checkpoint: latest  # Highest complete numbered checkpoint, resolved once per invocation.
+eval_suffix: ""
+route_ids: []            # XML IDs, e.g. [26537], empty selects all 220 in XML order.
+check_only: false
+bench_root: /root/autodl-tmp/Bench2Drive-0.0.4
+carla_python_api: /root/autodl-tmp/CARLA_0.9.15/PythonAPI/carla
+# Use UE4's standard renderer thread during the official world reloads.
+carla_extra_args: -RenderOffScreen -nosound -unattended
+servers: 4              # RPC ports: port + 5*i, Traffic Manager: RPC + 6000
+port: 34300
+kill_running: false
+seed: 0
+timeout: 300
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${test_logdir}/closed_loop/bench2drive/logs/${now:%Y%m%d_%H%M%S}

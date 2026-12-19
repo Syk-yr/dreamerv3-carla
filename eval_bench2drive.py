@@ -1,0 +1,320 @@
+"""Evaluate one frozen HR checkpoint on the official Bench2Drive 0.0.4 routes."""
+import fcntl
+import hashlib
+import json
+import os
+import runpy
+import sys
+import zipfile
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import carla
+import hydra
+import numpy as np
+from omegaconf import OmegaConf
+
+from envs.carla_gym.utils.server_utils import CarlaServerManager
+from envs.gym_carla_rlbirdview import _wait_carla_ready
+from utils.tools import set_seed_everywhere
+
+ROOT = Path(__file__).resolve().parent
+XML_SHA256 = '885debbc3d87f14351b521d8da0dc9d25fcee1f0d926ed1c92cc9ff62504ca45'
+
+
+def pin_checkpoint(cfg, suite, xml):
+    logdir = Path(cfg.test_logdir).expanduser().resolve()
+    step = cfg.eval_checkpoint
+    if step == 'latest':
+        numbered = sorted((int(p.stem) for p in logdir.glob('*.pt') if p.stem.isdecimal()), reverse=True)
+        step = next((i for i in numbered if zipfile.is_zipfile(logdir / f'{i}.pt')), None)
+        if step is None:
+            raise FileNotFoundError(f'No complete numbered checkpoint in {logdir}')
+    weights = logdir / f'{int(step)}.pt'
+    agent = OmegaConf.to_container(cfg.agent[cfg.actors[cfg.ev_id].agent], resolve=True)
+    obs = agent['obs_configs']
+    obs['birdview']['actor_boxes'] = suite.actor_boxes
+    spec = dict(step=int(step), weights=str(weights), sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
+                model_config=json.loads((logdir / 'config.json').read_text()), seed=cfg.seed,
+                routes=str(xml), xml_sha256=hashlib.sha256(xml.read_bytes()).hexdigest(),
+                protocol='Bench2Drive 0.0.4 / privileged HR BEV', simulator_hz=suite.carla_fps,
+                hero=cfg.ev_id, observations={cfg.ev_id: obs}, wrapper=agent['env_wrapper']['kwargs'],
+                quality=cfg.carla_quality, no_rendering=cfg.no_rendering, server_args=cfg.carla_extra_args)
+    if spec['xml_sha256'] != XML_SHA256 or suite.carla_fps != 20:
+        raise ValueError('Expected the official 220-route validation XML and 20 Hz simulation')
+    out = logdir / 'closed_loop' / 'bench2drive' / f"{int(step)}{cfg.eval_suffix}"
+    out.mkdir(exist_ok=True, parents=True)
+    return out, spec
+
+
+def inspect_routes(cfg, xml, spec):
+    from leaderboard.leaderboard_evaluator import RouteIndexer, RouteScenario
+    from envs.carla_gym.core.obs_manager.birdview.map_cache import load_map_data
+
+    indexer = RouteIndexer(str(xml), 1, '')
+    routes = {}
+    while indexer.peek():
+        route = indexer.get_next_config()
+        rid = int(route.name.split('_')[-1])
+        if rid in routes or len(route.scenario_configs) != 1:
+            raise ValueError(f'Invalid route {rid}')
+        routes[rid] = route
+    classes = {r.scenario_configs[0].type for r in routes.values()}
+    missing = classes - RouteScenario.get_all_scenario_classes(None).keys()
+    if len(routes) != 220 or missing:
+        raise RuntimeError(f'Found {len(routes)} routes. Missing scenario types: {missing}')
+    ids = [int(i) for i in cfg.route_ids] or list(routes)
+    if len(ids) != len(set(ids)) or not set(ids).issubset(routes):
+        raise ValueError('route_ids must be unique route IDs from the XML')
+    selected = set(ids)
+    ids = [i for i in routes if i in selected]
+    towns = Counter(routes[i].town for i in ids)
+    print(f'Bench2Drive: {len(routes)} routes, {len(classes)} types. Selected {len(ids)}: {dict(towns)}')
+    maps = ROOT / 'envs/carla_gym/core/obs_manager/birdview/maps'
+    ppm = spec['observations'][cfg.ev_id]['birdview']['pixels_per_meter']
+    for town in towns:
+        load_map_data(maps / f'{town}.h5', ppm)
+    return routes, ids
+
+
+def read_record(path, route):
+    data = json.loads(path.read_text())
+    record, = data['_checkpoint']['records']
+    if (data['entry_status'] != 'Finished' or record['route_id'] != route.name + '_rep0'
+            or record['town_name'] != route.town or record['scenario_name'] != route.scenario_configs[0].name
+            or not np.isfinite(list(record['scores'].values())).all()):
+        raise RuntimeError(f'Invalid or mismatched route result: {path}')
+    metric = path.parent.parent / 'metrics' / record['save_name'] / 'metric_info.json'
+    if not metric.is_file() or not metric.stat().st_size:
+        raise RuntimeError(f'Missing telemetry: {metric}')
+    return record
+
+
+def run_shard(cfg, manifest, ids):
+    """One process per port: CARLA's DataProvider and GameTime use module globals."""
+    from contextlib import redirect_stdout, redirect_stderr
+    from leaderboard.leaderboard_evaluator import LeaderboardEvaluator, RouteIndexer, StatisticsManager
+    from leaderboard.utils import parked_vehicles
+    from hr_bench2drive_agent import load_policy
+
+    class HREvaluator(LeaderboardEvaluator):
+        def _setup_simulation(self, args):
+            return client, cfg.timeout, tm
+
+        def _register_statistics(self, route_index, entry_status, crash_message=''):
+            self.error = crash_message
+            s = self.route_scenario
+            if s and s.list_scenarios:
+                self.scene = 'initialized'
+            elif s and s.missing_scenario_configurations:
+                self.scene = 'not_reached'
+            else:
+                self.scene = 'skipped'
+            super()._register_statistics(route_index, entry_status, crash_message)
+
+    out = manifest.parent
+    with (out / f'worker_{cfg.port}.log').open('a', buffering=1) as log, \
+            redirect_stdout(log), redirect_stderr(log):
+        _, spec = load_policy(str(manifest))
+        indexer = RouteIndexer(spec['routes'], 1, ','.join(map(str, ids)))
+        client = carla.Client('localhost', cfg.port)
+        client.set_timeout(cfg.timeout)
+        client.get_world().apply_settings(carla.WorldSettings(
+            synchronous_mode=True, fixed_delta_seconds=1. / LeaderboardEvaluator.frame_rate,
+            deterministic_ragdolls=True, spectator_as_ego=False, no_rendering_mode=cfg.no_rendering))
+        tm = client.get_trafficmanager(cfg.port + 6000)
+        tm.set_synchronous_mode(True)
+        tm.set_hybrid_physics_mode(True)
+        # RouteScenario filters these module-level parking lists in place.
+        parking = {k: v for k, v in vars(parked_vehicles).items() if k.startswith('Town')}
+        while indexer.peek():
+            route = indexer.get_next_config()
+            rid = int(route.name.split('_')[-1])
+            dest = out / 'routes' / f'{rid}.json'
+            if rid not in ids or dest.exists():
+                raise RuntimeError(f'Unexpected or duplicate route {rid}')
+            if route.town in parking:
+                setattr(parked_vehicles, route.town, parking[route.town].copy())
+            set_seed_everywhere(cfg.seed)
+            args = SimpleNamespace(host='localhost', port=cfg.port, traffic_manager_port=cfg.port + 6000,
+                                   traffic_manager_seed=cfg.seed, debug=0, timeout=cfg.timeout,
+                                   track='MAP', record='', agent=str(ROOT / 'agent/hr_bench2drive_agent.py'),
+                                   agent_config=str(manifest))
+            # Use official scenario and statistics code without the GPU-wide cleanup in run().
+            tmp = dest.with_suffix('.pending')
+            stats = StatisticsManager(str(tmp), str(dest.with_suffix('.log')))
+            runner = HREvaluator(args, stats)
+            stats.save_progress(0, 1)
+            route.index = 0
+            runner.error = 'No statistics registered'
+            crashed = runner._load_and_run_scenario(args, route)
+            if crashed or runner.error:
+                raise RuntimeError(f'Route {rid} not saved: {runner.error or "simulation interrupted"}')
+            stats.save_progress(1, 1)
+            stats.compute_global_statistics()
+            stats.validate_and_write_statistics(runner.sensors_initialized, False)
+            record = read_record(tmp, route)
+            # Keep upstream scores unchanged, but never hide a skipped scenario.
+            data = json.loads(tmp.read_text())
+            data['_checkpoint']['records'][0]['scenario_status'] = runner.scene
+            tmp.write_text(json.dumps(data, indent=2, allow_nan=False))
+            tmp.replace(dest)
+            print(f"[{cfg.port}] {rid} {route.town} {runner.scene} {record['status']} {record['scores']}",
+                  file=sys.__stdout__, flush=True)
+
+
+def drive(cfg, manifest, pending):
+    import multiprocessing as mp
+    import signal
+    import time
+
+    n = min(int(cfg.servers), len(pending))
+    if n < 1 or len(cfg.train_envs) != 1 or cfg.kill_running:
+        raise ValueError('Use servers>=1, one Bench2Drive preset and kill_running=false')
+    envs = OmegaConf.create(OmegaConf.to_container(cfg.train_envs, resolve=True))
+    envs[0].gpu = [envs[0].gpu[0]] * n
+    server = CarlaServerManager(cfg.carla_sh_path, port=cfg.port, configs=envs,
+                                extra_args=cfg.carla_extra_args, quality=cfg.carla_quality,
+                                run_user=cfg.carla_run_user)
+    shards = {env['port']: pending[i::n] for i, env in enumerate(server.env_configs)}
+    children = {}
+    retried = set()
+
+    def launch(port):
+        worker = SimpleNamespace(port=port, timeout=cfg.timeout, seed=cfg.seed, no_rendering=cfg.no_rendering)
+        proc = mp.get_context('spawn').Process(target=run_shard, args=(worker, manifest, shards[port]))
+        proc.start()
+        children[port] = proc
+
+    print('Evaluation routes by RPC port:', {p: len(ids) for p, ids in shards.items()}, flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        server.start(lambda s: _wait_carla_ready(s['port'], timeout=cfg.timeout,
+                                                 check_running=server.check_running,
+                                                 no_rendering=cfg.no_rendering))
+        for port in shards:
+            launch(port)
+        while children:
+            time.sleep(1)
+            for port, proc in list(children.items()):
+                if proc.is_alive():
+                    try:
+                        server.check_running(port)
+                        continue
+                    except ConnectionError:  # UE4 exited; do not wait for a blocked RPC timeout.
+                        proc.terminate()
+                proc.join()
+                del children[port]
+                todo = [i for i in shards[port] if not (manifest.parent / 'routes' / f'{i}.json').is_file()]
+                if not todo:
+                    continue
+                if todo[0] in retried:
+                    print(f'Worker {port} stopped. See worker_{port}.log and resume remaining routes.', flush=True)
+                    continue
+                retried.add(todo[0])
+                shards[port] = todo
+                print(f'Restarting only evaluation port {port} at route {todo[0]}', flush=True)
+                server.restart(port)
+                launch(port)
+    finally:
+        for proc in children.values():
+            if proc.is_alive():
+                proc.terminate()
+            proc.join(timeout=5)
+        server.stop()
+
+
+def aggregate(out, routes, xml, bench):
+    from statistics import mean
+    records = []
+    for rid, route in routes.items():
+        path = out / 'routes' / f'{rid}.json'
+        if path.is_file():
+            records.append(read_record(path, route))
+
+    def summarize(rows):
+        # Same success criterion as tools/merge_route_json.py. Partial runs use their actual count.
+        success = sum(r['status'] in ('Completed', 'Perfect') and
+                      not any(v for k, v in r['infractions'].items() if k != 'min_speed_infractions')
+                      for r in rows)
+        return dict(n=len(rows), success=success, sr=success / len(rows),
+                    ds=mean(r['scores']['score_composed'] for r in rows),
+                    rc=mean(r['scores']['score_route'] for r in rows))
+
+    if not records:
+        return
+    result = dict(complete=len(records) == 220, **summarize(records))
+    result['by_town'] = {t: summarize([r for r in records if r['town_name'] == t])
+                         for t in sorted({r['town_name'] for r in records})}
+    for state in ('skipped', 'not_reached'):
+        result[state] = [r['route_id'] for r in records if r.get('scenario_status') == state]
+    if result['skipped']:
+        print('WARNING: upstream skipped scenarios. Check these route IDs:', result['skipped'], flush=True)
+    if result['complete']:
+        # The upstream merger divides by 220 even on a subset, so call it only on the exact set.
+        folder = out / 'routes'
+        if {f.stem for f in folder.glob('*.json')} - {'merged'} != {str(i) for i in routes}:
+            raise ValueError('Unexpected JSON in the route directory')
+        runpy.run_path(str(bench / 'tools/merge_route_json.py'))['merge_route_json'](str(folder))
+        merged = out / 'merged.json'
+        (folder / 'merged.json').replace(merged)
+        official = json.loads(merged.read_text())
+        result.update(ds=official['driving score'], sr=official['success rate'])
+        metrics = runpy.run_path(str(bench / 'tools/efficiency_smoothness_benchmark.py'))
+        data, eff = metrics['read_from_json'](str(merged), str(out / 'metrics'))
+        result['efficiency'] = mean(eff) if eff else None
+        result['smoothness'] = mean(metrics['seg_compute_comfort_metric'](**x) for x in data)
+        runpy.run_path(str(bench / 'tools/ability_benchmark.py'))['main'](
+            SimpleNamespace(file=str(xml), result_file=str(merged)))
+    (out / 'summary.json').write_text(json.dumps(result, indent=2, allow_nan=False))
+    print(json.dumps(result), flush=True)
+
+
+@hydra.main(config_path='configs', config_name='eval_bench2drive', version_base='1.1')
+def main(cfg):
+    bench = Path(cfg.bench_root).resolve()
+    suite = cfg.train_envs[0].env_configs
+    xml = bench / suite.route_file
+    out, spec = pin_checkpoint(cfg, suite, xml)
+    os.environ.update(CARLA_ROOT=str(Path(cfg.carla_sh_path).resolve().parent),
+                      LEADERBOARD_ROOT=str(bench / 'leaderboard'),
+                      SCENARIO_RUNNER_ROOT=str(bench / 'scenario_runner'),
+                      SAVE_PATH=str(out / 'metrics'), IS_BENCH2DRIVE='True')
+    sys.path[:0] = [str(ROOT / 'agent'), str(bench / 'leaderboard'),
+                    str(bench / 'scenario_runner'), cfg.carla_python_api]
+    os.chdir(bench)  # The official weather lookup uses leaderboard/data/weather.xml.
+    from hr_bench2drive_agent import load_policy
+
+    with (out / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        manifest = out / 'manifest.json'
+        if manifest.exists() and json.loads(manifest.read_text()) != spec:
+            raise ValueError('Weights or configuration changed. Set a new eval_suffix.')
+        if not manifest.exists():
+            manifest.write_text(json.dumps(spec, indent=2))
+        (out / 'routes').mkdir(exist_ok=True)
+        print(f"Checkpoint: {spec['weights']} | output: {out}", flush=True)
+        routes, ids = inspect_routes(cfg, xml, spec)
+        pending = []
+        for rid in ids:
+            path = out / 'routes' / f'{rid}.json'
+            if path.exists():
+                read_record(path, routes[rid])
+            else:
+                pending.append(rid)
+        print(f'Pending {len(pending)}/{len(ids)} selected routes', flush=True)
+        if cfg.check_only:
+            load_policy(str(manifest))
+            print('HR weights loaded strictly. Evaluation mode, no exploration.', flush=True)
+            return
+        if pending:
+            drive(cfg, manifest, pending)
+        aggregate(out, routes, xml, bench)
+        missing = [i for i in ids if not (out / 'routes' / f'{i}.json').is_file()]
+        if missing:
+            raise RuntimeError(f'Incomplete evaluation. Run the same command to resume {len(missing)} routes.')
+
+
+if __name__ == '__main__':
+    main()

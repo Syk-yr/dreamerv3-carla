@@ -1,4 +1,4 @@
-defaults:
+defaults: # python -u dreamer.py --configs b2d
   logdir: '/root/autodl-tmp/HR-b2d3'
   traindir: null
   evaldir: null
@@ -7,7 +7,7 @@ defaults:
   offline_evaldir: ''
   seed: 1000
   deterministic_run: False
-  steps: 5e5
+  steps: 1e6
   parallel: True  # one process per CARLA sim; needs utils/parallel.py callable ctor
   eval_every: 5000
   eval_episode_num: 10
@@ -157,6 +157,13 @@ defaults:
   distracting_cs_intensity: 0.1
 
 
+
+# Independent 10 Hz CARLA run. Enable with python -u dreamer.py --configs b2d
+b2d:
+  logdir: '/root/autodl-tmp/HR-b2d-segment-v2'
+  carla_fps: 10
+  grad_heads: ['reward', 'cont', 'risk', 'b2d']
+  b2d_scale: 0.15
 
 continuous:
   dyn_discrete: 0

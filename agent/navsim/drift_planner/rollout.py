@@ -1,6 +1,8 @@
 """10 Hz inverse bicycle bridge and explicit, candidate-conditioned HRSSM score."""
 import torch
 
+from net.b2d import rollout, score_segments
+
 
 def kinematic_bridge(poses, speed, wheelbase, steer_limit, horizon, accel, brake, max_speed):
     """[B,M,8,3] NAVSIM x-forward/y-left/yaw -> [B,M,H,2] CARLA signed pedal/steer.
@@ -68,15 +70,11 @@ def route_progress(endpoint, route, distance_budget, max_travel):
 
 
 @torch.no_grad()
-def evaluate_modes(wm, posterior, actions, progress, comfort, risk_horizon, reward_scale):
+def evaluate_modes(wm, posterior, actions, progress, comfort, risk_horizon, reward_scale, has_traffic=None):
     """Run H recurrent priors on a flat B*M batch. Share the real posterior, never the imagined state."""
     batch, modes, horizon, _ = actions.shape
     state = {k: v.repeat_interleave(modes, dim=0) for k, v in posterior.items()}
-    features = []
-    for action in actions.reshape(batch*modes, horizon, 2).unbind(1):
-        state = wm.dynamics.img_step(state, action.contiguous().clone(), sample=False)
-        features.append(wm.dynamics.get_feat(state))
-    feat = torch.stack(features, dim=1)
+    feat = rollout(wm.dynamics, state, actions.reshape(batch*modes, horizon, 2))
     shape = (batch, modes, horizon)
     reward = wm.heads["reward"](feat).mode().reshape(shape)
     cont = wm.heads["cont"](feat).mean.reshape(shape).clamp(0, 1)
@@ -87,8 +85,12 @@ def evaluate_modes(wm, posterior, actions, progress, comfort, risk_horizon, rewa
     weights = torch.cat((torch.ones_like(cont[..., :1]), cont[..., :-1].cumprod(-1)), -1)
     utility = (1 + ((reward * weights).mean(-1) / reward_scale).tanh()) / 2
     score = (1 - danger) * survival * (5 * progress + 5 * utility + 2 * comfort) / 12
-    return dict(score=score, danger=danger, survival=survival, reward_utility=utility,
-                progress=progress, comfort=comfort)
+    parts = dict(score=score, danger=danger, survival=survival, reward_utility=utility,
+                 progress=progress, comfort=comfort)
+    if "b2d" in wm.heads:
+        parts["legacy_score"] = score
+        parts.update(score_segments(wm.heads["b2d"], feat, batch, modes, has_traffic))
+    return parts
 
 
 def comfort_score(actions, lateral_accel, last_pedal, accel, brake):

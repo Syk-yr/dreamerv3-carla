@@ -13,6 +13,7 @@ import torch
 from agent.navsim.drift_planner.rollout import comfort_score, evaluate_modes, kinematic_bridge, route_progress
 from navsim_test import run_planner
 from net.models import WorldModel
+from utils.b2d import BG_SPEED
 from utils.dataset import add_to_cache, erase_over_episodes, load_episodes, make_dataset, save_episodes
 from utils.risk import configure as configure_risk
 from utils.tools import set_seed_everywhere
@@ -89,7 +90,7 @@ def nav_routes(raw, device):
 
 
 @torch.no_grad()
-def replan(planner, wm, post, last_action, raw, geometry, bridge, opts, run, trust_world):
+def replan(planner, wm, post, last_action, raw, geometry, bridge, opts, run, trust_world, has_traffic=None):
     poses, logits = planner.predict_candidates(raw)
     device = poses.device
     speed_np = np.array([max(0, o["velocity"]["vel_xy"][0]) for o in raw], np.float32)
@@ -105,7 +106,7 @@ def replan(planner, wm, post, last_action, raw, geometry, bridge, opts, run, tru
     budget = 0.1 * speed_path.sum(-1)
     progress = route_progress(xy[:, :, -1], nav_routes(raw, device), budget, run.max_speed * opts.horizon * 0.1)
     comfort = comfort_score(actions, lateral, last_action[:, 0], opts.accel, opts.brake)
-    parts = evaluate_modes(wm, post, actions, progress, comfort, wm._config.risk_horizon, opts.reward_scale)
+    parts = evaluate_modes(wm, post, actions, progress, comfort, wm._config.risk_horizon, opts.reward_scale, has_traffic)
     score = parts["score"]
     if not torch.isfinite(score).all():
         raise ValueError("Non-finite HRSSM trajectory score")
@@ -135,6 +136,10 @@ def drive(cfg, envs, ports, planner, run, period, write, obs):
         bridge = torch.compile(bridge, mode="reduce-overhead", fullgraph=True)
     n = len(ports)
     age = np.zeros(n, dtype=int)
+    collect_b2d = "b2d" in wm.heads
+    has_traffic = np.zeros(n, dtype=bool)
+    if collect_b2d:
+        envs.set_attr("collect_b2d", True)
     geometry = [None] * n
     pending = np.zeros((n, opts.horizon, 2), np.float32)
     previous = torch.zeros(n, 2, device=config.device)
@@ -171,7 +176,7 @@ def drive(cfg, envs, ports, planner, run, period, write, obs):
                 start = time.perf_counter()
                 pending[due], diagnostic = replan(planner, wm, {k: v[due] for k, v in post.items()},
                                                   previous[due], raw, [geometry[i] for i in due],
-                                                  bridge, opts, run, trust_world)
+                                                  bridge, opts, run, trust_world, has_traffic[due])
                 elapsed_ms = (time.perf_counter() - start) * 1000
                 for row, i in enumerate(due):
                     write(dict(event="plan", port=ports[i], tick=tick, episode_step=int(age[i]), controls=pending[i].tolist(),
@@ -183,6 +188,8 @@ def drive(cfg, envs, ports, planner, run, period, write, obs):
             age += 1
             tick += 1
             for i, info in enumerate(infos):
+                if collect_b2d:
+                    has_traffic[i] = not dones[i] and info["b2d_raw"][BG_SPEED] >= .5
                 write(dict(event="step", port=ports[i], tick=tick, action=actions[i], sim_time=info["sim_time"], reward=float(rewards[i]),
                            done=bool(dones[i]), route_completion=info.get("route_completion"),
                            outcome=info.get("terminal_debug", {}).get("outcome") if dones[i] else None))
@@ -190,6 +197,8 @@ def drive(cfg, envs, ports, planner, run, period, write, obs):
                     result = info["terminal_observation"] if dones[i] else {k: v[i] for k, v in obs.items()}
                     row = replay_row(result, actions[i], rewards[i], info["sim_time"], done=dones[i],
                                      terminal=dones[i] and result["is_terminal"], collision=info.get("collision") is not None)
+                    if collect_b2d:
+                        row["b2d_raw"] = info["b2d_raw"]
                     key = episode_ids[i]
                     add_to_cache(active, key, row)
                     if dones[i]:

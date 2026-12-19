@@ -6,6 +6,7 @@ import collections
 import io
 
 from utils.risk import annotate_episode, score_from_distance
+from utils.b2d import label_episode
 
 def convert(value, precision=32):
     value = np.array(value)
@@ -105,7 +106,7 @@ def sample_episodes(episodes, length, seed=0, risk_event_fraction=0.0,
                 ret = {
                     k: np.asarray(v[index : min(index + length, total)]).copy()
                     for k, v in episode.items()
-                    if "log_" not in k
+                    if "log_" not in k and k != "b2d_raw"
                 }
                 if "is_first" in ret:
                     ret["is_first"][0] = True
@@ -118,7 +119,7 @@ def sample_episodes(episodes, length, seed=0, risk_event_fraction=0.0,
                         ret[k], v[index : min(index + possible, total)], axis=0
                     )
                     for k, v in episode.items()
-                    if "log_" not in k
+                    if "log_" not in k and k != "b2d_raw"
                 }
                 if "is_first" in ret:
                     ret["is_first"][size] = True
@@ -170,6 +171,8 @@ def save_episodes(directory, episodes):
         # one pass over the finished episode: the only place where the whole
         # future is known, so this is where `risk_dist` is built
         annotate_episode(episode)
+        if "b2d_raw" in episode:
+            episode["b2d"] = label_episode(episode)
         for key, values in episode.items():
             if isinstance(values, list):
                 episode[key] = np.asarray(values)
@@ -199,6 +202,9 @@ def from_generator(generator, batch_size):
         yield data
 
 def make_dataset(episodes, config):
+    if getattr(config, "b2d_scale", 0) > 0:
+        if any(ep["is_last"][-1] and "b2d" not in ep for ep in episodes.values()):
+            raise ValueError("B2D labels are missing. Use a separate B2D replay directory.")
     generator = sample_episodes(
         episodes, config.batch_length, seed=config.seed,
         risk_event_fraction=getattr(config, "risk_event_fraction", 0.0),

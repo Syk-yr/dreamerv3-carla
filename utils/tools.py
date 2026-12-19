@@ -129,6 +129,8 @@ def simulate(
             transition["reward"] = r
             transition["discount"] = info.get("discount", np.array(1 - float(d)))
             transition["success"] = info.get("success", 0.0)
+            if "b2d_raw" in info:
+                transition["b2d_raw"] = info["b2d_raw"]
             if reset_pool is not None:
                 transition["sim_time"] = info["sim_time"]
                 transition["is_demo"] = prefill

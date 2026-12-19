@@ -9,6 +9,7 @@ from kornia.augmentation import CenterCrop, RandomAffine, RandomCrop, RandomResi
 from kornia.filters import GaussianBlur2d
 
 import net.networks as networks
+from net.b2d import make_head as make_b2d_head, segment_loss
 from net.utils import *
 
 to_np = lambda x: x.detach().cpu().numpy()
@@ -292,6 +293,8 @@ class WorldModel(nn.Module):
             _init_risk_head_bias(
                 self.heads["risk"], getattr(config, "risk_dist_cap", 50.0)
             )
+        if getattr(config, "b2d_scale", 0) > 0:
+            self.heads["b2d"] = make_b2d_head(feat_size)
         for name in config.grad_heads:
             assert name in self.heads, name
             
@@ -392,6 +395,8 @@ class WorldModel(nn.Module):
                 feat = self.dynamics.get_feat(post)
                 preds = {}
                 for name, head in self.heads.items():
+                    if name == "b2d":
+                        continue  # Trained on multi-step priors below.
                     grad_head = name in self._config.grad_heads
                     inp = feat if grad_head else feat.detach()
                     pred = head(inp)
@@ -427,6 +432,8 @@ class WorldModel(nn.Module):
                     losses["mbr"] = self.MBR.spr_loss(post_cont_feat, true_post_cont_feat) * self._scales.get("mbr", 1.0)
                 if not self._config.nosimsr:
                     losses['simsr'] = self.update_SimSR(feat, true_post_feat, prior_feat, true_prior_feat, data) * self._scales.get("simsr", 1.0)
+                if "b2d" in self.heads:
+                    losses["b2d"] = self._config.b2d_scale * segment_loss(self, post, data)
                 model_loss = sum(losses.values()) + kl_loss
             metrics = self._model_opt(model_loss, self.parameters())
 

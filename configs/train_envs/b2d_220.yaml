@@ -1,0 +1,8 @@
+# @package train_envs
+# The official evaluator loads each town, weather and scenario from the XML.
+- env_id: Bench2Drive-0.0.4
+  env_configs:
+    route_file: leaderboard/data/bench2drive_0.0.4_val.xml
+    carla_fps: 20
+    actor_boxes: true
+  gpu: [0]

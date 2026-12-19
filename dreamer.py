@@ -82,6 +82,11 @@ def get_cfg(argv=None):
 @hydra.main(config_path='configs', config_name='train_dreamer_remote.yaml')
 def main(cfg):
     config = _dreamer_config
+    collect_b2d = getattr(config, "b2d_scale", 0) > 0
+    if not collect_b2d and "b2d" in config.grad_heads:
+        config.grad_heads = tuple(k for k in config.grad_heads if k != "b2d")
+    if collect_b2d and (config.carla_fps != 10 or config.action_repeat != 1):
+        raise ValueError("B2D supervision requires 10 Hz and action_repeat=1")
     configure_risk_labels(
         config.risk_horizon, config.risk_dist_cap, config.risk_ttc_safe
     )
@@ -147,7 +152,7 @@ def main(cfg):
         if bev_noise_config is not None:
             env_bev_noise_config = dict(bev_noise_config)
             env_bev_noise_config["seed"] += env_idx
-        env_fns.append(make_env_fn(cfg, env_cfg, env_bev_noise_config))
+        env_fns.append(make_env_fn(cfg, env_cfg, env_bev_noise_config, collect_b2d=collect_b2d))
 
     if config.parallel:
         train_envs = [
