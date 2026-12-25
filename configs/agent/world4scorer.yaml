@@ -1,0 +1,9 @@
+# @package agent.world4scorer
+defaults:
+  - /agent/world4scorer/obs_configs: b2d
+  - _self_
+entry_point: agent.world4scorer.adapter:World4Scorer
+kwargs:
+  checkpoint: /root/autodl-tmp/HR-discorl/weights/w4s_b2d_route_tp_ep14_stripped.ckpt
+  route_weight: 4.0
+  vision_bf16: true

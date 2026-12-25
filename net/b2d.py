@@ -20,9 +20,15 @@ def make_head(features):
     return head
 
 
-def rollout(dynamics, state, actions):
+def rollout(dynamics, state, actions=None, *, actor=None):
+    """Predict s1..sH from replay actions or the actor on each predicted state."""
     features = []
-    for action in actions.unbind(1):
+    horizon = HORIZONS[-1] if actor is not None else actions.size(1)
+    for t in range(horizon):
+        if actor is None:
+            action = actions[:, t]
+        else:
+            action = actor(dynamics.get_feat(state).detach()).mode()
         # img_step clips its argument in place.
         state = dynamics.img_step(state, action.clone(), sample=False)
         if "logit" in state and state["logit"].requires_grad:
@@ -50,6 +56,18 @@ def predict(head, feat, lengths=None, *, return_logits=False):
     risk = peak.gather(1, index.expand(-1, -1, 4))
     logits = torch.cat((risk, raw[:, feat.size(1):, 4:]), -1)
     return logits if return_logits else logits.sigmoid()
+
+
+def actor_collision_loss(wm, actor, imag_state, weights):
+    # Evenly spaced posterior starts bound the extra rollout cost without sampling RNG.
+    stride = (weights.size(1) + 255) // 256
+    anchors = slice(stride // 2, None, stride)
+    state = {k: v[0, anchors].detach() for k, v in imag_state.items()}
+    feat = rollout(wm.dynamics, state, actor=actor)
+    collision = predict(wm.heads["b2d"], feat)[..., 0]
+    risk = (collision * collision.new_tensor((.2, .4, .4))).sum(-1)
+    # weights[1] includes only continuation at s0. Never mask a predicted crash at s1..sH.
+    return (weights[1, anchors, 0] * risk).mean(), risk
 
 
 def _sample_anchors(eligible, events):

@@ -1,0 +1,25 @@
+# @package agent.world4scorer.obs_configs
+# B2D camera rig in CARLA coordinates (right-positive y). One frame per tick.
+rgb_front: &camera
+  module: camera.rgb
+  width: 1600
+  height: 900
+  fov: 70.0
+  location: [0.80, 0.00, 1.60]
+  rotation: [0.0, 0.0, 0.0]
+  sensor_tick: 0.0
+  include_timestamp: true
+  distort_images: true
+rgb_back:
+  <<: *camera
+  location: [-2.00, 0.00, 1.60]
+  rotation: [0.0, 0.0, 180.0]
+  fov: 110.0
+rgb_front_left:
+  <<: *camera
+  location: [0.27, -0.55, 1.60]
+  rotation: [0.0, 0.0, -55.0]
+rgb_front_right:
+  <<: *camera
+  location: [0.27, 0.55, 1.60]
+  rotation: [0.0, 0.0, 55.0]

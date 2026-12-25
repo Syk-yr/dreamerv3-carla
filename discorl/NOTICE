@@ -1,0 +1,16 @@
+HR DiscoRL integration
+
+Adapted from the world4scorer branch of Syk-yr/dreamerv3-carla
+https://github.com/Syk-yr/dreamerv3-carla/tree/04c25d8aeb511f442b112052b647b6e04488f166
+Upstream DiscoRL copyright 2025 Google LLC. See core/LICENSE (Apache 2.0).
+
+core/ contains a subset of the PyTorch implementation in disco_rl/.
+The HR port redirects package imports, seeds CPU initialization locally,
+carries per-action discounts into the value targets and reports importance ratios.
+core/checkpoint/disco_103.npz is the original archive, unchanged.
+tests/numpy_reference.py and the numerical test adapt the upstream test suite.
+The HR environment, online planner bridge, controller integration, objectives,
+validation and checkpoint handling are described in ../docs/discorl.md.
+
+The World4Scorer subset is in ../agent/world4scorer. See its LICENSE and
+NOTICE. No pretrained World4Scorer, CARLA or route dataset is redistributed.

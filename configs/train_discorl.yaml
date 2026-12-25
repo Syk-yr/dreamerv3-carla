@@ -1,0 +1,39 @@
+# python train_discorl.py              | python train_discorl.py eval
+# Inherit HR's server launcher, ValeoAction reward, terminal and route catalog.
+defaults:
+  - train_dreamer_remote
+  - override agent: world4scorer
+  - _self_
+
+planner: world4scorer
+actors:
+  hero:
+    agent: ${planner}
+port: 34200
+no_rendering: false
+controller: hr                   # HR NAVSIM tracking, or b2d for the short-horizon PID
+carla_quality: Epic
+carla_extra_args: -RenderOffScreen -nosound -unattended -graphicsadapter=0
+kill_running: false
+device: cuda:0
+logdir: /root/autodl-tmp/HR-discorl/${planner}/${mode}
+mode: meta                      # meta, frozen or ac (actor-critic control)
+rule_from: null                 # optional .pt or .npz, transfer only the update rule
+steps: 1000                     # total update cycles, including restored cycles
+episodes: 39                    # evaluation only, 0 = all routes
+towns: [Town03, Town12, Town15] # one HR server at a time
+town_cycles: 3
+route_split: road               # group shared 15 m sections, or id for an ablation
+sampler: balanced               # balanced families and sqrt-weighted towns, or uniform
+traffic: standard               # standard, dense, or mixed for training
+support_episodes: 2
+save_every: 1
+discount: 0.997                 # per HR physics tick
+reward_scale: 0.05
+temperature: 0.5
+residual_cap: 0.25
+xy_std: [0.06, 0.035]           # metres per 0.5 s XY increment
+xy_cost: 0.0                    # optional extra support XY policy gradient, try 0.05 separately
+generator_lr: 0.00002
+head_lr: 0.0003
+meta_lr: 0.0001

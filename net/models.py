@@ -9,7 +9,7 @@ from kornia.augmentation import CenterCrop, RandomAffine, RandomCrop, RandomResi
 from kornia.filters import GaussianBlur2d
 
 import net.networks as networks
-from net.b2d import make_head as make_b2d_head, segment_loss
+from net.b2d import actor_collision_loss, make_head as make_b2d_head, segment_loss
 from net.utils import *
 
 to_np = lambda x: x.detach().cpu().numpy()
@@ -514,9 +514,10 @@ class ImagBehavior(nn.Module):
         self._risk_tau = max(1.0, float(getattr(config, "risk_horizon", 10)) / 2.0)
         self._actor_risk_scale = float(getattr(config, "actor_risk_scale", 0.0))
         if self._actor_risk_scale > 0 and (
-            config.task != "carla" or config.num_actions != 2 or "risk" not in world_model.heads
+            config.task != "carla" or config.num_actions != 2
+            or not ("b2d" in world_model.heads or "risk" in world_model.heads)
         ):
-            raise ValueError("actor_risk_scale requires CARLA [acc, steer] and the risk head")
+            raise ValueError("actor_risk_scale requires CARLA [acc, steer] and a b2d or risk head")
         if config.dyn_discrete:
             feat_size = config.dyn_stoch * config.dyn_discrete + config.dyn_deter
         else:
@@ -765,19 +766,23 @@ class ImagBehavior(nn.Module):
             metrics["actor_state_entropy"] = to_np(torch.mean(state_entropy))
         actor_loss = -torch.mean(weights[:-1] * actor_target)
         if self._actor_risk_scale > 0:
-            # a[t] produces s[t+1]. Average danger over the two-hot bins so a
-            # short time-to-collision is not hidden by the safe-distance tail.
-            with torch.no_grad():
-                pred = self._world_model.heads["risk"](imag_feat[1:])
-                steps = pred.transbwd(pred.buckets).clamp_min(0)
-                danger = (pred.probs @ torch.exp(-steps / self._risk_tau)).unsqueeze(-1)
-                floor = np.exp(-self._config.risk_dist_cap / self._risk_tau)
-                danger = ((danger - floor) / (1 - floor)).clamp(0, 1)
-            # Only push the longitudinal mean down to -danger. Leave stronger
-            # braking, steering and the policy's exploration variance unconstrained.
-            acc = policy.mode()[:-1, ..., :1]
-            excess = F.relu(acc + danger) * 0.5
-            risk_loss = (weights[:-1] * danger * excess.square()).mean()
+            if "b2d" in self._world_model.heads:
+                risk_loss, danger = actor_collision_loss(self._world_model, self.actor, imag_state, weights)
+            else:
+                # Preserve the original longitudinal constraint for non-B2D runs.
+                # a[t] produces s[t+1]. Average danger over the two-hot bins so a
+                # short time-to-collision is not hidden by the safe-distance tail.
+                with torch.no_grad():
+                    pred = self._world_model.heads["risk"](imag_feat[1:])
+                    steps = pred.transbwd(pred.buckets).clamp_min(0)
+                    danger = (pred.probs @ torch.exp(-steps / self._risk_tau)).unsqueeze(-1)
+                    floor = np.exp(-self._config.risk_dist_cap / self._risk_tau)
+                    danger = ((danger - floor) / (1 - floor)).clamp(0, 1)
+                # Only push the longitudinal mean down to -danger. Leave stronger
+                # braking, steering and the policy's exploration variance unconstrained.
+                acc = policy.mode()[:-1, ..., :1]
+                excess = F.relu(acc + danger) * 0.5
+                risk_loss = (weights[:-1] * danger * excess.square()).mean()
             actor_loss = actor_loss + self._actor_risk_scale * risk_loss
             metrics["actor_risk_loss"] = to_np(risk_loss)
             metrics["actor_danger"] = to_np(danger.mean())

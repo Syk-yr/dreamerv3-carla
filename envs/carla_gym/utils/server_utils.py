@@ -95,10 +95,14 @@ class CarlaServerManager():
         import shlex
         path = system.path.expanduser(self._carla_sh_str)
         args = shlex.split(self._extra_args)
-        if retry and '-norenderthread' in args:
-            # This build can segfault during single-threaded renderer startup.
+        # In the remote 0.9.15 build these maps have crashed in load_world
+        # with -norenderthread. Keep Town12's separate render-fence workaround.
+        town = cfg.get('env_configs', {}).get('carla_map')
+        use_threads = (self._run_user and cfg.get('env_id') == 'Bench2Drive-v0'
+                       and town in ('Town03', 'Town13', 'Town15'))
+        if (retry or use_threads) and '-norenderthread' in args:
             args.remove('-norenderthread')
-            log.warning("Retrying port %s with the default renderer threads", cfg['port'])
+            log.info("Using default renderer threads for %s on port %s", town, cfg['port'])
         cmd = ['bash', path, f'-fps={fps}', f'-quality-level={self._quality}',
                f'-carla-rpc-port={cfg["port"]}', *args]
         env = system.environ.copy()
