@@ -88,7 +88,11 @@ def multiplicative_tick_reward(debug, outcome, terminal_reward, clear_stall_tick
     )
 
 
-def extract_scene_truth(ego, v_legal=8.0, radius=42.0, max_actors=24):
+LANE_X = np.linspace(2., 26., 12)
+LANE_Y = np.linspace(-6., 6., 9)
+
+
+def extract_scene_truth(ego, v_legal=8.0, radius=42.0, max_actors=24, *, v5_lane_grid=False):
     """Compact privileged obstacle + adjacent-lane drivability snapshot in right-handed ego frame.
 
     Training-only helper. Never exposed to observations, cache, or eval.
@@ -131,7 +135,9 @@ def extract_scene_truth(ego, v_legal=8.0, radius=42.0, max_actors=24):
     # Query CARLA map drivability for left (+y_planner) and right (-y_planner) adjacent lanes.
     side_drivable = [1.0, 1.0]
     try:
-        cmap = ego.vehicle.get_world().get_map()
+        # TaskVehicle already owns this map. Fetching a fresh OpenDRIVE map
+        # over RPC at every decision can dominate the cost of the point queries.
+        cmap = getattr(ego, "_map", None) or ego.vehicle.get_world().get_map()
         for idx, y_plan in enumerate((3.0, -3.0)):
             hits = 0
             for x_plan in (7.5, 13.5):
@@ -144,18 +150,46 @@ def extract_scene_truth(ego, v_legal=8.0, radius=42.0, max_actors=24):
                     hits += 1
             side_drivable[idx] = hits / 2.0
     except Exception:
-        pass
+        if v5_lane_grid:
+            raise
+
+    extra = {}
+    if v5_lane_grid:
+        grid = np.empty((len(LANE_X), len(LANE_Y)), dtype=np.float32)
+        for i, x in enumerate(LANE_X):
+            for j, y in enumerate(LANE_Y):
+                loc = carla.Location(x=float(tf.location.x + x*c + y*s),
+                                     y=float(tf.location.y + x*s - y*c), z=tf.location.z + .3)
+                grid[i, j] = cmap.get_waypoint(loc, project_to_road=False,
+                                               lane_type=carla.LaneType.Driving) is not None
+        extra["lane_grid"] = grid
 
     return dict(
-        actors=actors,
+        **extra, actors=actors,
         ego_ext=np.asarray([float(ego_box.extent.x), float(ego_box.extent.y)], dtype=np.float32),
         side_drivable=np.asarray(side_drivable, dtype=np.float32),
         v_legal=float(max(0.0, v_legal)),
     )
 
 
+def lane_compliance(xy, grid):
+    """Worst bilinear road support at the observed knots. Unknown space is unlabelled."""
+    field = torch.as_tensor(grid, dtype=xy.dtype, device=xy.device)
+    if field.shape != (len(LANE_X), len(LANE_Y)):
+        raise ValueError("Unexpected V5 lane grid")
+    # grid_sample takes (column, row). Lateral is the column dimension.
+    col = xy[..., 1] / 6.
+    row = (xy[..., 0] - 14.) / 12.
+    query = torch.stack((col, row), -1)
+    sampled = F.grid_sample(field[None, None], query[None], align_corners=True,
+                            mode="bilinear", padding_mode="border")[0, 0]
+    known = (col.abs() <= 1.) & (row.abs() <= 1.)
+    return torch.where(known, sampled, torch.ones_like(sampled)).amin(-1).clamp(0., 1.)
+
+
 @torch.no_grad()
-def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *, native_modes=None):
+def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
+                        native_modes=None, v5_yield_margin=False):
     """De-biased EPDMS-like counterfactual utility U_cf[k] for all K candidates.
 
     Key properties:
@@ -189,6 +223,10 @@ def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
         ped = act[:, 8:9]
         ego_r_x = ex * co.abs() + ey * si.abs() + 0.40 + 0.55 * ped
         ego_r_y = ex * si.abs() + ey * co.abs() + 0.25 + 0.45 * ped
+        if v5_yield_margin:
+            crossing = ((ped > .5) | (act[:, 3:4].abs() > 1.2)).to(dtype)
+            ego_r_x = ego_r_x + .65 * crossing
+            ego_r_y = ego_r_y + .30 * crossing
         hx = bx + ego_r_x
         hy = by + ego_r_y
 
@@ -204,6 +242,8 @@ def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
         raw_risk = torch.exp(-(clearance.clamp_min(0.0) / 0.65).square())
         raw_risk = torch.where(clearance <= 0.0, torch.ones_like(raw_risk), raw_risk)
         t_weight = torch.exp(-0.28 * (times - 1.2).relu())[None, None, :]
+        if v5_yield_margin:
+            t_weight = t_weight + .5 * crossing[None] * (1. - t_weight)
         risk = (raw_risk * t_weight).amax(dim=(1, 2))
         s_clear = (1.0 - risk).clamp(0.0, 1.0)
     else:
@@ -252,6 +292,10 @@ def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
     back = (-xy[..., 0].amin(dim=-1)).clamp(0.0, 2.0) / 2.0
     s_lane = s_lane * (1.0 - 0.8 * back)
 
+    road = None
+    if "lane_grid" in scene_truth:
+        road = lane_compliance(xy, scene_truth["lane_grid"])
+        s_lane = s_lane * road
     horizon_s = h_eval * interval
 
     # 3. Combine into unified de-biased EPDMS-like utility.
@@ -282,7 +326,15 @@ def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
         if native_modes is not None and not lane_blocked and k > native_modes + 1:
             native_mean = utility[:native_modes].mean()
             utility = utility.clone()
-            utility[native_modes + 1:] = native_mean
+            detours = slice(native_modes + 1, None)
+            if road is None and not v5_yield_margin:
+                utility[detours] = native_mean
+            else:
+                # V4 neutralization must never overwrite evidence of an unsafe detour.
+                clear = s_clear[detours] > .9
+                if road is not None:
+                    clear = clear & (road[detours] > .9)
+                utility[detours] = torch.where(clear, native_mean, utility[detours])
     return utility
 
 

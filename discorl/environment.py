@@ -34,7 +34,8 @@ def evaluation_order(tasks, seed):
 class PlannerEnv(RlBirdviewWrapper):
     """Use the same environment, actor population, reward and termination as Dreamer."""
     def __init__(self, env, id_suffix, interval, discount, seed, supports, controller,
-                 max_speed, route_split, sampler, traffic, panel=None, occupancy=False, v3_reward=False):
+                 max_speed, route_split, sampler, traffic, panel=None, occupancy=False, v3_reward=False,
+                 v5_lane_grid=False):
         super().__init__(env, id_suffix=id_suffix, acc_as_action=False, task_seed=seed)
         self.interval, self.gamma = interval, discount
         self.controller, self.max_speed = controller, max_speed
@@ -44,6 +45,7 @@ class PlannerEnv(RlBirdviewWrapper):
         self.base = env.unwrapped
         self._occupancy = occupancy
         self._v3_reward = bool(v3_reward)
+        self._v5_lane_grid = bool(v5_lane_grid)
         self._clear_stall_ticks = 0
         self._blocked_stall_ticks = 0
         self.dt = 1. / self.base.carla_fps
@@ -145,6 +147,7 @@ class PlannerEnv(RlBirdviewWrapper):
                             bg_walkers=len(self.base._zw_handler.zombie_walkers),
                             actors_expected=len(self.base._pending_actor_specs),
                             actors=int(summary["b2d_scene_actors"]))
+        self._prev_controls = None
         return self._frame(sensors)
 
     def _kinematics(self):
@@ -162,7 +165,7 @@ class PlannerEnv(RlBirdviewWrapper):
             points.append((loc.x, -loc.y, int(command.value)))
             junctions.append(bool(wp.is_junction))
         return dict(sensors=sensors, pose=state["pose"], frame=state["frame"], time=state["time"],
-                    velocity=[v.x, -v.y], acceleration=[a.x, -a.y],
+                    velocity=[v.x, -v.y], acceleration=[a.x, -a.y], prev_controls=self._prev_controls,
                     route=np.asarray(points, dtype=np.float64),
                     junctions=np.asarray(junctions, dtype=bool), episode=self.episode)
 
@@ -176,7 +179,8 @@ class PlannerEnv(RlBirdviewWrapper):
             cells = occupied_cells(self.base.ev_handler.ego_vehicles[self._ev_id])
         if getattr(self, "_v3_reward", False) and not self.eval_mode:
             from .v3 import extract_scene_truth
-            scene_truth = extract_scene_truth(self.base.ev_handler.ego_vehicles[self._ev_id], v_legal=self.max_speed)
+            scene_truth = extract_scene_truth(self.base.ev_handler.ego_vehicles[self._ev_id],
+                                              v_legal=self.max_speed, v5_lane_grid=self._v5_lane_grid)
         self.tracker.plan(state["pose"], trajectory, start_time)
         discounted, raw, min_ttc = 0., 0., 99.
         controls, distance = [], 0.
@@ -238,6 +242,7 @@ class PlannerEnv(RlBirdviewWrapper):
         if speed_limits:
             # Supervision only. Never expose a reward component through the sensor frame.
             result["safe_speed"] = min(speed_limits)
+        self._prev_controls = controls
         return self._frame(sensors), discounted, bool(done), result
 
 
@@ -283,7 +288,9 @@ def simulator(cfg, planner, town_index=0, evaluation=False, panel=None, *,
         kwargs=dict(interval=float(planner.interval), discount=cfg.discount,
                     seed=cfg.seed, supports=cfg.support_episodes, controller=cfg.controller,
                     route_split=cfg.route_split, sampler=cfg.sampler, traffic=cfg.traffic, panel=panel,
-                    occupancy=cfg.credit_profile in ("maneuver", "v3") and not evaluation,
+                    occupancy=(cfg.credit_profile in ("maneuver", "v3")
+                               and cfg.get("use_maneuvers", True) and not evaluation),
+                    v5_lane_grid=cfg.get("cf_v5_lane_check", False) and not evaluation,
                     v3_reward=cfg.credit_profile == "v3" and not evaluation,
                     max_speed=local.actors[local.ev_id].reward.get("kwargs", {}).get("v_max", 8.)))
     manager = start_carla_servers(local)

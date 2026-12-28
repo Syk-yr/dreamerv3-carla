@@ -46,6 +46,13 @@ def settings(argv=None):
         raise ValueError("Use discorl=v3, discorl=guided, discorl=aligned, discorl=credit, discorl=maneuver or discorl=legacy to select the update profile")
     if not 0. <= cfg.get("actor_beta1", .9) < 1.:
         raise ValueError("Adam actor_beta1 must be in [0, 1)")
+    if not cfg.get("use_maneuvers", True):
+        cfg.guided_exploration = cfg.joint_execution = cfg.calibrated = False
+    if "target_kl_stop" in cfg:
+        if not math.isfinite(cfg.target_kl_stop) or cfg.target_kl_stop < 0:
+            raise ValueError("target_kl_stop must be finite and non-negative")
+        if not math.isfinite(cfg.cliv_lr) or cfg.cliv_lr <= 0:
+            raise ValueError("cliv_lr must be finite and positive")
     if cfg.get("guided_exploration", False) and not cfg.get("joint_execution", False):
         raise ValueError("A maneuver entry prior requires joint execution")
     if cfg.get("joint_execution", False) and (cfg.credit_profile not in ("maneuver", "v3") or not cfg.calibrated):

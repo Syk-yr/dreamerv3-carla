@@ -68,8 +68,8 @@ def support_targets(rule, state, policy, params, episode, plans, output, mode, *
         discounts=episode.discounts[:, None], is_terminal=episode.terminal[:, None],
         agent_out=time_major(utils.detach(output)),
         behaviour_agent_out=dict(logits=behavior[:, None]))
-    hyper = dict(HYPER, value_fn_td_lambda=.9, stable_values=policy.joint) if policy.signed else HYPER
-    if policy.expanded and mode != "ac":
+    hyper = dict(HYPER, value_fn_td_lambda=.9, stable_values=policy.joint or getattr(policy, "v3", False)) if policy.signed else HYPER
+    if (policy.expanded or getattr(policy, "v3", False)) and mode != "ac":
         # The reference pass shares all observations, actions, initial recurrent
         # state and bootstrap predictions. Discard its next state and retain
         # its derivatives so a reward-independent rule has zero influence.
@@ -144,6 +144,7 @@ def support_targets(rule, state, policy, params, episode, plans, output, mode, *
         log["gain"] = w_rl.mean()
         log["gain_std"] = w_rl.std(unbiased=False)
         log["cf_kl"] = meta_kl.mean()
+        log["anchor_kl"] = anc.mean()
         log["cf_mean"] = cf_mean.mean()
         log["cf_scale"] = cf_scale.mean()
         log["disco_scale"] = disco_scale.mean()

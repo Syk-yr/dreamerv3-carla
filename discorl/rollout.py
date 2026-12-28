@@ -89,6 +89,8 @@ def collect_eval(env, ordinal, policy, params, cfg):
 def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
     """Collect exactly one completed episode. Drop the entire episode on a lost tick."""
     frame = env.reset(global_step=ordinal)()
+    if hasattr(getattr(policy, "planner", None), "reset_episode"):
+        policy.planner.reset_episode()
     if "unavailable" in frame:
         raise UnavailableScene(frame)
     stats = dict(frame["episode"], start_frame=frame["frame"], ticks=0, raw_return=0.,
@@ -130,13 +132,14 @@ def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
         used.append(info["used_knots"])
         if not greedy and getattr(cfg, "credit_profile", None) in ("credit", "maneuver", "v3"):
             safe_speeds.append(info["safe_speed"])
-            if cfg.credit_profile in ("maneuver", "v3"):
+            if getattr(policy, "expanded", False):
                 occupancy.append(torch.as_tensor(info["occupancy"]))
             if cfg.credit_profile == "v3" and "scene_truth" in info:
                 from .v3 import score_candidates_cf
                 cf = score_candidates_cf(
                     plans.means[0], cache["route"][0], cache["mask"][0],
                     info["scene_truth"], policy.planner.interval,
+                    v5_yield_margin=getattr(cfg, "cf_v5_yield_margin", False),
                     native_modes=(policy.planner.modes if getattr(policy, "native_anchor_only", False) else None),
                 )
                 cf_scores.append(cf)

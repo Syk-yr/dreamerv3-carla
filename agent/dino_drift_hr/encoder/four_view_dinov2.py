@@ -132,7 +132,7 @@ class FourViewEncoder(nn.Module):
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
 
-    def forward(self, image: torch.Tensor) -> torch.Tensor:
+    def forward(self, image: torch.Tensor, *, return_front: bool = False):
         if image.ndim != 5 or image.shape[1:3] != (4, 3):
             raise ValueError("FourViewEncoder expects [B, 4, 3, H, W] in F0,B0,L0,R0 order")
         batch = image.shape[0]
@@ -159,8 +159,13 @@ class FourViewEncoder(nn.Module):
                     tokens = checkpoint(block, tokens, use_reentrant=False)
             else:
                 tokens = vit.blocks(tokens)
-            tokens = vit.norm(tokens[:, : registers.shape[1]])
-        return self.neck(tokens).reshape(batch, -1, self.neck.out_features)
+            registers = vit.norm(tokens[:, : registers.shape[1]])
+            if return_front:
+                h, w = vit.patch_embed.grid_size
+                # F0 is the first of each four consecutive views. Exclude all prefix tokens.
+                front = vit.norm(tokens[0::4, -h * w:]).reshape(batch, h, w, -1)
+        scene = self.neck(registers).reshape(batch, -1, self.neck.out_features)
+        return (scene, front) if return_front else scene
 
 
 def _read_raw_state_dict(ckpt_path: str) -> Dict[str, torch.Tensor]:

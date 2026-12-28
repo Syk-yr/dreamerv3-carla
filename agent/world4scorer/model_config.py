@@ -5,11 +5,9 @@ architecture with its 4-camera, 1148x672 input). build_ego_status() builds the e
 vector exactly as the NAVSIM feature builder does, optionally with the route target
 point appended.
 """
-from typing import Any, Dict
-
-import numpy as np
-import torch
 from omegaconf import OmegaConf
+
+from discorl.cameras import build_ego_status, _command_to_onehot
 
 
 def build_b2d_config(dino_weights_path: str, realized_future_emb_path: str = "",
@@ -104,65 +102,3 @@ def build_b2d_config(dino_weights_path: str, realized_future_emb_path: str = "",
         },
     }
     return OmegaConf.create(cfg)
-
-
-def build_ego_status(ego_state: Dict[str, Any], command: int,
-                     target_pt=None) -> torch.Tensor:
-    """
-    Build the ego status vector that matches native DrivoRFeatureBuilder output.
-
-    Native format (drivor_features.py line 55-63):
-      [ego_pose(3), ego_velocity(2), ego_acceleration(2), driving_command(4)] = 11 dims
-    The model's forward takes features["ego_status"][:, -1] (last timestep).
-
-    `target_pt` appends the route target point, (forward, lateral) in metres in
-    the ego frame, lateral positive left, unnormalised -- 13 dims. It is the one
-    piece of route geometry the model gets; see route_target.py for the single
-    definition both the sidecar and the agent compute it with. With None the vector
-    has the 11 dims of the route-blind model.
-    """
-    # pose: (0,0,0) — current frame is always origin in ego-centric rep
-    pose = np.zeros(3, dtype=np.float32)
-
-    velocity = np.asarray(ego_state.get("velocity", [0.0, 0.0]), dtype=np.float32)[:2]
-    heading  = float(ego_state.get("heading", 0.0))
-    c, s = np.cos(heading), np.sin(heading)
-    R = np.array([[c, s], [-s, c]], dtype=np.float32)
-    vel_local = R @ velocity
-
-    if "acceleration" in ego_state:
-        acc = np.asarray(ego_state["acceleration"], dtype=np.float32)[:2]
-        acc_local = R @ acc
-    else:
-        acc_local = np.zeros(2, dtype=np.float32)
-
-    # Command one-hot (matches NAVSIM_CMD_MAPPING convention)
-    cmd_vec = _command_to_onehot(command)
-
-    parts = [pose, vel_local, acc_local, cmd_vec]
-    if target_pt is not None:
-        tp = np.asarray(target_pt, dtype=np.float32).reshape(-1)[:2]
-        assert tp.shape == (2,), f"target_pt must be (fwd, lat), got {target_pt!r}"
-        parts.append(tp)
-
-    ego_status = np.concatenate(parts).astype(np.float32)
-    return torch.from_numpy(ego_status)
-
-
-def _command_to_onehot(command: int) -> np.ndarray:
-    """Map the integer command (CARLA road option - 1) to the NAVSIM 4-dim one-hot.
-
-        road option - 1:       0=LEFT 1=RIGHT 2=STRAIGHT 3=LANEFOLLOW
-        NAVSIM one-hot slot:   0=LEFT 1=STRAIGHT 2=RIGHT 3=UNKNOWN
-    LANEFOLLOW carries no turn information, which in the NAVSIM taxonomy is
-    STRAIGHT (slot 1); slot 3 has no training support.
-    """
-    mapping = {
-        0: [1, 0, 0, 0],   # LEFT       -> LEFT      (slot 0)
-        1: [0, 0, 1, 0],   # RIGHT      -> RIGHT     (slot 2)
-        2: [0, 1, 0, 0],   # STRAIGHT   -> STRAIGHT  (slot 1)
-        3: [0, 1, 0, 0],   # LANEFOLLOW -> STRAIGHT  (slot 1)
-    }
-    onehot = np.array(mapping.get(command, [0, 1, 0, 0]), dtype=np.float32)
-    assert onehot[3] == 0.0, "native driving_command index 3 has no training support"
-    return onehot

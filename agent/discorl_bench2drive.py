@@ -91,6 +91,8 @@ class DiscoBenchAgent(AutonomousAgent):
         self.metric_file = Path(folder) / "metrics" / save_name / "metric_info.json"
         self.metrics = {}
         self.policy = self.runtime.policy
+        if hasattr(self.policy.planner, "reset_episode"):
+            self.policy.planner.reset_episode()
         self.label = self.runtime.label
         self.params = self.runtime.arms[self.label]
         self.config = self.runtime.cfg
@@ -166,7 +168,8 @@ class DiscoBenchAgent(AutonomousAgent):
             acc = self.hero_actor.get_acceleration()
             cache = self.policy.planner.encode(dict(sensors=sensors, pose=pose, time=timestamp,
                 frame=frame, velocity=[v.x, -v.y], acceleration=[acc.x, -acc.y],
-                route=route, junctions=junctions))
+                route=route, junctions=junctions,
+                prev_controls=self.trace[-1]["controls"] if self.trace else None))
             if self.policy.joint:
                 cache["continuity"] = self.history.features(self.policy.std)
             action, sample, logits, plans = self.policy.act(self.params, cache, greedy=True)

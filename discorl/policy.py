@@ -86,7 +86,8 @@ class Policy(nn.Module):
         self.v3 = getattr(cfg, "credit_profile", None) == "v3"
         self.native_anchor_only = bool(getattr(cfg, "native_anchor_only", False))
         self.signed = getattr(cfg, "credit_profile", None) in ("credit", "maneuver", "v3")
-        self.expanded = getattr(cfg, "credit_profile", None) in ("maneuver", "v3")
+        self.expanded = (bool(getattr(cfg, "use_maneuvers", True)) and
+                         getattr(cfg, "credit_profile", None) in ("maneuver", "v3"))
         if self.expanded and planner.patch_width < 1:
             raise ValueError("Maneuver exploration needs a planner with camera patches")
         self.calibrated = self.expanded and cfg.get("calibrated", False)

@@ -1,0 +1,22 @@
+# @package _global_
+defaults:
+  - v4
+  - _self_
+
+use_maneuvers: false
+cf_v5_lane_check: true
+cf_v5_yield_margin: true
+target_kl_stop: 0.35
+temperature: 0.45
+native_anchor_only: true
+cf_weight: 0.55
+outer_cf_weight: 0.20
+xy_cost: 0.004
+generator_lr: 0.00003
+head_lr: 0.0006
+cliv_lr: 0.015
+steps: 20
+snapshot_steps: [12, 16, 20, 24]
+exp_name: v5
+seed: 1002
+logdir: /root/autodl-fs/HR-discorl-dinodrift/runs/${exp_name}/${mode}_s${seed}

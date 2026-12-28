@@ -9,6 +9,10 @@ from .core.value_fns.value_utils import get_values_from_net_outs
 from .rule import head_parameters, load_rule, support_targets
 
 
+def kl_damping(kl, target):
+    return max(.1, target / kl) if target > 0. and kl > target else 1.
+
+
 def actor_step(names, learner, gradients, state):
     """Use short momentum on executed plans and selector parameters only.
 
@@ -70,7 +74,7 @@ def query_objective(policy, episode, plans, output, *, outer_cf_weight=1.0, offl
     support data only. A time limit bootstraps from the actual last observation.
     """
     with torch.no_grad():
-        q = get_values_from_net_outs(output["q"], True, 300., True, stable=policy.joint)
+        q = get_values_from_net_outs(output["q"], True, 300., True, stable=policy.joint or getattr(policy, "v3", False))
         values = (q * output["logits"].softmax(-1)).sum(-1)
         carry = values[-1]
         returns = []
@@ -207,14 +211,14 @@ class Learner:
             if self.cfg.mode == "aux":
                 metrics["label_only"] = True
             with torch.no_grad():
-                q = get_values_from_net_outs(output["q"][:-1], True, 300., True, stable=self.policy.joint)
+                q = get_values_from_net_outs(output["q"][:-1], True, 300., True, stable=self.policy.joint or self.policy.v3)
                 v = (q * output["logits"][:-1].softmax(-1)).sum(-1)
                 metrics.update(ac_policy=logs["ac_policy"].item(), speed_loss=speed.item(),
                                gain=logs["gain"].item(), gain_std=logs["gain_std"].item(),
                                v_rms=v.square().mean().sqrt().item(), episode_weight=fraction,
                                adv_abs=targets["adv"].abs().mean().item(),
                                calibration_grad=grads["heads.calibration"].norm().item())
-                for k_v3 in ("cf_kl", "cf_mean", "cf_scale", "disco_scale", "w_anchor"):
+                for k_v3 in ("anchor_kl", "cf_kl", "cf_mean", "cf_scale", "disco_scale", "w_anchor"):
                     if k_v3 in logs:
                         metrics[k_v3] = logs[k_v3].item()
         elif self.cfg.mode == "ac":
@@ -237,6 +241,13 @@ class Learner:
             updates, adam = self.inner.update(grads, adam)
         else:
             updates, adam = actor_step(self.actor_names, self, grads, adam)
+        # Scale the actual step after Adam. Scaling just the gradient is cancelled
+        # by Adam's second moment on early steps and gives almost no KL protection.
+        target_kl = float(self.cfg.get("target_kl_stop", 0.))
+        damping = 1.
+        if target_kl > 0:
+            damping = kl_damping(metrics["anchor_kl"], target_kl)
+            metrics["kl_step_scale"] = damping
         fast = {}
         for k, old in params.items():
             lr = self.cfg.generator_lr if k.startswith("planner.") else self.cfg.head_lr
@@ -246,7 +257,14 @@ class Learner:
                 lr = 4. * self.cfg.head_lr
             elif self.policy.signed and k.startswith("heads.q."):
                 lr = 3. * self.cfg.head_lr
+            if k.startswith("planner.cliv_fusion."):
+                lr = float(self.cfg.get("cliv_lr", lr))
+            if k in self.actor_names:
+                lr *= damping
             fast[k] = old + lr * updates[k]
+            if k.startswith("planner.cliv_fusion.") and not k.endswith(".w_q"):
+                # Project back to the boundary so a later reward can reopen a risk gate.
+                fast[k] = fast[k].clamp_min(0.)
             if not self.meta:
                 fast[k] = fast[k].detach().requires_grad_(True)
         finite_norm(fast.values())
@@ -307,6 +325,13 @@ class Learner:
                 metrics.update(calibration_norm=fast["heads.calibration"].norm().item(),
                                matched_supports=sum(e["family"] == stats[-1]["family"]
                                                     for e in stats[:-1] if "family" in e))
+            if hasattr(self.policy.planner, "cliv_fusion"):
+                metrics["generator_update"] = finite_norm([
+                    fast[k] - p for k, p in base.items() if k.startswith("planner.model.planner.generator.")
+                ]).item()
+                for k in fast:
+                    if k.startswith("planner.cliv_fusion."):
+                        metrics[k.removeprefix("planner.")] = fast[k].item()
             for k, p in base.items():
                 p.copy_(fast[k])
         self.rule_state = utils.detach(state)

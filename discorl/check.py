@@ -64,4 +64,14 @@ def check(policy, cfg):
         raise AssertionError("Disco103 did not receive a meta-gradient")
     if learner.meta:
         result["meta_xy_probe_grad"] = probe_meta_xy(learner, cache)
+    if getattr(cfg, "planner", None) == "dinodrift":
+        if result["rho_error"] >= 1e-4 or result["generator_update"] <= 0:
+            raise AssertionError("DinoDrift replay or generator check failed")
+        if learner.meta and result["meta_connected"] != result["meta_tensors"]:
+            raise AssertionError("Some meta parameters have no gradient path")
+        if policy.std.is_cuda:
+            result["peak_allocated_mib"] = torch.cuda.max_memory_allocated() / 2**20
+            result["peak_reserved_mib"] = torch.cuda.max_memory_reserved() / 2**20
+            if result["peak_reserved_mib"] >= 6 * 1024:
+                raise AssertionError("DiscoRL check exceeded the 6 GiB allocator budget")
     return result

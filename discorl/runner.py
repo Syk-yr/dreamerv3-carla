@@ -77,12 +77,20 @@ def train(policy, cfg):
                     result["seconds"] = time.monotonic() - start
                     if learner.step % cfg.save_every == 0 or learner.step == end:
                         checkpoint.save(latest, learner, spec)
-                        if cfg.credit_profile != "legacy" and learner.step % 12 == 0:
+                        if ((learner.step in cfg.snapshot_steps) if "snapshot_steps" in cfg else
+                                (cfg.credit_profile != "legacy" and learner.step % 12 == 0)):
                             # latest.pt is replaced atomically. A hard link preserves
                             # the exact cycle for independent development evaluation.
                             snapshot = path / f"step_{learner.step:07d}.pt"
                             if not snapshot.exists():
-                                snapshot.hardlink_to(latest)
+                                try:
+                                    snapshot.hardlink_to(latest)
+                                except OSError:
+                                    # Shared filesystems can disallow hardlinks.
+                                    import shutil
+                                    temporary = snapshot.with_suffix(".tmp")
+                                    shutil.copyfile(latest, temporary)
+                                    temporary.replace(snapshot)
                     checkpoint.write_json(path / "cycles" / f"{learner.step:07d}.json", result)
                     print(f"cycle {learner.step}/{cfg.steps} {cfg.towns[index]}  "
                           f"decisions={learner.decisions} ticks={learner.ticks} "

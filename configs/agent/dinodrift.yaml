@@ -1,0 +1,17 @@
+# @package agent.dinodrift
+defaults:
+  - /agent/dinodrift/obs_configs: b2d
+  - _self_
+entry_point: agent.dino_drift_hr.discorl_adapter:DinoDriftHR
+kwargs:
+  checkpoint: /root/autodl-fs/b2d_eval_220/assets/stage2_hrv2_1.2m_v3_seq4_best_loss.ckpt
+  hr_ckpt_path: /root/autodl-fs/b2d_eval_220/assets/HR-v2-multitown/1200000.pt
+  hr_config_path: /root/autodl-fs/b2d_eval_220/assets/HR-v2-multitown/config.json
+  anchor_path: null
+  route_weight: 4.0
+  robust_route_scale: true
+  use_cliv: true
+  cliv_horizon: 30
+  cliv_fusion: true
+  tune_scope: final_layer
+  vision_bf16: true
