@@ -21,6 +21,10 @@ from utils.tools import set_seed_everywhere
 # python -u eval_bench2drive.py servers=4 eval_checkpoint=990000
 ROOT = Path(__file__).resolve().parent
 XML_SHA256 = '885debbc3d87f14351b521d8da0dc9d25fcee1f0d926ed1c92cc9ff62504ca45'
+VALID_XML_SHA256S = {
+    XML_SHA256,
+    'ffff24b3a2b8584632730fb42de7cb6036af780c3952cfef08ee8cf96a712f88',
+}
 
 
 def pin_checkpoint(cfg, suite, xml):
@@ -35,19 +39,59 @@ def pin_checkpoint(cfg, suite, xml):
     agent = OmegaConf.to_container(cfg.agent[cfg.actors[cfg.ev_id].agent], resolve=True)
     obs = agent['obs_configs']
     obs['birdview']['actor_boxes'] = suite.actor_boxes
-    spec = dict(step=int(step), weights=str(weights), sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
+    eval_track = str(cfg.get('eval_track', 'MAP')).upper()
+    eval_agent = str(cfg.get('eval_agent', 'agent/hr_bench2drive_agent.py'))
+    if eval_track == 'SENSORS' and cfg.no_rendering:
+        raise ValueError('Track.SENSORS camera evaluation requires no_rendering=false')
+    student_w = cfg.get('student_weights', None)
+    active_weights = Path(student_w).expanduser().resolve() if (eval_track == 'SENSORS' and student_w) else weights
+    spec = dict(step=int(step), weights=str(active_weights),
+                sha256=hashlib.sha256(active_weights.read_bytes()).hexdigest(),
+                eval_track=eval_track, eval_agent=eval_agent,
+                hr_ckpt_path=str(cfg.get('hr_ckpt_path') or weights),
+                hr_config_path=str(cfg.get('hr_config_path') or (logdir / 'config.json')),
                 model_config=json.loads((logdir / 'config.json').read_text()), seed=cfg.seed,
                 routes=str(xml), xml_sha256=hashlib.sha256(xml.read_bytes()).hexdigest(),
-                protocol='Bench2Drive 0.0.4 / privileged HR BEV + static obstacles', simulator_hz=suite.carla_fps,
+                protocol=('Bench2Drive 0.0.4 / 4-Cam Track.SENSORS DinoDrift-HR'
+                          if eval_track == 'SENSORS'
+                          else 'Bench2Drive 0.0.4 / privileged HR BEV + static obstacles'),
+                simulator_hz=suite.carla_fps,
                 town15_parking='reserve ParkingExit slots',
                 hero=cfg.ev_id, observations={cfg.ev_id: obs}, wrapper=agent['env_wrapper']['kwargs'],
                 quality=cfg.carla_quality, no_rendering=cfg.no_rendering, server_args=cfg.carla_extra_args,
                 latent_mpc=bool(cfg.get('latent_mpc', False)),
                 latent_mpc_candidates=int(cfg.get('latent_mpc_candidates', 32)),
                 latent_mpc_horizon=int(cfg.get('latent_mpc_horizon', 30)))
-    if spec['xml_sha256'] != XML_SHA256 or suite.carla_fps != 20:
+    if eval_track == 'SENSORS':
+        spec.update(
+            use_hr_teacher=bool(cfg.get('use_hr_teacher', True)),
+            condition_on_belief=bool(cfg.get('condition_on_belief', False)),
+            cliv_use_dual_safety_gate=bool(cfg.get('cliv_use_dual_safety_gate', True)),
+            cliv_dual_gate_mode=str(cfg.get('cliv_dual_gate_mode', 'min')),
+            cliv_scoring_mode=str(cfg.get('cliv_scoring_mode', 'advantage_dual_tr')),
+            cliv_col_weight=float(cfg.get('cliv_col_weight', 0.0)),
+            cliv_off_weight=float(cfg.get('cliv_off_weight', 0.0)),
+            cliv_alpha_max=float(cfg.get('cliv_alpha_max', 0.095)),
+            cliv_speed_thresh=float(cfg.get('cliv_speed_thresh', 0.8)),
+            cliv_speed_tau=float(cfg.get('cliv_speed_tau', 0.25)),
+            cliv_speed_cutoff=float(cfg.get('cliv_speed_cutoff', 1.5)),
+            cliv_safety_env_ratio=float(cfg.get('cliv_safety_env_ratio', 0.85)),
+            cliv_warmup_ticks=int(cfg.get('cliv_warmup_ticks', 60)),
+            cliv_impasse_t_min=float(cfg.get('cliv_impasse_t_min', 15.5)),
+            cliv_impasse_t_full=float(cfg.get('cliv_impasse_t_full', 22.0)),
+            cliv_impasse_progress_scale_m=float(cfg.get('cliv_impasse_progress_scale_m', 1.5)),
+            cliv_impasse_decay_rate=float(cfg.get('cliv_impasse_decay_rate', 2.0)),
+            route_align=float(cfg.get('route_align', 4.0)),
+            use_robust_route_scale=bool(cfg.get('use_robust_route_scale', False)),
+            smooth_control=bool(cfg.get('smooth_control', False)),
+            use_ema=bool(cfg.get('use_ema', True)),
+            amp=bool(cfg.get('amp', True)),
+            amp_dtype=str(cfg.get('amp_dtype', 'auto')),
+        )
+    if spec['xml_sha256'] not in VALID_XML_SHA256S or suite.carla_fps != 20:
         raise ValueError('Expected the official 220-route validation XML and 20 Hz simulation')
-    out = logdir / 'closed_loop' / 'bench2drive' / f"{int(step)}{cfg.eval_suffix}"
+    out = (Path(cfg.out_dir).expanduser().resolve() if cfg.get('out_dir')
+           else logdir / 'closed_loop' / 'bench2drive' / f"{int(step)}{cfg.eval_suffix}")
     out.mkdir(exist_ok=True, parents=True)
     return out, spec
 
@@ -68,17 +112,24 @@ def inspect_routes(cfg, xml, spec):
     missing = classes - RouteScenario.get_all_scenario_classes(None).keys()
     if len(routes) != 220 or missing:
         raise RuntimeError(f'Found {len(routes)} routes. Missing scenario types: {missing}')
-    ids = [int(i) for i in cfg.route_ids] or list(routes)
+    routes_json = cfg.get('routes_json', None)
+    if routes_json:
+        raw_rj = json.loads(Path(routes_json).expanduser().read_text())
+        rj_items = raw_rj['routes'] if isinstance(raw_rj, dict) and 'routes' in raw_rj else raw_rj
+        ids = [int(r['route_id'] if isinstance(r, dict) else r) for r in rj_items]
+    else:
+        ids = [int(i) for i in cfg.route_ids] or list(routes)
     if len(ids) != len(set(ids)) or not set(ids).issubset(routes):
         raise ValueError('route_ids must be unique route IDs from the XML')
     selected = set(ids)
     ids = [i for i in routes if i in selected]
     towns = Counter(routes[i].town for i in ids)
     print(f'Bench2Drive: {len(routes)} routes, {len(classes)} types. Selected {len(ids)}: {dict(towns)}')
-    maps = ROOT / 'envs/carla_gym/core/obs_manager/birdview/maps'
-    ppm = spec['observations'][cfg.ev_id]['birdview']['pixels_per_meter']
-    for town in towns:
-        load_map_data(maps / f'{town}.h5', ppm)
+    if spec.get('eval_track', 'MAP') != 'SENSORS':
+        maps = ROOT / 'envs/carla_gym/core/obs_manager/birdview/maps'
+        ppm = spec['observations'][cfg.ev_id]['birdview']['pixels_per_meter']
+        for town in towns:
+            load_map_data(maps / f'{town}.h5', ppm)
     return routes, ids
 
 
@@ -95,12 +146,24 @@ def read_record(path, route):
     return record
 
 
+def _load_agent_policy(manifest):
+    import importlib.util
+    spec = json.loads(Path(manifest).read_text())
+    if str(ROOT / 'agent') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'agent'))
+    agent_path = ROOT / spec.get('eval_agent', 'agent/hr_bench2drive_agent.py')
+    mod_spec = importlib.util.spec_from_file_location('_eval_agent_mod', str(agent_path))
+    agent_mod = importlib.util.module_from_spec(mod_spec)
+    mod_spec.loader.exec_module(agent_mod)
+    policy, loaded_spec = agent_mod.load_policy(str(manifest))
+    return policy, loaded_spec, agent_path
+
+
 def run_shard(cfg, manifest, ids):
     """One process per port: CARLA's DataProvider and GameTime use module globals."""
     from contextlib import redirect_stdout, redirect_stderr
     from leaderboard.leaderboard_evaluator import LeaderboardEvaluator, RouteIndexer, StatisticsManager
     from leaderboard.utils import parked_vehicles
-    from hr_bench2drive_agent import load_policy
     from envs.carla_gym.utils.obstacles import reserve_parking, set_parked_visible
 
     class HREvaluator(LeaderboardEvaluator):
@@ -138,7 +201,7 @@ def run_shard(cfg, manifest, ids):
     out = manifest.parent
     with (out / f'worker_{cfg.port}.log').open('a', buffering=1) as log, \
             redirect_stdout(log), redirect_stderr(log):
-        _, spec = load_policy(str(manifest))
+        _, spec, agent_path = _load_agent_policy(manifest)
         indexer = RouteIndexer(spec['routes'], 1, ','.join(map(str, ids)))
         client = carla.Client('localhost', cfg.port)
         client.set_timeout(cfg.timeout)
@@ -162,7 +225,7 @@ def run_shard(cfg, manifest, ids):
             args = SimpleNamespace(host='localhost', port=cfg.port, traffic_manager_port=cfg.port + 6000,
                                    traffic_manager_seed=cfg.seed, debug=0, timeout=cfg.timeout,
                                    scenario=route.scenario_configs[0],
-                                   track='MAP', record='', agent=str(ROOT / 'agent/hr_bench2drive_agent.py'),
+                                   track=spec.get('eval_track', 'MAP'), record='', agent=str(agent_path),
                                    agent_config=str(manifest))
             # Use official scenario and statistics code without the GPU-wide cleanup in run().
             tmp = dest.with_suffix('.pending')
@@ -305,7 +368,7 @@ def aggregate(out, routes, xml, bench):
 def main(cfg):
     bench = Path(cfg.bench_root).resolve()
     suite = cfg.train_envs[0].env_configs
-    xml = bench / suite.route_file
+    xml = Path(cfg.routes_xml).expanduser().resolve() if cfg.get('routes_xml') else bench / suite.route_file
     out, spec = pin_checkpoint(cfg, suite, xml)
     os.environ.update(CARLA_ROOT=str(Path(cfg.carla_sh_path).resolve().parent),
                       LEADERBOARD_ROOT=str(bench / 'leaderboard'),
@@ -314,7 +377,7 @@ def main(cfg):
     sys.path[:0] = [str(ROOT / 'agent'), str(bench / 'leaderboard'),
                     str(bench / 'scenario_runner'), cfg.carla_python_api]
     os.chdir(bench)  # The official weather lookup uses leaderboard/data/weather.xml.
-    from hr_bench2drive_agent import load_policy
+    # Policy loader resolved dynamically via _load_agent_policy(manifest).
 
     with (out / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -335,8 +398,8 @@ def main(cfg):
                 pending.append(rid)
         print(f'Pending {len(pending)}/{len(ids)} selected routes', flush=True)
         if cfg.check_only:
-            load_policy(str(manifest))
-            print('HR weights loaded strictly. Evaluation mode, no exploration.', flush=True)
+            _load_agent_policy(manifest)
+            print('Agent weights loaded strictly. Evaluation mode, no exploration.', flush=True)
             return
         if pending:
             drive(cfg, manifest, pending)

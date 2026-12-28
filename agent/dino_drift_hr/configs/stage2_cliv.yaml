@@ -1,0 +1,75 @@
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+
+seed: 42
+device: cuda:0
+stage: 2
+stage1_checkpoint: /home/syk/planner/dino_drift_hr_work/exp/stage1_zero_w4s_bevaux/best.ckpt
+use_stage1_ema: true
+resume_ckpt: null
+output_dir: /home/syk/planner/dino_drift_hr_work/exp/stage2_hrv2_1m_cliv_v4_seq6
+
+model:
+  image_w: 1148
+  image_h: 672
+  use_lora: true
+  lora_rank: 32
+  condition_on_belief: false
+  visual_warmstart_path: null
+  anchor_path: /home/syk/planner/dino_drift_hr_work/dino_drift_hr/assets/anchor_traj_20_b2d.pt
+
+hr:
+  ckpt_path: /home/syk/planner/dino_drift_hr_work/teachers/hr_v2_1000k/1000000.pt
+  config_path: /home/syk/planner/dino_drift_hr_work/teachers/hr_v2_1000k/config.json
+
+mrcmbd:
+  use_aux_bev_head: true
+  belief_dropout: 0.12
+  scene_noise_std: 0.05
+  seq_inter_weight: 0.35
+
+cliv:
+  horizon: 30
+  beta_epist: 0.25
+  imag_latent_weight: 1.0
+  imag_q_weight: 0.5
+  imag_b2d_weight: 0.15
+  safety_anchor_weight: 1.5
+  anchor_ped_static_weight: 1.2
+  use_dual_safety_gate: true
+  dual_gate_mode: min
+  use_bev_route_compliance: true
+  bev_route_gt_thresh: 0.85
+  bev_route_cand_thresh: 0.85
+
+data:
+  raw_root: /home/syk/planner/bench2drive/data/raw
+  processed_root: /home/syk/planner/bench2drive/data/processed
+  stage1_cache_dir: /home/syk/planner/bench2drive/data/processed/stage1_ep10_frozen_cache
+  bev_cache_dir: /home/syk/planner/bench2drive/data/processed/hr_v2_bev18_cache
+  map_dirs:
+    - /root/HR/envs/carla_gym/core/obs_manager/birdview/maps
+  seq_len: 6
+  lru_clips: 64
+  max_samples: null
+
+train:
+  epochs: 20
+  batch_size: 64
+  val_batch_size: 64
+  grad_accum: 1
+  num_workers: 6
+  lr: 2.0e-4
+  min_lr_ratio: 0.05
+  warmup_steps: 300
+  weight_decay: 1.0e-3
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp: true
+  grad_checkpointing: false
+  log_every: 20
+  save_epochs: [4, 6, 8, 10, 15, 20]
+  max_steps: null
+  val_max_batches: null

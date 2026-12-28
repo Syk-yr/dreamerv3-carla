@@ -1,0 +1,244 @@
+{
+  "towns": {
+    "Town01": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town01.h5",
+      "h5_shape": [
+        2992,
+        2992
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -102.05991,
+        -102.04996
+      ],
+      "h5_sha256": "c6e4692b962c4a734054a4b09678b7510d6ebcbc9ede02831fe4f06bdfaaab72",
+      "static_assets_file": "Town01_static_assets.json",
+      "static_assets_bytes": 77107,
+      "static_assets_sha256": "5cbdd59bdf734a9f79454e031bc3d63321d9d6ffdf738aec9ba1d7687f1511a2",
+      "num_traffic_lights": 36,
+      "num_stopline_segments": 36,
+      "num_env_statics": 1568,
+      "export_sec": 1.88
+    },
+    "Town02": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town02.h5",
+      "h5_shape": [
+        2006,
+        2006
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -107.45981,
+        5.39075
+      ],
+      "h5_sha256": "eb3c135ce4be490a20f538464a9830a99cbb459a3e8fa5e8b30827e6ba482f7c",
+      "static_assets_file": "Town02_static_assets.json",
+      "static_assets_bytes": 26987,
+      "static_assets_sha256": "e8f5a595af1fe071f4578708998334a05e26e4b601b0d86a78c0401e910b29d2",
+      "num_traffic_lights": 24,
+      "num_stopline_segments": 24,
+      "num_env_statics": 542,
+      "export_sec": 1.61
+    },
+    "Town03": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town03.h5",
+      "h5_shape": [
+        3085,
+        3085
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -257.43188,
+        -309.27124
+      ],
+      "h5_sha256": "1017cceaf26f14ade94c0fb9e8161300e53cf8176a833f407aff9bf45c6ba4f9",
+      "static_assets_file": "Town03_static_assets.json",
+      "static_assets_bytes": 75187,
+      "static_assets_sha256": "f331654078f64c67a1e36e9ee169e277c8d55982dd5e7012790fd2e00b2c1714",
+      "num_traffic_lights": 38,
+      "num_stopline_segments": 60,
+      "num_env_statics": 1521,
+      "export_sec": 2.28
+    },
+    "Town04": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town04.h5",
+      "h5_shape": [
+        5647,
+        5647
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -615.26904,
+        -496.14612
+      ],
+      "h5_sha256": "2b87bb74a074cd7680a1eaa3d3e8848fe201c2e10b5ccc6ef6f3b102cead551e",
+      "static_assets_file": "Town04_static_assets.json",
+      "static_assets_bytes": 242771,
+      "static_assets_sha256": "4f2dec234c7da39075401b34c64d8945d99475abfc4874a356718f8de8e01ee1",
+      "num_traffic_lights": 43,
+      "num_stopline_segments": 52,
+      "num_env_statics": 4899,
+      "export_sec": 1.86
+    },
+    "Town05": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town05.h5",
+      "h5_shape": [
+        3436,
+        3436
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -376.04489,
+        -307.87509
+      ],
+      "h5_sha256": "fecfea92f40490772cc5c21b59871997bbbba00be258e79da3668cfd7c8b03fd",
+      "static_assets_file": "Town05_static_assets.json",
+      "static_assets_bytes": 125981,
+      "static_assets_sha256": "bd7660104939601814b46f50ea7455b204b655e485ebd0cdbdae9e250b47cc21",
+      "num_traffic_lights": 54,
+      "num_stopline_segments": 111,
+      "num_env_statics": 2468,
+      "export_sec": 1.89
+    },
+    "Town06": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town06.h5",
+      "h5_shape": [
+        6218,
+        6218
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -470.74255,
+        -252.38815
+      ],
+      "h5_sha256": "de347c3c989352059f2ed52b2f079a9ab8448e8a46eccbc30a7d266c5359fc14",
+      "static_assets_file": "Town06_static_assets.json",
+      "static_assets_bytes": 124597,
+      "static_assets_sha256": "e3ced51d805aa7b5249b46ae6ed9bd50fdee8c6ac3e1a5c4f2ca54ff424e3939",
+      "num_traffic_lights": 19,
+      "num_stopline_segments": 69,
+      "num_env_statics": 2561,
+      "export_sec": 1.91
+    },
+    "Town07": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town07.h5",
+      "h5_shape": [
+        2866,
+        2866
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -304.62701,
+        -348.98093
+      ],
+      "h5_sha256": "8daa16c126cdc57ddcb95988f8489cde7ab1cdefa410969ac354f6f1438874e0",
+      "static_assets_file": "Town07_static_assets.json",
+      "static_assets_bytes": 41153,
+      "static_assets_sha256": "a2adfdf3778414576cd3a51cef5646579d857c610c7ea8b1fc79e36aea362ca3",
+      "num_traffic_lights": 17,
+      "num_stopline_segments": 18,
+      "num_env_statics": 823,
+      "export_sec": 1.86
+    },
+    "Town10HD": {
+      "h5_path": "/home/syk/.config/orca/chat-scratch/ed814c11696f208ea3492fa192ca5c08/hr_v2_ref/maps/Town10HD.h5",
+      "h5_shape": [
+        2123,
+        2123
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -214.59521,
+        -168.72903
+      ],
+      "h5_sha256": "8c0fe14bab4e276fd18497ae685ea6b223ce9a945b6a59a1017113c59862d284",
+      "static_assets_file": "Town10HD_static_assets.json",
+      "static_assets_bytes": 44241,
+      "static_assets_sha256": "f5873a2af1496b86ca50a90e2f8b5bbe75481f324402518da90f1753510b60d0",
+      "num_traffic_lights": 15,
+      "num_stopline_segments": 30,
+      "num_env_statics": 913,
+      "export_sec": 3.21
+    },
+    "Town11": {
+      "h5_path": "/home/syk/.config/orca/chat-scratch/ed814c11696f208ea3492fa192ca5c08/hr_v2_ref/maps/Town11.h5",
+      "h5_shape": [
+        108426,
+        108426
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -9012.03906,
+        -16478.28516
+      ],
+      "h5_sha256": "d363a909ed6119bd04c57b08eadcd1fa6881334718b40709b998ee06b2c19c3c",
+      "static_assets_file": "Town11_static_assets.json",
+      "static_assets_bytes": 258958,
+      "static_assets_sha256": "f794827d1826ca1b8cdca128323c0a08a176afeade971463b77029b91aee93a7",
+      "num_traffic_lights": 547,
+      "num_stopline_segments": 549,
+      "num_env_statics": 3987,
+      "export_sec": 5.29
+    },
+    "Town12": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town12.h5",
+      "h5_shape": [
+        47990,
+        47990
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -5326.17676,
+        -1835.45032
+      ],
+      "h5_sha256": "893fe02c74bc90da8084a8332a268a8d597174f7e241949ac4cf4a0f345c7f4c",
+      "static_assets_file": "Town12_static_assets.json",
+      "static_assets_bytes": 509810,
+      "static_assets_sha256": "7be7b116e258484849a049b5d7bfc4dbb96b2dc875bfcdf45cbbb06fb35d7c3d",
+      "num_traffic_lights": 1101,
+      "num_stopline_segments": 1410,
+      "num_env_statics": 7643,
+      "export_sec": 17.28
+    },
+    "Town13": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town13.h5",
+      "h5_shape": [
+        66331,
+        66331
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -6105.57812,
+        -3508.44287
+      ],
+      "h5_sha256": "3284bf10b01031e9b69cdc9b0602ec036ea6150d72a4abd0ca6f81e5b65b2c24",
+      "static_assets_file": "Town13_static_assets.json",
+      "static_assets_bytes": 621543,
+      "static_assets_sha256": "57335ffc6b00be09e39db8a1bbfbaf8ac2f91dd21d8ca2ff5ddd6a8d381e93a1",
+      "num_traffic_lights": 1138,
+      "num_stopline_segments": 1370,
+      "num_env_statics": 9696,
+      "export_sec": 42.36
+    },
+    "Town15": {
+      "h5_path": "/home/syk/workspace/HR/envs/carla_gym/core/obs_manager/birdview/maps/Town15.h5",
+      "h5_shape": [
+        11689,
+        11689
+      ],
+      "h5_ppm": 5.0,
+      "h5_world_offset": [
+        -1176.17395,
+        -912.48212
+      ],
+      "h5_sha256": "087561c837331595934d481613e3394d176781a737dbfb04417d9bccd8d05eef",
+      "static_assets_file": "Town15_static_assets.json",
+      "static_assets_bytes": 101905,
+      "static_assets_sha256": "c80539443e3f73758ecbae684d07f2fb23674650b96c6f2e8a917a82c023d7ca",
+      "num_traffic_lights": 25,
+      "num_stopline_segments": 45,
+      "num_env_statics": 1922,
+      "export_sec": 26.16
+    }
+  }
+}

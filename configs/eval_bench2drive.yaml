@@ -23,6 +23,40 @@ hydra:
     chdir: false
   run:
     dir: ${test_logdir}/closed_loop/bench2drive/logs/${now:%Y%m%d_%H%M%S}
+# Optional overrides for Track.SENSORS DinoDrift-HR and stratified subsets
+out_dir: null
+routes_xml: null
+routes_json: null
+eval_track: MAP
+eval_agent: agent/hr_bench2drive_agent.py
+student_weights: null
+hr_ckpt_path: null
+hr_config_path: null
+use_hr_teacher: true
+condition_on_belief: false
+cliv_use_dual_safety_gate: true
+cliv_dual_gate_mode: min
+cliv_scoring_mode: advantage_dual_tr
+cliv_col_weight: 0.0
+cliv_off_weight: 0.0
+cliv_alpha_max: 0.095
+cliv_speed_thresh: 0.8
+cliv_speed_tau: 0.25
+cliv_speed_cutoff: 1.5
+cliv_safety_env_ratio: 0.85
+cliv_warmup_ticks: 60
+cliv_impasse_t_min: 15.5
+cliv_impasse_t_full: 22.0
+# Spatial discount length in metres; constant speed v implies stationary-time equilibrium length/v.
+cliv_impasse_progress_scale_m: 1.5
+cliv_impasse_decay_rate: 2.0  # Legacy manifest field; v2 clears history on cruise.
+route_align: 4.0
+use_robust_route_scale: false
+smooth_control: false
+use_ema: true
+amp: true
+
+amp_dtype: auto  # Pin float16/bfloat16 explicitly for comparisons across GPU generations.
 # Pure-HR test-time latent constrained MPC (zero retraining)
 latent_mpc: false
 latent_mpc_candidates: 32

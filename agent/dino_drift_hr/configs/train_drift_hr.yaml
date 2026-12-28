@@ -1,0 +1,44 @@
+seed: 42
+device: cuda:0
+stage: 2
+resume_ckpt: null
+output_dir: outputs/dino_drift_hr
+
+model:
+  image_w: 1148
+  image_h: 672
+  use_lora: true
+  lora_rank: 32
+  visual_warmstart_path: null
+  anchor_path: null
+
+hr:
+  ckpt_path: /root/autodl-tmp/HR-v2-multitown/15004.pt
+  config_path: /root/autodl-tmp/HR-v2-multitown/config.json
+
+mrcmbd:
+  use_aux_bev_head: true
+
+cliv:
+  horizon: 30
+  beta_epist: 0.25
+
+data:
+  raw_root: /home/syk/workspace/planner-navsim/bench2drive/data/raw
+  processed_root: /home/syk/workspace/planner-navsim/bench2drive/data/processed
+  map_dirs:
+    - /root/HR/envs/carla_gym/core/obs_manager/birdview/maps
+  max_samples: null
+
+train:
+  epochs: 12
+  batch_size: 4
+  grad_accum: 4
+  num_workers: 4
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  amp: true
+  grad_checkpointing: true
+  log_every: 20
+  max_steps: null
