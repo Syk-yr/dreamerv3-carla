@@ -63,8 +63,8 @@ def obstacle_boxes(ego):
     boxes = []
     zero = carla.Vector3D()
     cells = _level(world)
-    for x in range(int((here.x - 40) // 32), int((here.x + 40) // 32) + 1):
-        for y in range(int((here.y - 40) // 32), int((here.y + 40) // 32) + 1):
+    for x in range(int((here.x - 58) // 32), int((here.x + 58) // 32) + 1):
+        for y in range(int((here.y - 58) // 32), int((here.y + 58) // 32) + 1):
             for ident, b in cells.get((x, y), ()):
                 if ident not in _hidden and abs(b.location.z - here.z) <= b.extent.z + 1.8:
                     boxes.append(('static', b, zero))
@@ -74,7 +74,7 @@ def obstacle_boxes(ego):
                           ('static', 'static.prop.*')):
         for actor in actors.filter(pattern):
             tf, bb = actor.get_transform(), actor.bounding_box
-            if tf.location.distance(here) > 48:
+            if tf.location.distance(here) > 60:
                 continue
             center = tf.transform(carla.Location(bb.location))
             extent = carla.Vector3D(bb.extent)

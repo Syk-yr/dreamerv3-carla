@@ -416,7 +416,10 @@ class RlBirdviewWrapper(gym.Wrapper):
         state_high = np.concatenate([s.high for s in state_spaces])
 
         if self._masks:
-            image_obs = env.observation_space[self._ev_id]['birdview']['masks']
+            raw_mask_space = env.observation_space[self._ev_id]['birdview']['masks']
+            # ObsManager emits (C, H, W); Dreamer/MultiEncoder expects channel-last (H, W, C).
+            c, h, w = raw_mask_space.shape
+            image_obs = gym.spaces.Box(low=0, high=255, shape=(h, w, c), dtype=np.uint8)
         else:
             image_obs = env.observation_space[self._ev_id]['birdview']['rendered']
 
@@ -828,7 +831,7 @@ class RlBirdviewWrapper(gym.Wrapper):
 
         state = np.concatenate(state_list)
         if masks:
-            birdview = obs['birdview']['masks']
+            birdview = np.transpose(obs['birdview']['masks'], (1, 2, 0))
         else:
             birdview = obs['birdview']['rendered']
 

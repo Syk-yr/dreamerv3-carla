@@ -51,6 +51,10 @@ class ObsManager(ObsManagerBase):
         self._history_idx = obs_configs['history_idx']
         self._scale_bbox = obs_configs.get('scale_bbox', True)
         self._scale_mask_col = obs_configs.get('scale_mask_col', 1.1)
+        self._semantic_v2 = bool(obs_configs.get('semantic_v2', False))
+        self._route_plan_steps = int(
+            obs_configs.get('route_plan_steps', 180 if self._pixels_per_meter < 4.0 else 80)
+        )
 
         bev_noise = obs_configs.get('bev_noise', {})
         self._bev_noise_enabled = bool(bev_noise.get('enabled', False))
@@ -75,7 +79,13 @@ class ObsManager(ObsManagerBase):
         self._history_queue = deque(maxlen=20)
 
         self._image_channels = 3
-        self._masks_channels = 3 + 3*len(self._history_idx)
+        self._masks_channels = (
+            10 + 2 * len(self._history_idx)
+            if self._semantic_v2
+            else 3 + 3 * len(self._history_idx)
+        )
+        self._map_ppm = float(self._pixels_per_meter)
+        self._dilate_kernel = np.ones((3, 3), dtype=np.uint8)
         self._parent_actor = None
         self._world = None
 
@@ -188,7 +198,9 @@ class ObsManager(ObsManagerBase):
         self._lane_marking_all = data['lane_marking_all']
         self._lane_marking_white_broken = data['lane_marking_white_broken']
         self._world_offset = data['world_offset']
-        self._distance_threshold = np.ceil(self._width / self._pixels_per_meter)
+        self._map_ppm = float(data['pixels_per_meter'])
+        base_thresh = float(np.ceil(self._width / self._pixels_per_meter))
+        self._distance_threshold = max(base_thresh, 56.0) if self._pixels_per_meter < 4.0 else base_thresh
 
     @staticmethod
     def _get_stops(criteria_stop):
@@ -231,14 +243,25 @@ class ObsManager(ObsManagerBase):
         if self._scale_bbox:
             vehicles = self._get_surrounding_actors(vehicle_bbox_list, is_within_distance, 1.0)
             egos = self._get_surrounding_actors(vehicle_bbox_list, ego_is_within_distance, 1.0)
-            walkers = self._get_surrounding_actors(walker_bbox_list, is_within_distance, 2.0)
+            walkers = self._get_surrounding_actors(
+                walker_bbox_list, is_within_distance, 2.0,
+                min_extent=0.55 if self._semantic_v2 else 0.8,
+            )
         else:
-            vehicles = self._get_surrounding_actors(vehicle_bbox_list, is_within_distance)
-            walkers = self._get_surrounding_actors(walker_bbox_list, is_within_distance)
+            vehicles = self._get_surrounding_actors(
+                vehicle_bbox_list, is_within_distance,
+                min_extent=0.55 if self._semantic_v2 else None,
+            )
+            egos = self._get_surrounding_actors(vehicle_bbox_list, ego_is_within_distance)
+            walkers = self._get_surrounding_actors(
+                walker_bbox_list, is_within_distance,
+                min_extent=0.55 if self._semantic_v2 else None,
+            )
 
-        tl_green = TrafficLightHandler.get_stopline_vtx(ev_loc, 0)
-        tl_yellow = TrafficLightHandler.get_stopline_vtx(ev_loc, 1)
-        tl_red = TrafficLightHandler.get_stopline_vtx(ev_loc, 2)
+        tl_dist = max(50.0, float(self._distance_threshold))
+        tl_green = TrafficLightHandler.get_stopline_vtx(ev_loc, 0, dist_threshold=tl_dist)
+        tl_yellow = TrafficLightHandler.get_stopline_vtx(ev_loc, 1, dist_threshold=tl_dist)
+        tl_red = TrafficLightHandler.get_stopline_vtx(ev_loc, 2, dist_threshold=tl_dist)
         stops = self._get_stops(self._parent_actor.criteria_stop)
 
         if self._bev_noise_enabled:
@@ -247,32 +270,58 @@ class ObsManager(ObsManagerBase):
                     vehicles, tl_green, tl_yellow, tl_red, ev_rot
                 )
 
-        # Keep the original RGB / mask layout. Fixed obstacles use the vehicle
-        # occupancy colour, with the true footprint rather than vehicle padding.
-        vehicles.extend(self._get_surrounding_actors(
-            (b for k, b, _ in obstacles if k == 'static'), is_within_distance))
+        static_actors = self._get_surrounding_actors(
+            (b for k, b, _ in obstacles if k == 'static'),
+            is_within_distance,
+            min_extent=0.45 if self._semantic_v2 else None,
+        )
+        if not self._semantic_v2:
+            # Keep the original RGB / mask layout. Fixed obstacles use the vehicle
+            # occupancy colour, with the true footprint rather than vehicle padding.
+            vehicles.extend(static_actors)
         self._history_queue.append((egos, vehicles, walkers, tl_green, tl_yellow, tl_red, stops))
 
         M_warp = self._get_warp_transform(ev_loc, ev_rot)
+        map_scale = self._map_ppm / float(self._pixels_per_meter)
+        if np.isclose(map_scale, 1.0):
+            M_map_warp = M_warp
+        else:
+            M_map_warp = M_warp.copy()
+            M_map_warp[:, :2] /= map_scale
 
         # objects with history
         ego_masks, vehicle_masks, walker_masks, tl_green_masks, tl_yellow_masks, tl_red_masks, stop_masks \
             = self._get_history_masks(M_warp)
-        
+
+        static_mask = None
+        if self._semantic_v2:
+            static_mask = self._get_mask_from_actor_list(static_actors, M_warp)
+            if np.any(static_mask):
+                static_mask = cv.dilate(static_mask.astype(np.uint8), self._dilate_kernel, iterations=1).astype(bool)
+            walker_masks = [
+                cv.dilate(m.astype(np.uint8), self._dilate_kernel, iterations=1).astype(bool)
+                if np.any(m) else m
+                for m in walker_masks
+            ]
+
         # road_mask, lane_mask
-        road_mask = warp_map_mask(self._road, M_warp, self._width)
-        lane_mask_all = warp_map_mask(self._lane_marking_all, M_warp, self._width)
-        lane_mask_broken = warp_map_mask(self._lane_marking_white_broken, M_warp, self._width)
+        road_mask = warp_map_mask(self._road, M_map_warp, self._width)
+        lane_mask_all = warp_map_mask(self._lane_marking_all, M_map_warp, self._width)
+        lane_mask_broken = warp_map_mask(self._lane_marking_white_broken, M_map_warp, self._width)
 
         # route_mask
         route_mask = np.zeros([self._width, self._width], dtype=np.uint8)
         route_in_pixel = np.array([[self._world_to_pixel(wp.transform.location)]
-                                   for wp, _ in self._parent_actor.route_plan[0:80]])
-        route_warped = cv.transform(route_in_pixel, M_warp)
-        if self._pixels_per_meter == 8.0:
-            cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=20)
-        else:
-            cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=16)
+                                   for wp, _ in self._parent_actor.route_plan[0:self._route_plan_steps]])
+        if len(route_in_pixel) > 0:
+            route_warped = cv.transform(route_in_pixel, M_warp)
+            if self._pixels_per_meter == 8.0:
+                route_thick = 20
+            elif np.isclose(self._pixels_per_meter, 5.0):
+                route_thick = 16
+            else:
+                route_thick = max(4, int(round(16 * self._pixels_per_meter / 5.0)))
+            cv.polylines(route_mask, [np.round(route_warped).astype(np.int32)], False, 1, thickness=route_thick)
         route_mask = route_mask.astype(bool)
 
         # ev_mask
@@ -305,30 +354,50 @@ class ObsManager(ObsManagerBase):
         for i, mask in enumerate(ego_masks):
             image[mask] = tint(COLOR_ALUMINIUM_2, (i)*0.2)
 
+        if static_mask is not None:
+            image[static_mask] = COLOR_YELLOW_2
         image[ev_mask] = COLOR_WHITE
         # image[obstacle_mask] = COLOR_BLUE
 
         # masks
-        c_road = road_mask * 255
-        c_route = route_mask * 255
-        c_lane = lane_mask_all * 255
-        c_lane[lane_mask_broken] = 120
+        c_road = road_mask.astype(np.uint8) * 255
+        c_route = route_mask.astype(np.uint8) * 255
+        c_vehicle_history = [m.astype(np.uint8) * 255 for m in vehicle_masks]
+        c_walker_history = [m.astype(np.uint8) * 255 for m in walker_masks]
 
-        # masks with history
-        c_tl_history = []
-        for i in range(len(self._history_idx)):
-            c_tl = np.zeros([self._width, self._width], dtype=np.uint8)
-            c_tl[tl_green_masks[i]] = 80
-            c_tl[tl_yellow_masks[i]] = 170
-            c_tl[tl_red_masks[i]] = 255
-            c_tl[stop_masks[i]] = 255
-            c_tl_history.append(c_tl)
+        if self._semantic_v2:
+            c_lane_solid = (lane_mask_all & (~lane_mask_broken)).astype(np.uint8) * 255
+            c_lane_broken = lane_mask_broken.astype(np.uint8) * 255
+            c_static = static_mask.astype(np.uint8) * 255
+            c_tl_red = tl_red_masks[-1].astype(np.uint8) * 255
+            c_tl_yellow = tl_yellow_masks[-1].astype(np.uint8) * 255
+            c_tl_green = tl_green_masks[-1].astype(np.uint8) * 255
+            c_stop = stop_masks[-1].astype(np.uint8) * 255
+            c_ego = ev_mask.astype(np.uint8) * 255
+            masks = np.stack(
+                (
+                    c_road, c_route, c_lane_solid, c_lane_broken, c_static,
+                    c_tl_red, c_tl_yellow, c_tl_green, c_stop, c_ego,
+                    *c_vehicle_history, *c_walker_history,
+                ),
+                axis=0,
+            )
+        else:
+            c_lane = lane_mask_all.astype(np.uint8) * 255
+            c_lane[lane_mask_broken] = 120
 
-        c_vehicle_history = [m*255 for m in vehicle_masks]
-        c_walker_history = [m*255 for m in walker_masks]
+            # masks with history
+            c_tl_history = []
+            for i in range(len(self._history_idx)):
+                c_tl = np.zeros([self._width, self._width], dtype=np.uint8)
+                c_tl[tl_green_masks[i]] = 80
+                c_tl[tl_yellow_masks[i]] = 170
+                c_tl[tl_red_masks[i]] = 255
+                c_tl[stop_masks[i]] = 255
+                c_tl_history.append(c_tl)
 
-        masks = np.stack((c_road, c_route, c_lane, *c_vehicle_history, *c_walker_history, *c_tl_history), axis=2)
-        masks = np.transpose(masks, [2, 0, 1])
+            masks = np.stack((c_road, c_route, c_lane, *c_vehicle_history, *c_walker_history, *c_tl_history), axis=2)
+            masks = np.transpose(masks, [2, 0, 1])
 
         obs_dict = {'rendered': image, 'masks': masks}
 
@@ -364,9 +433,12 @@ class ObsManager(ObsManagerBase):
             pt1 = tuple(map(int, stopline_warped[0, 0]))
             pt2 = tuple(map(int, stopline_warped[1, 0]))
             if self._pixels_per_meter == 8.0:
-                cv.line(mask, pt1, pt2, color=1, thickness=6)
+                tl_thick = 6
+            elif np.isclose(self._pixels_per_meter, 5.0):
+                tl_thick = 10
             else:
-                cv.line(mask, pt1, pt2, color=1, thickness=10)
+                tl_thick = max(3, int(round(10 * self._pixels_per_meter / 5.0)))
+            cv.line(mask, pt1, pt2, color=1, thickness=tl_thick)
         return mask.astype(bool)
 
     def _get_mask_from_actor_list(self, actor_list, M_warp):
@@ -388,7 +460,7 @@ class ObsManager(ObsManagerBase):
         return mask.astype(bool)
 
     @staticmethod
-    def _get_surrounding_actors(bbox_list, criterium, scale=None):
+    def _get_surrounding_actors(bbox_list, criterium, scale=None, min_extent=None):
         actors = []
         for bbox in bbox_list:
             is_within_distance = criterium(bbox)
@@ -397,8 +469,13 @@ class ObsManager(ObsManagerBase):
                 bb_ext = carla.Vector3D(bbox.extent)
                 if scale is not None:
                     bb_ext = bb_ext * scale
-                    bb_ext.x = max(bb_ext.x, 0.8)
-                    bb_ext.y = max(bb_ext.y, 0.8)
+                    floor = 0.8 if min_extent is None else float(min_extent)
+                    bb_ext.x = max(bb_ext.x, floor)
+                    bb_ext.y = max(bb_ext.y, floor)
+                elif min_extent is not None:
+                    floor = float(min_extent)
+                    bb_ext.x = max(bb_ext.x, floor)
+                    bb_ext.y = max(bb_ext.y, floor)
 
                 actors.append((carla.Transform(bbox.location, bbox.rotation), bb_loc, bb_ext))
         return actors

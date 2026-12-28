@@ -30,6 +30,42 @@ from envs.carla_gym.utils.obstacles import reserve_parking, set_parked_visible
 from envs.carla_gym.core.task_actor.ego_vehicle.ego_vehicle_handler import EgoVehicleSpawnError
 
 
+# Empirical Bench2Drive difficulty priors (from HR-v2 220-route diagnostic)
+# Upweights high-failure safety/interaction scenarios while keeping every scene sampled.
+PLR_SCENARIO_WEIGHTS = {
+    'DynamicObjectCrossing': 2.8,
+    'CrossingBicycleFlow': 2.6,
+    'BlockedIntersection': 2.6,
+    'ConstructionObstacleTwoWays': 2.5,
+    'ConstructionObstacle': 2.4,
+    'AccidentTwoWays': 2.4,
+    'ParkedObstacleTwoWays': 2.4,
+    'HazardAtSideLaneTwoWays': 2.5,
+    'HazardAtSideLane': 2.0,
+    'SignalizedJunctionLeftTurn': 2.4,
+    'SignalizedJunctionLeftTurnEnterFlow': 2.4,
+    'SignalizedJunctionRightTurn': 2.0,
+    'NonSignalizedJunctionLeftTurn': 2.2,
+    'NonSignalizedJunctionLeftTurnEnterFlow': 2.2,
+    'NonSignalizedJunctionRightTurn': 1.8,
+    'OppositeVehicleRunningRedLight': 2.4,
+    'OppositeVehicleTakingPriority': 2.2,
+    'EnterActorFlow': 2.4,
+    'EnterActorFlowV2': 2.4,
+    'MergerIntoSlowTraffic': 2.2,
+    'MergerIntoSlowTrafficV2': 2.2,
+    'ParkingExit': 2.2,
+    'HardBreakRoute': 2.2,
+    'YieldToEmergencyVehicle': 2.0,
+    'VehicleTurningRoutePedestrian': 2.4,
+    'PedestrianCrossing': 2.2,
+    'HighwayCutIn': 1.8,
+    'HighwayExit': 1.8,
+    'InterurbanActorFlow': 2.0,
+    'InterurbanAdvancedActorFlow': 2.0,
+}
+
+
 class Bench2DriveEnv(CarlaMultiAgentEnv):
     """Multi-agent CARLA env whose tasks are Bench2Drive ``(route, scenario)`` pairs."""
 
@@ -57,6 +93,11 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
 
         self._warmup_tasks = [idx for idx, meta in enumerate(task_metas)
                               if meta['scenario_type'] in ('LaneFollow', 'VanillaTurn')]
+        self._plr_probs = None
+        if bool(self._cfg.extra.get('plr_curriculum', False)) and len(task_metas) > 0:
+            raw_w = [float(PLR_SCENARIO_WEIGHTS.get(m.get('scenario_type', ''), 1.0)) for m in task_metas]
+            total_w = sum(raw_w)
+            self._plr_probs = [w / total_w for w in raw_w]
         self._warmup = False
         self._rng = random.Random(int(seed))
         self._path_builder: Optional[RoutePathBuilder] = None
@@ -100,7 +141,11 @@ class Bench2DriveEnv(CarlaMultiAgentEnv):
         self._warmup = bool(warmup)
         if self._warmup and not self._warmup_tasks:
             raise ValueError('Warm-up requires LaneFollow or VanillaTurn routes')
-        return int(rng.choice(self._warmup_tasks if warmup else self.num_tasks))
+        if self._warmup:
+            return int(rng.choice(self._warmup_tasks))
+        if self._plr_probs is not None:
+            return int(rng.choice(self.num_tasks, p=self._plr_probs))
+        return int(rng.choice(self.num_tasks))
 
     def reset(self):
         """Retry complete scenes on recoverable spawn failures, never partial scenes."""

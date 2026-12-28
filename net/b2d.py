@@ -3,9 +3,35 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from utils.b2d import HORIZONS
+import utils.b2d as b2d_utils
 
 WEIGHTS = (.2, .3, .5)
+ACTOR_RISK_WEIGHTS = (.2, .4, .4)
+
+
+def configure(horizons=(5, 10, 15), weights=None, actor_risk_weights=None):
+    """Synchronize B2D horizons and per-horizon loss/risk weights."""
+    global WEIGHTS, ACTOR_RISK_WEIGHTS
+    hs = b2d_utils.configure(horizons)
+    if weights is None:
+        if len(hs) == 3:
+            w = (.2, .3, .5)
+        else:
+            total = sum(hs)
+            w = tuple(h / total for h in hs)
+    else:
+        w = tuple(float(x) for x in weights)
+    if len(w) != len(hs) or any(x < 0 for x in w) or sum(w) <= 0:
+        raise ValueError(f"Invalid B2D weights {weights} for horizons {hs}")
+    WEIGHTS = w
+    if actor_risk_weights is None:
+        ACTOR_RISK_WEIGHTS = (.2, .4, .4) if len(hs) == 3 else tuple(x / sum(w) for x in w)
+    else:
+        aw = tuple(float(x) for x in actor_risk_weights)
+        if len(aw) != len(hs) or any(x < 0 for x in aw) or sum(aw) <= 0:
+            raise ValueError(f"Invalid B2D actor_risk_weights {actor_risk_weights} for horizons {hs}")
+        ACTOR_RISK_WEIGHTS = tuple(x / sum(aw) for x in aw)
+    return hs, WEIGHTS, ACTOR_RISK_WEIGHTS
 
 
 def make_head(features):
@@ -20,10 +46,11 @@ def make_head(features):
     return head
 
 
-def rollout(dynamics, state, actions=None, *, actor=None):
+def rollout(dynamics, state, actions=None, *, actor=None, horizons=None):
     """Predict s1..sH from replay actions or the actor on each predicted state."""
+    hs = b2d_utils.HORIZONS if horizons is None else tuple(horizons)
     features = []
-    horizon = HORIZONS[-1] if actor is not None else actions.size(1)
+    horizon = hs[-1] if actor is not None else actions.size(1)
     for t in range(horizon):
         if actor is None:
             action = actions[:, t]
@@ -39,17 +66,18 @@ def rollout(dynamics, state, actions=None, *, actor=None):
     return torch.stack(features, dim=1)
 
 
-def predict(head, feat, lengths=None, *, return_logits=False):
+def predict(head, feat, lengths=None, *, return_logits=False, horizons=None):
     """Peak prefix risk, plus five metrics at the end of each observed window."""
-    horizons = [h for h in HORIZONS if h <= feat.shape[1]]
-    requested = feat.new_tensor(horizons).expand(len(feat), -1)
+    hs = b2d_utils.HORIZONS if horizons is None else tuple(horizons)
+    horizons_sel = [h for h in hs if h <= feat.shape[1]]
+    requested = feat.new_tensor(horizons_sel).expand(len(feat), -1)
     steps = requested.long() if lengths is None else lengths.clamp_min(1)
     index = (steps - 1).unsqueeze(-1)
     k = torch.arange(1, feat.size(1) + 1, device=feat.device, dtype=feat.dtype).expand(len(feat), -1)
     summary = .5 * (feat.cumsum(1) / k.unsqueeze(-1) + feat)
     # Dense metrics keep the requested horizon even when a terminal shortens the window.
     end = summary.gather(1, index.expand(-1, -1, feat.size(-1)))
-    times = torch.cat((k, requested), 1) / HORIZONS[-1]
+    times = torch.cat((k, requested), 1) / hs[-1]
     features = torch.cat((summary, end), 1)
     raw = head(torch.cat((features, times.unsqueeze(-1)), -1)).float()
     peak = raw[:, :feat.size(1), :4].cummax(1).values
@@ -65,9 +93,57 @@ def actor_collision_loss(wm, actor, imag_state, weights):
     state = {k: v[0, anchors].detach() for k, v in imag_state.items()}
     feat = rollout(wm.dynamics, state, actor=actor)
     collision = predict(wm.heads["b2d"], feat)[..., 0]
-    risk = (collision * collision.new_tensor((.2, .4, .4))).sum(-1)
+    risk_w = ACTOR_RISK_WEIGHTS[:collision.shape[-1]]
+    risk = (collision * collision.new_tensor(risk_w)).sum(-1)
     # weights[1] includes only continuation at s0. Never mask a predicted crash at s1..sH.
     return (weights[1, anchors, 0] * risk).mean(), risk
+
+
+def actor_cmdp_loss(
+    wm,
+    actor,
+    imag_state,
+    weights,
+    lambdas,
+    *,
+    cvar_alpha: float = 0.85,
+    cvar_mix: float = 0.5,
+):
+    """4-channel multi-horizon CMDP safety & comfort loss with empirical CVaR_alpha.
+
+    Channels derived directly from the calibrated 9-channel B2D head:
+      0: c_coll       = collision + 0.35 * ttc_danger
+      1: c_rule       = red_light + stop_sign
+      2: c_lane       = off_route_blocked + 0.50 * outside_lane
+      3: c_discomfort = 1.0 - comfort
+    """
+    stride = (weights.size(1) + 255) // 256
+    anchors = slice(stride // 2, None, stride)
+    state = {k: v[0, anchors].detach() for k, v in imag_state.items()}
+    feat = rollout(wm.dynamics, state, actor=actor)
+    y = predict(wm.heads["b2d"], feat)  # (M, K, 9)
+    risk_w = y.new_tensor(ACTOR_RISK_WEIGHTS[: y.shape[1]])
+    risk_w = risk_w / risk_w.sum().clamp_min(1e-6)
+
+    c_coll = ((y[..., 0] + 0.35 * y[..., 4]) * risk_w).sum(-1)
+    c_rule = ((y[..., 1] + y[..., 2]) * risk_w).sum(-1)
+    c_lane = ((y[..., 3] + 0.50 * y[..., 6]) * risk_w).sum(-1)
+    c_disc = ((1.0 - y[..., 8]) * risk_w).sum(-1)
+    costs = torch.stack((c_coll, c_rule, c_lane, c_disc), dim=-1)  # (M, 4)
+
+    w = weights[1, anchors, 0].unsqueeze(-1)  # (M, 1)
+    weighted = w * costs  # (M, 4)
+    mean_costs = weighted.mean(dim=0)
+
+    m = weighted.shape[0]
+    k_tail = max(1, int(round((1.0 - float(cvar_alpha)) * m)))
+    cvar_costs = torch.topk(weighted, k=k_tail, dim=0, largest=True).values.mean(dim=0)
+
+    mix = float(cvar_mix)
+    risk_obj = (1.0 - mix) * mean_costs + mix * cvar_costs
+    lam = lambdas.detach().clone().to(device=risk_obj.device, dtype=risk_obj.dtype)
+    loss = (lam * risk_obj).sum()
+    return loss, mean_costs.detach(), cvar_costs.detach()
 
 
 def _sample_anchors(eligible, events):
@@ -102,7 +178,7 @@ def segment_loss(wm, post, data):
     b, a = flat // time, flat % time
     valid = usable[b, a] & eligible[b, a, None]
     steps = length[b, a] * valid
-    k = torch.arange(1, HORIZONS[-1] + 1, device=y.device)
+    k = torch.arange(1, b2d_utils.HORIZONS[-1] + 1, device=y.device)
     ids = (a[:, None] + k).clamp_max(time - 1)
     actions = data["action"][b[:, None], ids]
     actions = actions.masked_fill((k > steps.amax(-1, keepdim=True)).unsqueeze(-1), 0)

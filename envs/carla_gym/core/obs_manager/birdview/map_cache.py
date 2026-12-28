@@ -42,7 +42,8 @@ def load_map_data(path, pixels_per_meter):
     stat = path.stat()
     data = _open_map(str(path), stat.st_mtime_ns, stat.st_size)
     # Validate every caller, including cache hits with a different configuration.
-    if not np.isclose(pixels_per_meter, data['pixels_per_meter']):
-        raise ValueError(f'BEV pixels_per_meter mismatch for {path}: '
+    # Allow uniform downsampling (obs_ppm <= map_ppm) so 2.5 px/m BEV reuses 5.0 px/m maps.
+    if pixels_per_meter <= 0 or pixels_per_meter > data['pixels_per_meter'] + 1e-6:
+        raise ValueError(f'BEV pixels_per_meter incompatible for {path}: '
                          f"config={pixels_per_meter}, map={data['pixels_per_meter']}")
     return data

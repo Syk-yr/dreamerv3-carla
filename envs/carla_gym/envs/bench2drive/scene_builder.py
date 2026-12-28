@@ -55,6 +55,10 @@ class ActorSpec:
     crossing_distance: float = 0.0
     role_name: str = ''
     door: Optional[carla.VehicleDoor] = None
+    despawn_after_s: float = 0.0
+    flow_interval_s: float = 0.0
+    flow_max_active: int = 1
+    destroy_at_end: bool = False
 
     def is_valid(self) -> bool:
         if self.kind == KIND_VEHICLE_ROUTE:
@@ -133,10 +137,32 @@ class SceneBuilder:
             prop('constructioncone', distance, -.35 * lane)
             prop('constructioncone', distance + 4., .35 * lane)
         elif scenario.type.startswith('HazardAtSideLane'):
-            for idx, lateral in enumerate((lane * 1.35, -lane * 1.35)):
-                transform = self._pose(episode, distance + idx * 4., lateral)
-                if transform is not None:
-                    specs.append(self._static_vehicle(scenario, idx, transform))
+            raw_spd = scenario.float_param('bicycle_speed', 10.0)
+            bike_speed = min(4.5, max(2.0, raw_spd / 3.6 if raw_spd > 6.0 else raw_spd))
+            drive_dist = max(20.0, min(60.0, scenario.float_param('bicycle_drive_distance', 50.0)))
+            bike_models = ('vehicle.bh.crossbike', 'vehicle.diamondback.century')
+            for idx, (along_off, model) in enumerate(zip((0.0, 5.0), bike_models)):
+                start_d = min(max(8.0, distance + along_off), max(8.0, episode.length - 10.0))
+                end_d = min(episode.length - 2.0, start_d + drive_dist)
+                route = self._route_transforms(episode, start_d, end_d, lateral=0.0)
+                if len(route) >= 2:
+                    spawn = self._offset_pose(episode, start_d, 0.35 * lane, lift=0.3)
+                    specs.append(ActorSpec(
+                        actor_id=f'b2d_{scenario.type}_bike{idx}',
+                        kind=KIND_VEHICLE_ROUTE,
+                        model=model,
+                        spawn=spawn,
+                        behavior=BEHAVIOR_FOLLOW,
+                        route=route,
+                        target_speed=bike_speed,
+                        activation_distance=min(float(cfg.actor_activation_distance), 24.0),
+                        role_name='b2d_bicycle',
+                    ))
+                else:
+                    transform = self._offset_pose(episode, start_d, 0.35 * lane, lift=0.3)
+                    bike = self._static_vehicle(scenario, idx, transform)
+                    bike.model = model
+                    specs.append(bike)
         elif scenario.type == 'VehicleOpensDoorTwoWays':
             # Do not project the parked car back onto the driving lane.
             transform = self._offset_pose(episode, distance, side * (lane/2 + .85))
@@ -148,7 +174,10 @@ class SceneBuilder:
             for idx, delta in enumerate((-8., 0., 8.)):
                 transform = self._pose(episode, max(8., distance + delta), 0.)
                 if transform is not None:
-                    specs.append(self._static_vehicle(scenario, idx, transform))
+                    car = self._static_vehicle(scenario, idx, transform)
+                    car.activation_distance = min(float(cfg.actor_activation_distance), 20.0)
+                    car.despawn_after_s = 10.0
+                    specs.append(car)
         else:
             # Leave space for a bypass on the free side of a parked vehicle.
             pose = self._offset_pose(episode, distance, side * .5)
@@ -159,12 +188,18 @@ class SceneBuilder:
         if scenario.type.endswith('TwoWays') and cfg.scenario_actors == 'all':
             # Only actual opposing lanes qualify. A second stationary car
             # across the centre line would permanently block both lanes.
-            wp = episode.waypoint_at(min(episode.length, distance + 22.)).get_left_lane()
+            wp = episode.waypoint_at(min(episode.length, distance + 28.)).get_left_lane()
             ref = episode.waypoint_at(distance)
             if (wp and wp.lane_type == carla.LaneType.Driving and
                     wp.transform.get_forward_vector().dot_2d(ref.transform.get_forward_vector()) < -.65):
+                # Step slightly further upstream when possible so oncoming flow has clean approach room.
+                for _ in range(4):
+                    prev = wp.previous(4.)
+                    if not prev or prev[0].lane_type != carla.LaneType.Driving:
+                        break
+                    wp = prev[0]
                 route = [wp.transform]
-                for _ in range(18):
+                for _ in range(24):
                     nxt = wp.next(4.)
                     if not nxt:
                         break
@@ -172,9 +207,16 @@ class SceneBuilder:
                     route.append(wp.transform)
                 if len(route) >= 9:
                     route[0].location.z += .3
-                    specs.append(ActorSpec('b2d_opposing', KIND_VEHICLE_ROUTE, VEHICLE_MODEL,
-                                           route[0], BEHAVIOR_FOLLOW, route, target_speed=6.,
-                                           activation_distance=44., role_name='b2d_oncoming'))
+                    freq_m = min(65.0, max(35.0, scenario.float_param('frequency', 45.0)))
+                    opp_speed = 6.0
+                    specs.append(ActorSpec(
+                        'b2d_opposing', KIND_VEHICLE_ROUTE, VEHICLE_MODEL,
+                        route[0], BEHAVIOR_FOLLOW, route, target_speed=opp_speed,
+                        activation_distance=52., role_name='b2d_oncoming',
+                        flow_interval_s=freq_m / opp_speed,
+                        flow_max_active=3,
+                        destroy_at_end=True,
+                    ))
         return specs
 
     def _slow_lead(

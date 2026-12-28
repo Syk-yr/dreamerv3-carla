@@ -41,7 +41,10 @@ def pin_checkpoint(cfg, suite, xml):
                 protocol='Bench2Drive 0.0.4 / privileged HR BEV + static obstacles', simulator_hz=suite.carla_fps,
                 town15_parking='reserve ParkingExit slots',
                 hero=cfg.ev_id, observations={cfg.ev_id: obs}, wrapper=agent['env_wrapper']['kwargs'],
-                quality=cfg.carla_quality, no_rendering=cfg.no_rendering, server_args=cfg.carla_extra_args)
+                quality=cfg.carla_quality, no_rendering=cfg.no_rendering, server_args=cfg.carla_extra_args,
+                latent_mpc=bool(cfg.get('latent_mpc', False)),
+                latent_mpc_candidates=int(cfg.get('latent_mpc_candidates', 32)),
+                latent_mpc_horizon=int(cfg.get('latent_mpc_horizon', 30)))
     if spec['xml_sha256'] != XML_SHA256 or suite.carla_fps != 20:
         raise ValueError('Expected the official 220-route validation XML and 20 Hz simulation')
     out = logdir / 'closed_loop' / 'bench2drive' / f"{int(step)}{cfg.eval_suffix}"

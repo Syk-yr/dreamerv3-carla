@@ -42,8 +42,8 @@ def check_h5_maps(env_configs, obs_configs, carla_sh_path=None):
             map_hf = h5py.File(hf_file_path, 'r')
             hf_pixels_per_meter = float(map_hf.attrs['pixels_per_meter'])
             map_hf.close()
-            pixels_per_meter_match = np.isclose(hf_pixels_per_meter, pixels_per_meter)
-            txt_assert = f'pixel_per_meter mismatch between h5 file ({hf_pixels_per_meter}) '\
+            pixels_per_meter_match = (0 < pixels_per_meter <= hf_pixels_per_meter + 1e-6)
+            txt_assert = f'pixel_per_meter incompatible between h5 file ({hf_pixels_per_meter}) '\
                 f'and obs_config ({pixels_per_meter}). '
         else:
             txt_assert = f'{hf_file_path} does not exists. '

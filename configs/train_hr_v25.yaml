@@ -1,0 +1,31 @@
+defaults:
+  - train_dreamer_remote
+  - override train_envs: v25_multitown
+  - override agent/dreamer/obs_configs: birdview_v2
+  - _self_
+
+actors:
+  hero:
+    reward:
+      kwargs:
+        lead_horizon: 42.0
+        tl_dist_threshold: 28.0
+        detour_gate_enable: true
+        detour_block_dist: 18.0
+        detour_oncoming_ttc: 2.5
+        detour_lat_tol: 3.8
+        detour_psi_tol_deg: 35.0
+        w_idle: 1.0
+        idle_v_des_min: 1.5
+        idle_v_long_max: 0.25
+        idle_v_resume: 0.5
+        idle_grace_steps: 15
+        idle_ramp_steps: 35
+        idle_min_pen: 0.15
+        idle_max_pen: 0.50
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: /root/autodl-tmp/HR-v2.5-multitown/hydra_logs/${now:%Y%m%d_%H%M%S}

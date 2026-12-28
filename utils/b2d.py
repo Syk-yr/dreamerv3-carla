@@ -5,6 +5,16 @@ HORIZONS = (5, 10, 15)
 BG_SPEED = 7
 
 
+def configure(horizons=(5, 10, 15)):
+    """Set retrospective B2D supervision horizons in 10 Hz steps."""
+    global HORIZONS
+    values = tuple(int(h) for h in horizons)
+    if not values or any(h <= 0 for h in values) or sorted(values) != list(values) or len(set(values)) != len(values):
+        raise ValueError(f"Invalid B2D horizons: {horizons}")
+    HORIZONS = values
+    return HORIZONS
+
+
 def measure(env, info, velocity):
     """Keep only same-tick evidence. Collision and lead TTC already live in replay."""
     snap = env.world.get_snapshot()
@@ -18,7 +28,9 @@ def measure(env, info, velocity):
             speeds.append(np.hypot(v.x, v.y))
     end = info["terminal_debug"]["end_info"]
     lane = info["outside_route_lane"] or {}
-    ttc = info["reward_debug"].get("ttc")
+    rdebug = info["reward_debug"] or {}
+    ttc = rdebug.get("ttc")
+    legal_detour = bool(rdebug.get("legal_detour", False))
     row = np.asarray([
         env.timestamp["step"], info["run_red_light"] is not None,
         (info["run_stop_sign"] or {}).get("event") == "run",
@@ -28,17 +40,19 @@ def measure(env, info, velocity):
         end["ev_speed"], np.mean(speeds) if speeds else -1.,
         *velocity["acc_xy"], np.deg2rad(velocity["yaw_rate"][0]),
         ttc is not None and np.isfinite(ttc) and ttc >= 0,
+        float(legal_detour),
     ], dtype=np.float32)
     if not np.isfinite(row).all():
         raise ValueError("Non-finite B2D measurement")
     return row
 
 
-def label_episode(ep):
+def label_episode(ep, horizons=None):
     """Row t predicts actions t+1..t+H. -1 masks missing channels, length 0 masks unknown windows."""
+    horizons = tuple(HORIZONS if horizons is None else (int(h) for h in horizons))
     x = np.asarray(ep["b2d_raw"], dtype=np.float32)
     n = len(x)
-    if n < 2 or x.shape != (len(ep["reward"]), 12) or not ep["is_last"][-1] or np.any(ep["is_last"][:-1]):
+    if n < 2 or x.ndim != 2 or x.shape[0] != len(ep["reward"]) or x.shape[1] not in (12, 13) or not ep["is_last"][-1] or np.any(ep["is_last"][:-1]):
         raise ValueError("B2D requires one aligned, finished episode")
     # The cache inserts an all-zero reset row. Do not differentiate across resets or gaps.
     continuous = np.r_[False, np.diff(x[:, 0]) == 1]
@@ -57,17 +71,19 @@ def label_episode(ep):
     danger = np.exp(-np.asarray(ep["min_ttc"]) / 2.)
     events = np.column_stack((ep["collision"], x[:, 1:4]))
     ds = x[:, 4].clip(min=0)
+    legal_detour = x[:, 12].clip(0, 1) if x.shape[1] >= 13 else np.zeros(n, dtype=np.float32)
     outside = ds * x[:, 5]
+    outside_for_progress = ds * x[:, 5] * (1.0 - legal_detour)
     # Discard windows crossing a missing tick. A timeout never certifies its unseen tail.
-    offsets = np.arange(1, HORIZONS[-1] + 1)
+    offsets = np.arange(1, horizons[-1] + 1)
     # An event at the same physical time has the same severity in every window.
-    u = (HORIZONS[-1] + 1 - offsets) / HORIZONS[-1]
+    u = (horizons[-1] + 1 - offsets) / horizons[-1]
     kernel = .5 + .5 * u**2 * (3 - 2*u)
     idx = np.minimum(np.arange(n)[:, None] + offsets, n - 1)
     remaining = n - 1 - np.arange(n)
     terminal = bool(ep["is_terminal"][-1])
     labels = []
-    for h in HORIZONS:
+    for h in horizons:
         j = idx[:, :h]
         length = np.minimum(h, remaining)
         mask = offsets[:h] <= length[:, None]
@@ -82,7 +98,8 @@ def label_episode(ep):
 
         dist = (ds[j] * mask).sum(1)
         bad = (outside[j] * mask).sum(1)
-        progress = ((dist - bad) / (.8 * length.clip(min=1))).clip(0, 1)
+        bad_progress = (outside_for_progress[j] * mask).sum(1)
+        progress = ((dist - bad_progress) / (.8 * length.clip(min=1))).clip(0, 1)
         violation = np.where(dist > 0, bad / dist.clip(min=1e-6), -1.)
         ref = mask & (x[j, BG_SPEED] >= 0)
         bg = (x[j, BG_SPEED] * ref).sum(1)

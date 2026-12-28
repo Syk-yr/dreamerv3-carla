@@ -23,3 +23,7 @@ hydra:
     chdir: false
   run:
     dir: ${test_logdir}/closed_loop/bench2drive/logs/${now:%Y%m%d_%H%M%S}
+# Pure-HR test-time latent constrained MPC (zero retraining)
+latent_mpc: false
+latent_mpc_candidates: 32
+latent_mpc_horizon: 30

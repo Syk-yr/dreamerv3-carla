@@ -10,6 +10,8 @@ import torch
 from leaderboard.autoagents.autonomous_agent import AutonomousAgent, Track
 
 from agent.dreamer_agent import Dreamer
+from net.b2d import configure as configure_b2d
+from net.latent_mpc import LatentConstrainedMPC
 from envs.carla_gym.core.obs_manager.obs_manager_handler import ObsManagerHandler
 from envs.carla_gym.core.task_actor.common.criteria.run_stop_sign import RunStopSign
 from envs.carla_gym.core.task_actor.common.task_vehicle import TaskVehicle
@@ -26,6 +28,10 @@ def load_policy(manifest):
     """Build the same observation/action spaces as training without starting a Gym world."""
     spec = json.loads(Path(manifest).read_text())
     config = SimpleNamespace(**spec['model_config'])
+    configure_b2d(
+        getattr(config, 'b2d_horizons', (5, 10, 15)),
+        getattr(config, 'b2d_weights', None),
+    )
     config.compile, config.collect_dyn_sample, config.eval_noise, config.envs = False, False, 0., 1
     if config.carla_fps != 10 or config.action_repeat != 1:
         raise ValueError('Expected the 10 Hz HR policy with action_repeat=1')
@@ -69,6 +75,14 @@ class HRBenchAgent(AutonomousAgent):
         self.hero = spec['hero']
         self.wrapper = spec['wrapper']
         self.masks = spec['observations'][self.hero]['birdview']['masks']
+        self.mpc = None
+        if bool(spec.get('latent_mpc', False)):
+            self.mpc = LatentConstrainedMPC(
+                self.policy,
+                num_candidates=int(spec.get('latent_mpc_candidates', 32)),
+                horizon=int(spec.get('latent_mpc_horizon', 30)),
+            )
+            self.mpc.reset()
         self.metrics_path = Path(manifest).parent / 'metrics' / save_name / 'metric_info.json'
         self.metrics = {}
         self.frame = 0
@@ -92,8 +106,31 @@ class HRBenchAgent(AutonomousAgent):
         obs = RlBirdviewWrapper.process_obs(raw, self.wrapper['input_states'],
                                             train=False, masks=self.masks)
         obs.update(is_first=np.array([self.state is None]), is_terminal=np.array([False]))
-        pred, self.state = self.policy(obs, obs['is_first'], self.state, training=False)
-        action = pred['action'][0].cpu().numpy()
+        if self.mpc is not None:
+            wm = self.policy._wm
+            cfg = self.policy._config
+            if self.state is None:
+                latent = wm.dynamics.initial(1)
+                prev_act = torch.zeros((1, cfg.num_actions), device=cfg.device)
+            else:
+                latent, prev_act = self.state
+            obs_t = wm.preprocess(obs)
+            embed = wm.encoder(obs_t)
+            latent, _ = wm.dynamics.obs_step(
+                latent, prev_act, embed, obs_t['is_first'], cfg.collect_dyn_sample
+            )
+            if cfg.eval_state_mean:
+                latent['stoch'] = latent['mean']
+            vel = self.hero_actor.get_velocity()
+            ego_speed = float(np.hypot(vel.x, vel.y))
+            act_t = self.mpc.plan(latent, ego_speed=ego_speed)
+            latent = {k: v.detach() for k, v in latent.items()}
+            act_t = act_t.detach()
+            self.state = (latent, act_t)
+            action = act_t[0].cpu().numpy()
+        else:
+            pred, self.state = self.policy(obs, obs['is_first'], self.state, training=False)
+            action = pred['action'][0].cpu().numpy()
         if not np.isfinite(action).all() or np.max(np.abs(action)) > 1.00001:
             raise ValueError(f'Invalid HR action: {action}')
         self.control = RlBirdviewWrapper.process_act(action, self.wrapper['acc_as_action'])

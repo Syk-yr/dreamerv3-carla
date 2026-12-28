@@ -25,6 +25,7 @@ from envs.gym_carla_rlbirdview import (
 import hydra
 from utils.tools import *
 from utils.risk import configure as configure_risk_labels
+from net.b2d import configure as configure_b2d
 from utils.distributed import *
 from utils.logger import FullLogger,SimpleLogger
 from utils.parallel import Parallel, Damy
@@ -64,7 +65,6 @@ def get_cfg(argv=None):
         parser.add_argument(f"--{key}", type=arg_type, default=arg_type(value))
     parser.add_argument('--simsr_discount', default=0.99, type=float)
     parser.add_argument('--dynamics_tau', default=0.05, type=float)
-    parser.add_argument('--encoder_tau', default=0.05, type=float)
     parser.add_argument('--img_source', default='video', type=str, choices=['video'])
     parser.add_argument('--resource_files', default="../distractors/*.mp4", type=str)
     parser.add_argument('--ds_resource_path', default="..", type=str)
@@ -90,6 +90,10 @@ def main(cfg):
     configure_risk_labels(
         config.risk_horizon, config.risk_dist_cap, config.risk_ttc_safe
     )
+    configure_b2d(
+        getattr(config, "b2d_horizons", (5, 10, 15)),
+        getattr(config, "b2d_weights", None),
+    )
     set_seed_everywhere(config.seed)
     if getattr(config, "tf32", False):
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -105,6 +109,8 @@ def main(cfg):
     config.videodir = config.videodir or logdir / "video"
     config.steps //= config.action_repeat
     config.eval_every //= config.action_repeat
+    config.checkpoint_every = getattr(config, "checkpoint_every", 0) // config.action_repeat
+    pack_binary_bev = bool(getattr(config, "pack_binary_bev", False))
     config.log_every //= config.action_repeat
     config.time_limit //= config.action_repeat
 
@@ -125,7 +131,7 @@ def main(cfg):
     logger = SimpleLogger(logdir, config.action_repeat * step) if config.simple_log else FullLogger(logdir, config.videodir, config.action_repeat * step)
 
     print("Create envs.")
-    train_eps = load_episodes(config.traindir, limit=config.dataset_size) # collections.OrderedDict()
+    train_eps = load_episodes(config.traindir, limit=config.dataset_size, pack_binary_bev=pack_binary_bev) # collections.OrderedDict()
     server_manager = start_carla_servers(cfg)
     env_configs = server_manager.env_configs
     reserve = getattr(config, "reset_reserve", 0)
@@ -192,6 +198,7 @@ def main(cfg):
             steps=prefill,
             reset_pool=reset_pool,
             prefill=True,
+            pack_binary_bev=pack_binary_bev,
         )
         if config.action_repeat != 1:
             logger.step = (step + prefill) * config.action_repeat
@@ -207,9 +214,13 @@ def main(cfg):
         train_dataset,
     ).to(config.device)
     agent.requires_grad_(requires_grad=False)
-    checkpoint_path = logdir / (f"{step}.pt" if resume is not None else "latest.pt")
-    if resume is not None and not checkpoint_path.is_file():
-        raise FileNotFoundError(checkpoint_path)
+    if resume is not None:
+        milestone_path = logdir / f"{step}.pt"
+        checkpoint_path = milestone_path if milestone_path.is_file() else (logdir / "latest.pt")
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Neither {milestone_path} nor {logdir / 'latest.pt'} found")
+    else:
+        checkpoint_path = logdir / "latest.pt"
     if checkpoint_path.exists():
         print(f"Loading checkpoint from {checkpoint_path}")
         # A GPU checkpoint duplicates the live model and survives through training.
@@ -221,15 +232,52 @@ def main(cfg):
         if unexpected:
             print(f"[checkpoint] Unexpected keys ({len(unexpected)}): {unexpected[:5]}"+ (" ..." if len(unexpected) > 5 else ""))
         print(f"[checkpoint] Resumed agent at step {agent._step}")
+    elif getattr(config, "warmstart_from", ""):
+        ws_path = pathlib.Path(str(config.warmstart_from)).expanduser()
+        if not ws_path.is_file():
+            raise FileNotFoundError(f"warmstart_from checkpoint not found: {ws_path}")
+        print(f"[warmstart] Loading world model & policy weights from {ws_path}")
+        fresh_ac = {
+            k: v.detach().cpu().clone()
+            for k, v in agent.state_dict().items()
+            if k.startswith("_task_behavior.actor.") or k.startswith("_task_behavior.value.")
+        }
+        ws_ckpt = torch.load(ws_path, weights_only=True, map_location="cpu")
+        missing, unexpected = agent.load_state_dict(ws_ckpt, strict=False)
+        del ws_ckpt
+        shrink = float(getattr(config, "warmstart_ac_shrink", 1.0))
+        shrunk = 0
+        if 0.0 <= shrink < 1.0:
+            with torch.no_grad():
+                sd = agent.state_dict()
+                for k, fresh_val in fresh_ac.items():
+                    if k in sd and sd[k].is_floating_point():
+                        sd[k].copy_(shrink * sd[k] + (1.0 - shrink) * fresh_val.to(sd[k].device))
+                        shrunk += 1
+                if hasattr(agent._task_behavior, "_slow_value"):
+                    agent._task_behavior._slow_value.load_state_dict(
+                        agent._task_behavior.value.state_dict()
+                    )
+        print(
+            f"[warmstart] Done: missing={len(missing)} unexpected={len(unexpected)} "
+            f"ac_shrink={shrink} shrunk_tensors={shrunk} step={agent._step}"
+        )
     if resume is not None:
         if missing or unexpected:
             raise RuntimeError("Training checkpoint architecture mismatch")
         restore_training(agent, resume)
         del resume
 
+    save_interval = config.checkpoint_every if config.checkpoint_every > 0 else config.eval_every
     while agent._step < config.steps:
         logger.write()
         print("Start training.")
+        prev_step = int(agent._step)
+        chunk_steps = min(
+            save_interval - agent._step % save_interval,
+            config.eval_every - agent._step % config.eval_every,
+            config.steps - agent._step,
+        )
         state = simulate(
             agent,
             train_envs,
@@ -237,15 +285,21 @@ def main(cfg):
             config.traindir,
             logger,
             limit=config.dataset_size,
-            steps=min(config.eval_every - agent._step % config.eval_every, config.steps - agent._step),
+            steps=chunk_steps,
             state=state,
             reset_pool=reset_pool,
+            pack_binary_bev=pack_binary_bev,
+        )
+        save_milestone = (
+            int(agent._step) // config.eval_every > prev_step // config.eval_every
+            or int(agent._step) >= config.steps
         )
         if full_state:
-            save_training(agent, logdir)
+            save_training(agent, logdir, save_milestone=save_milestone)
         else:
             torch.save(agent.state_dict(), logdir / "latest.pt")
-            torch.save(agent.state_dict(), logdir / f"{agent._step}.pt")
+            if save_milestone:
+                torch.save(agent.state_dict(), logdir / f"{agent._step}.pt")
     for env in all_envs:
         try:
             env.close()

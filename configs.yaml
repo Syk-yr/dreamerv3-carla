@@ -10,6 +10,8 @@ defaults: # python -u dreamer.py --configs b2d
   steps: 1e6
   parallel: True  # one process per CARLA sim; needs utils/parallel.py callable ctor
   eval_every: 5000
+  checkpoint_every: 0
+  pack_binary_bev: False
   eval_episode_num: 10
   log_every: 500
   reset_every: 0
@@ -153,6 +155,32 @@ defaults: # python -u dreamer.py --configs b2d
   mask_ratio: 0.5
   patch_size: 10
   block_size: 4
+  encoder_tau: 0.05
+  simsr_symlog_reward: False
+  ra_simsr: False
+  ra_simsr_cost_weight: 0.5
+  mbr_predictor: False
+  mbr_var_scale: 0.05
+  r2_rssm: False
+  r2_off_diag_weight: 0.005
+  sparse_sem_scale: 0.0
+  cmdp_pid_lag: False
+  cmdp_cvar_alpha: 0.85
+  cmdp_cvar_mix: 0.5
+  cmdp_init_lambdas: [0.15, 0.10, 0.08, 0.03]
+  cmdp_budgets: [0.025, 0.015, 0.050, 0.180]
+  cmdp_kp: 0.02
+  cmdp_ki: 0.002
+  cmdp_kd: 0.01
+  cmdp_lambda_min: 0.02
+  cmdp_lambda_max: 1.50
+  actor_smooth_scale: 0.0
+  actor_auto_entropy: False
+  actor_target_entropy: -1.8
+  warmstart_from: ''
+  warmstart_ac_shrink: 1.0
+  b2d_horizons: [5, 10, 15]
+  b2d_weights: [0.2, 0.3, 0.5]
 
   # DMCGB
   distracting_cs_intensity: 0.1
@@ -165,6 +193,72 @@ b2d:
   carla_fps: 10
   grad_heads: ['reward', 'cont', 'risk', 'b2d']
   b2d_scale: 0.15
+
+# HR-v2 multitown teacher: SimSR/MBR fix + P0/P1/P2 42m semantic BEV + P4 3.0s B2D head
+hr_v2:
+  logdir: '/root/autodl-tmp/HR-v2-multitown'
+  steps: 1200000
+  eval_every: 100000
+  checkpoint_every: 25000
+  pack_binary_bev: True
+  carla_fps: 10
+  grad_heads: ['reward', 'cont', 'risk', 'b2d']
+  b2d_scale: 0.15
+  b2d_horizons: [5, 10, 15, 30]
+  b2d_weights: [0.15, 0.20, 0.30, 0.35]
+  batch_length: 80
+  batch_size: 24
+  actor_risk_scale: 0.1
+  imag_horizon: 15
+  risk_scale: 0.2
+  simsr_symlog_reward: True
+  mbr_predictor: True
+  mbr_var_scale: 0.05
+  dataset_size: 150000
+  save_training_state: True
+
+# HR-v2.5 multitown teacher: R2-RSSM + SparseSem + RA-SimSR + 4ch CMDP/CVaR/PID-Lag + Smooth/AutoEnt + WarmStart
+hr_v25:
+  logdir: '/root/autodl-tmp/HR-v2.5-multitown'
+  steps: 800000
+  prefill: 5000
+  pretrain: 100
+  eval_every: 100000
+  checkpoint_every: 25000
+  pack_binary_bev: True
+  carla_fps: 10
+  grad_heads: ['reward', 'cont', 'risk', 'b2d']
+  b2d_scale: 0.15
+  b2d_horizons: [5, 10, 15, 30]
+  b2d_weights: [0.15, 0.20, 0.30, 0.35]
+  batch_length: 80
+  batch_size: 24
+  actor_risk_scale: 0.1
+  imag_horizon: 25
+  risk_scale: 0.2
+  risk_event_fraction: 0.35
+  terminal_fraction: 0.15
+  simsr_symlog_reward: True
+  ra_simsr: True
+  ra_simsr_cost_weight: 0.5
+  mbr_predictor: True
+  mbr_var_scale: 0.05
+  r2_rssm: True
+  r2_off_diag_weight: 0.005
+  encoder_tau: 0.01
+  sparse_sem_scale: 0.5
+  cmdp_pid_lag: True
+  cmdp_cvar_alpha: 0.85
+  cmdp_cvar_mix: 0.5
+  cmdp_init_lambdas: [0.15, 0.10, 0.08, 0.03]
+  cmdp_budgets: [0.025, 0.015, 0.050, 0.180]
+  actor_smooth_scale: 0.02
+  actor_auto_entropy: True
+  actor_target_entropy: -1.8
+  warmstart_from: '/root/autodl-tmp/HR-v2-multitown/1000000.pt'
+  warmstart_ac_shrink: 0.25
+  dataset_size: 150000
+  save_training_state: True
 
 continuous:
   dyn_discrete: 0

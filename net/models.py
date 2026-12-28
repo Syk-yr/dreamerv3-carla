@@ -1,4 +1,5 @@
 import copy
+import math
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -9,10 +10,84 @@ from kornia.augmentation import CenterCrop, RandomAffine, RandomCrop, RandomResi
 from kornia.filters import GaussianBlur2d
 
 import net.networks as networks
-from net.b2d import actor_collision_loss, make_head as make_b2d_head, segment_loss
+from net.b2d import actor_cmdp_loss, actor_collision_loss, make_head as make_b2d_head, segment_loss
 from net.utils import *
 
 to_np = lambda x: x.detach().cpu().numpy()
+
+
+class SparseSemHead(nn.Module):
+    """Lightweight 64x64x4 decoder for sparse safety-critical BEV semantics.
+
+    Predicts logits for:
+      ch 0: static construction props / cones (BEV ch 4)
+      ch 1: current pedestrians & cyclists    (BEV ch 17)
+      ch 2: red/yellow TL + stop signs        (BEV max(5, 6, 8))
+      ch 3: current vehicles                  (BEV ch 13)
+    """
+
+    def __init__(self, feat_size: int, out_channels: int = 4, hidden: int = 32):
+        super().__init__()
+        self.hidden = int(hidden)
+        self.fc = nn.Sequential(
+            nn.Linear(feat_size, self.hidden * 4 * 4, bias=False),
+            nn.LayerNorm(self.hidden * 4 * 4, eps=1e-3),
+            nn.SiLU(),
+        )
+        self.deconv = nn.Sequential(
+            nn.ConvTranspose2d(self.hidden, self.hidden, 4, stride=2, padding=1),
+            nn.SiLU(),
+            nn.ConvTranspose2d(self.hidden, self.hidden // 2, 4, stride=2, padding=1),
+            nn.SiLU(),
+            nn.ConvTranspose2d(self.hidden // 2, self.hidden // 2, 4, stride=2, padding=1),
+            nn.SiLU(),
+            nn.ConvTranspose2d(self.hidden // 2, out_channels, 4, stride=2, padding=1),
+        )
+        with torch.no_grad():
+            self.deconv[-1].bias.fill_(-3.0)
+
+    def forward(self, feat: torch.Tensor) -> torch.Tensor:
+        lead = feat.shape[:-1]
+        x = self.fc(feat.reshape(-1, feat.shape[-1]))
+        x = x.view(-1, self.hidden, 4, 4)
+        logits = self.deconv(x)  # (N, 4, 64, 64)
+        return logits.view(*lead, *logits.shape[1:])
+
+
+def extract_sparse_sem_targets(clean_image: torch.Tensor) -> torch.Tensor:
+    """Extract 64x64x4 binary targets via 2x2 max-pooling from 18ch BEV in [-0.5, 0.5]."""
+    # clean_image: (B, T, H, W, C)
+    if clean_image.shape[-1] < 18:
+        raise ValueError(f"SparseSemHead requires 18ch semantic_v2 BEV, got C={clean_image.shape[-1]}")
+    pos = (clean_image > 0.0).float()
+    c_static = pos[..., 4]
+    c_walker = pos[..., 17]
+    c_tl_stop = torch.maximum(torch.maximum(pos[..., 5], pos[..., 6]), pos[..., 8])
+    c_vehicle = pos[..., 13]
+    target = torch.stack((c_static, c_walker, c_tl_stop, c_vehicle), dim=-3)  # (B, T, 4, 128, 128)
+    lead = target.shape[:-3]
+    flat = target.reshape(-1, 4, target.shape[-2], target.shape[-1])
+    pooled = F.max_pool2d(flat, kernel_size=2, stride=2)  # (N, 4, 64, 64)
+    return pooled.view(*lead, 4, pooled.shape[-2], pooled.shape[-1])
+
+
+def sparse_sem_loss(logits: torch.Tensor, clean_image: torch.Tensor) -> torch.Tensor:
+    """Focal-BCE (gamma=2, alpha=0.75) + Soft-Dice loss over the 4 sparse channels."""
+    target = extract_sparse_sem_targets(clean_image).to(device=logits.device, dtype=torch.float32)
+    logits_f = logits.float()
+    bce = F.binary_cross_entropy_with_logits(logits_f, target, reduction="none")
+    prob = torch.sigmoid(logits_f)
+    pt = torch.where(target > 0.5, prob, 1.0 - prob)
+    alpha_t = torch.where(target > 0.5, 0.75, 0.25)
+    focal = (alpha_t * (1.0 - pt).pow(2.0) * bce).mean()
+
+    # Soft-Dice computed per channel across the full (B, T, H, W) batch
+    p_flat = prob.permute(2, 0, 1, 3, 4).reshape(4, -1)
+    t_flat = target.permute(2, 0, 1, 3, 4).reshape(4, -1)
+    inter = (p_flat * t_flat).sum(dim=-1)
+    denom = p_flat.sum(dim=-1) + t_flat.sum(dim=-1)
+    dice = (1.0 - (2.0 * inter + 1.0) / (denom + 1.0)).mean()
+    return focal + 0.5 * dice
 
 class Intensity(nn.Module):
     def __init__(self, scale):
@@ -36,11 +111,21 @@ class MBR(nn.Module):
         patch_size,
         block_size,
         device,
+        use_predictor=False,
+        pred_dim=32,
+        var_scale=0.05,
+        r2_rssm=False,
+        r2_off_diag_weight=0.005,
     ):
         super().__init__()
         self.aug_prob = aug_prob
         self.device = device
         self.jumps = jumps
+        self.var_scale = float(var_scale)
+        self.r2_rssm = bool(r2_rssm)
+        self.r2_off_diag_weight = float(r2_off_diag_weight)
+        self.last_diag = 0.0
+        self.last_offdiag = 0.0
 
         self.img_size = img_size
         input_size = img_size // patch_size
@@ -55,6 +140,16 @@ class MBR(nn.Module):
 
         self.encoder = encoder
         self.target_encoder = copy.deepcopy(encoder)
+        if use_predictor:
+            hidden_dim = max(128, int(pred_dim) * 4)
+            self.predictor = nn.Sequential(
+                nn.Linear(int(pred_dim), hidden_dim, bias=False),
+                nn.LayerNorm(hidden_dim, eps=1e-3),
+                nn.SiLU(),
+                nn.Linear(hidden_dim, int(pred_dim)),
+            )
+        else:
+            self.predictor = None
 
         """ Data augmentation """
         self.intensity = Intensity(scale=0.05)
@@ -135,15 +230,42 @@ class MBR(nn.Module):
         return processed_images
 
     def spr_loss(self, latents, target_latents, no_grad=False):
+        pred = self.predictor(latents) if self.predictor is not None else latents
         if no_grad:
             with torch.no_grad():
-                global_latents = latents
+                global_latents = pred
         else:
-            global_latents = latents
+            global_latents = pred
 
         with torch.no_grad():
             global_targets = target_latents
+
+        if self.r2_rssm:
+            # R2-RSSM Barlow-Twins redundancy-reduction objective across latent dims
+            z1 = global_latents.float().reshape(-1, global_latents.shape[-1])
+            z2 = global_targets.float().reshape(-1, global_targets.shape[-1])
+            n, d = z1.shape
+            z1_norm = (z1 - z1.mean(dim=0, keepdim=True)) / (z1.std(dim=0, unbiased=False, keepdim=True) + 1e-4)
+            z2_norm = (z2 - z2.mean(dim=0, keepdim=True)) / (z2.std(dim=0, unbiased=False, keepdim=True) + 1e-4)
+            c = (z1_norm.T @ z2_norm) / max(n, 1)  # (D, D)
+            diag = torch.diagonal(c)
+            on_diag = (1.0 - diag).pow(2).mean()
+            off_mask = ~torch.eye(d, dtype=torch.bool, device=c.device)
+            off_diag = c[off_mask].pow(2).mean() if d > 1 else c.new_tensor(0.0)
+            self.last_diag = float(diag.detach().mean().item())
+            self.last_offdiag = float(off_diag.detach().item())
+            loss = on_diag + self.r2_off_diag_weight * float(d) * off_diag
+            if self.var_scale > 0.0:
+                flat = latents.float().reshape(-1, latents.shape[-1])
+                std = torch.sqrt(flat.var(dim=0, unbiased=False) + 1e-4)
+                loss = loss + self.var_scale * F.relu(1.0 - std).mean()
+            return loss
+
         loss = self.norm_mse_loss(global_latents, global_targets, mean=False).mean()
+        if self.predictor is not None and self.var_scale > 0.0:
+            flat = latents.float().reshape(-1, latents.shape[-1])
+            std = torch.sqrt(flat.var(dim=0, unbiased=False) + 1e-4)
+            loss = loss + self.var_scale * F.relu(1.0 - std).mean()
         return loss
 
     def norm_mse_loss(self, f_x1s, f_x2s, mean=True):
@@ -208,7 +330,12 @@ class WorldModel(nn.Module):
             jumps=config.batch_length-1, # TODO ???
             patch_size=config.patch_size,
             block_size=config.block_size,
-            device=config.device
+            device=config.device,
+            use_predictor=bool(getattr(config, "mbr_predictor", False)),
+            pred_dim=int(config.dyn_cont_stoch_size),
+            var_scale=float(getattr(config, "mbr_var_scale", 0.05)),
+            r2_rssm=bool(getattr(config, "r2_rssm", False)),
+            r2_off_diag_weight=float(getattr(config, "r2_off_diag_weight", 0.005)),
         ).to(config.device)
         self.dynamics = networks.RSSM(
             config.dyn_stoch,
@@ -295,6 +422,8 @@ class WorldModel(nn.Module):
             )
         if getattr(config, "b2d_scale", 0) > 0:
             self.heads["b2d"] = make_b2d_head(feat_size)
+        if float(getattr(config, "sparse_sem_scale", 0.0)) > 0.0:
+            self.heads["sparse_sem"] = SparseSemHead(feat_size, out_channels=4, hidden=32)
         for name in config.grad_heads:
             assert name in self.heads, name
             
@@ -344,6 +473,8 @@ class WorldModel(nn.Module):
             reward = reward / 50 * 2
         elif self._config.task == "rms_panda_avoid_obstacles":
             reward = reward / 10 * 2
+        elif self._config.task == "carla" and getattr(self._config, "simsr_symlog_reward", False):
+            reward = torch.sign(reward) * torch.log1p(torch.abs(reward)) / 5.0
         # if not reward.min() >= 0 and reward.max() <= 2:
         #     print(f"Reward range out of [0, 2], min reward = {reward.min()}, max reward = {reward.max()}")
         
@@ -362,6 +493,15 @@ class WorldModel(nn.Module):
         next_diff = compute_dis(pred_a, pred_b)
         z_diff = compute_dis(z_a, z_b)
         bisimilarity = r_diff + self._config.simsr_discount * next_diff
+        if getattr(self._config, "ra_simsr", False) and "b2d" in data:
+            # Risk-Aware SimSR: separate states that look reward-similar but differ in 4D safety risk
+            b2d = data["b2d"][:, :-1]  # (B, T-1, K, 10)
+            b2d_valid = (b2d[..., -1:] > 0).float()  # (B, T-1, K, 1)
+            c_step = (b2d[..., :4].clamp(0.0, 1.0) * b2d_valid).sum(dim=2) / b2d_valid.sum(dim=2).clamp_min(1.0)
+            c_vec = c_step[valid].float()  # (N, 4)
+            cost_diff = torch.cdist(c_vec, c_vec, p=1) / 4.0
+            cost_w = float(getattr(self._config, "ra_simsr_cost_weight", 0.5))
+            bisimilarity = bisimilarity + cost_w * cost_diff
         loss = torch.nn.HuberLoss()(z_diff, bisimilarity.detach())
         return loss
 
@@ -371,15 +511,20 @@ class WorldModel(nn.Module):
         # reward (batch_size, batch_length)
         # discount (batch_size, batch_length)
         data = self.preprocess(data)
+        clean_image = data["image"]
         with torch.no_grad():
             true_embed = self.MBR.target_encoder(data)
-        
-        mask = self.MBR.masker()
-        mask = mask[:, None].expand(mask.size(0), data['image'].shape[0], *mask.size()[1:]).transpose(-3, -1).transpose(0, 1)
-        masked_image = data['image'] * (1 - mask.float().to(self._config.device))
-        masked_image = self.MBR.transform(masked_image, augment=True)
-        data['image'] = masked_image
-        
+
+        if self.MBR.r2_rssm:
+            # Preserve full crisp BEV (no 4m x 4m block masking that erases small walkers/cones/stoplines)
+            data["image"] = self.MBR.transform(clean_image, augment=True)
+        else:
+            mask = self.MBR.masker()
+            mask = mask[:, None].expand(mask.size(0), clean_image.shape[0], *mask.size()[1:]).transpose(-3, -1).transpose(0, 1)
+            masked_image = clean_image * (1 - mask.float().to(self._config.device))
+            masked_image = self.MBR.transform(masked_image, augment=True)
+            data["image"] = masked_image
+
         with RequiresGrad(self):
             with torch.amp.autocast('cuda', enabled=self._use_amp):
                 embed = self.MBR.encoder(data)
@@ -395,8 +540,8 @@ class WorldModel(nn.Module):
                 feat = self.dynamics.get_feat(post)
                 preds = {}
                 for name, head in self.heads.items():
-                    if name == "b2d":
-                        continue  # Trained on multi-step priors below.
+                    if name in ("b2d", "sparse_sem"):
+                        continue  # Trained separately below.
                     grad_head = name in self._config.grad_heads
                     inp = feat if grad_head else feat.detach()
                     pred = head(inp)
@@ -434,6 +579,11 @@ class WorldModel(nn.Module):
                     losses['simsr'] = self.update_SimSR(feat, true_post_feat, prior_feat, true_prior_feat, data) * self._scales.get("simsr", 1.0)
                 if "b2d" in self.heads:
                     losses["b2d"] = self._config.b2d_scale * segment_loss(self, post, data)
+                if "sparse_sem" in self.heads:
+                    sem_logits = self.heads["sparse_sem"](feat)
+                    losses["sparse_sem"] = float(getattr(self._config, "sparse_sem_scale", 0.5)) * sparse_sem_loss(
+                        sem_logits, clean_image
+                    )
                 model_loss = sum(losses.values()) + kl_loss
             metrics = self._model_opt(model_loss, self.parameters())
 
@@ -448,6 +598,13 @@ class WorldModel(nn.Module):
         metrics["kl"] = to_np(torch.mean(kl_value))
         metrics["min_reward"] = to_np(data['reward'].min())
         metrics["max_reward"] = to_np(data['reward'].max())
+        if self.MBR.predictor is not None or self.MBR.r2_rssm:
+            with torch.no_grad():
+                flat_cont = post_cont_feat.float().reshape(-1, post_cont_feat.shape[-1])
+                metrics["mbr_std"] = to_np(torch.sqrt(flat_cont.var(dim=0, unbiased=False) + 1e-4).mean())
+        if self.MBR.r2_rssm:
+            metrics["mbr_diag"] = self.MBR.last_diag
+            metrics["mbr_offdiag"] = self.MBR.last_offdiag
         with torch.amp.autocast('cuda', enabled=self._use_amp):
             # assert "update MRB encoder"
             soft_update_params(self.MBR.encoder, self.MBR.target_encoder, self._config.encoder_tau)
@@ -583,6 +740,36 @@ class ImagBehavior(nn.Module):
         )
         if self._config.reward_EMA:
             self.reward_ema = RewardEMA(device=self._config.device)
+
+        # HR-v2.5: 4-channel CMDP + CVaR_alpha + Damped PID-Lagrangian
+        self._cmdp_pid_lag = bool(getattr(config, "cmdp_pid_lag", False))
+        self._cmdp_cvar_alpha = float(getattr(config, "cmdp_cvar_alpha", 0.85))
+        self._cmdp_cvar_mix = float(getattr(config, "cmdp_cvar_mix", 0.5))
+        if self._cmdp_pid_lag:
+            init_lam = getattr(config, "cmdp_init_lambdas", [0.15, 0.10, 0.08, 0.03])
+            budgets = getattr(config, "cmdp_budgets", [0.025, 0.015, 0.050, 0.180])
+            self.register_buffer("lag_lambda", torch.tensor(init_lam, dtype=torch.float32, device=config.device))
+            self.register_buffer("lag_integral", torch.zeros(4, dtype=torch.float32, device=config.device))
+            self.register_buffer("lag_prev_err", torch.zeros(4, dtype=torch.float32, device=config.device))
+            self.register_buffer("lag_budgets", torch.tensor(budgets, dtype=torch.float32, device=config.device))
+            self._lag_kp = float(getattr(config, "cmdp_kp", 0.02))
+            self._lag_ki = float(getattr(config, "cmdp_ki", 0.002))
+            self._lag_kd = float(getattr(config, "cmdp_kd", 0.01))
+            self._lag_min = float(getattr(config, "cmdp_lambda_min", 0.02))
+            self._lag_max = float(getattr(config, "cmdp_lambda_max", 1.50))
+
+        # HR-v2.5: Smoothness regularization & Auto-tuned entropy temperature
+        self._actor_smooth_scale = float(getattr(config, "actor_smooth_scale", 0.0))
+        self._actor_auto_entropy = bool(getattr(config, "actor_auto_entropy", False))
+        self._actor_target_entropy = float(getattr(config, "actor_target_entropy", -1.8))
+        if self._actor_auto_entropy:
+            init_ent = max(float(getattr(config, "actor_entropy", 3e-4)), 1e-4)
+            self.log_actor_ent_coef = nn.Parameter(
+                torch.tensor(math.log(init_ent), dtype=torch.float32, device=config.device)
+            )
+            self._ent_opt = torch.optim.Adam([self.log_actor_ent_coef], lr=3e-4)
+        else:
+            self._ent_opt = None
 
     def _train(
         self,
@@ -757,15 +944,65 @@ class ImagBehavior(nn.Module):
             metrics["imag_gradient_mix"] = mix
         else:
             raise NotImplementedError(self._config.imag_gradient)
-        if not self._config.future_entropy and self._config.actor_entropy > 0:
-            actor_entropy = self._config.actor_entropy * actor_ent[:-1][:, :, None]
+        if not self._config.future_entropy and (self._actor_auto_entropy or self._config.actor_entropy > 0):
+            if self._actor_auto_entropy:
+                ent_coef = self.log_actor_ent_coef.exp().clamp(1e-4, 2e-2).detach()
+                metrics["actor_ent_coef"] = float(ent_coef.item())
+            else:
+                ent_coef = self._config.actor_entropy
+            actor_entropy = ent_coef * actor_ent[:-1][:, :, None]
             actor_target += actor_entropy
         if not self._config.future_entropy and (self._config.actor_state_entropy > 0):
             state_entropy = self._config.actor_state_entropy * state_ent[:-1]
             actor_target += state_entropy
             metrics["actor_state_entropy"] = to_np(torch.mean(state_entropy))
         actor_loss = -torch.mean(weights[:-1] * actor_target)
-        if self._actor_risk_scale > 0:
+
+        if self._actor_smooth_scale > 0.0 and policy.mode().shape[-1] >= 2:
+            mu = policy.mode()  # (H, B, 2)
+            diff = mu[1:] - mu[:-1]
+            smooth_step = diff[..., :1].square() + 1.5 * diff[..., 1:2].square()
+            smooth_loss = (weights[:-1] * smooth_step).mean()
+            actor_loss = actor_loss + self._actor_smooth_scale * smooth_loss
+            metrics["actor_smooth_loss"] = to_np(smooth_loss)
+
+        if self._actor_auto_entropy and self._ent_opt is not None:
+            self.log_actor_ent_coef.requires_grad_(True)
+            ent_loss = self.log_actor_ent_coef * (actor_ent.detach().mean() - self._actor_target_entropy)
+            self._ent_opt.zero_grad(set_to_none=True)
+            ent_loss.backward()
+            self._ent_opt.step()
+            with torch.no_grad():
+                self.log_actor_ent_coef.clamp_(math.log(1e-4), math.log(2e-2))
+            self.log_actor_ent_coef.requires_grad_(False)
+
+        if self._cmdp_pid_lag and "b2d" in self._world_model.heads:
+            cmdp_loss, mean_costs, cvar_costs = actor_cmdp_loss(
+                self._world_model,
+                self.actor,
+                imag_state,
+                weights,
+                self.lag_lambda,
+                cvar_alpha=self._cmdp_cvar_alpha,
+                cvar_mix=self._cmdp_cvar_mix,
+            )
+            actor_loss = actor_loss + cmdp_loss
+            # Damped PID dual update on empirical mean costs vs target safety budgets
+            with torch.no_grad():
+                err = mean_costs.to(self.lag_budgets.device) - self.lag_budgets
+                self.lag_integral.copy_((self.lag_integral + err).clamp(0.0, 50.0))
+                deriv = F.relu(err - self.lag_prev_err)
+                delta = self._lag_kp * err + self._lag_ki * self.lag_integral + self._lag_kd * deriv
+                self.lag_lambda.copy_((self.lag_lambda + delta).clamp(self._lag_min, self._lag_max))
+                self.lag_prev_err.copy_(err)
+            names = ("coll", "rule", "lane", "disc")
+            metrics["actor_risk_loss"] = to_np(cmdp_loss)
+            metrics["actor_danger"] = float(mean_costs[0].item())
+            for i, nm in enumerate(names):
+                metrics[f"cmdp_{nm}"] = float(mean_costs[i].item())
+                metrics[f"cmdp_cvar_{nm}"] = float(cvar_costs[i].item())
+                metrics[f"lag_{nm}"] = float(self.lag_lambda[i].item())
+        elif self._actor_risk_scale > 0:
             if "b2d" in self._world_model.heads:
                 risk_loss, danger = actor_collision_loss(self._world_model, self.actor, imag_state, weights)
             else:

@@ -81,6 +81,7 @@ class _VehicleActor(_SpawnedActor):
             raise ValueError('Scene actor {} has no usable road plan'.format(spec.actor_id))
         self._route_idx = 0
         self._brake_ticks = None
+        self._despawn_ticks = None
         self._opened = False
 
     @staticmethod
@@ -99,7 +100,17 @@ class _VehicleActor(_SpawnedActor):
         return plan
 
     def tick(self) -> None:
+        if self._destroyed:
+            return
         if self.spec.behavior == BEHAVIOR_STATIC:
+            if self.spec.despawn_after_s > 0.0 and self.update_activation():
+                if self._despawn_ticks is None:
+                    self._despawn_ticks = max(1, round(self.spec.despawn_after_s * CARLA_FPS))
+                else:
+                    self._despawn_ticks -= 1
+                if self._despawn_ticks <= 0:
+                    self.clean()
+                    return
             if self.spec.door is not None and not self._opened and self.update_activation():
                 self.actor.open_door(self.spec.door)
                 self._opened = True
@@ -126,7 +137,10 @@ class _VehicleActor(_SpawnedActor):
         self._route_idx = best_idx
 
         if self._route_idx >= len(self._route_plan) - 1:
-            self._hold()
+            if self.spec.destroy_at_end:
+                self.clean()
+            else:
+                self._hold()
             return
 
         velocity = self.actor.get_velocity()
@@ -209,6 +223,7 @@ class SceneActorManager(object):
         self._ego = ego_vehicle
         self._rng = random.Random(int(seed))
         self._actors: List[_SpawnedActor] = []
+        self._flow_spawners = []
         self.spawned = 0
 
     def spawn(self, specs: Sequence[ActorSpec]) -> int:
@@ -230,6 +245,9 @@ class SceneActorManager(object):
                     raise
                 self._actors.append(wrapped)
                 self.spawned += 1
+                if spec.flow_interval_s > 0.0 and spec.flow_max_active > 1:
+                    interval_ticks = max(10, round(spec.flow_interval_s * CARLA_FPS))
+                    self._flow_spawners.append([spec, interval_ticks, interval_ticks])
         except SceneActorSpawnError:
             self.clean()
             raise
@@ -289,12 +307,15 @@ class SceneActorManager(object):
                 blueprint.set_attribute('speed', '{:.2f}'.format(spec.target_speed or 1.4))
             return blueprint
 
+        generic_vehicle = (spec.model or 'vehicle.*') == 'vehicle.*'
         candidates = [
             bp
             for bp in library.filter(spec.model or 'vehicle.*')
-            if bp.has_attribute('number_of_wheels')
-            and int(bp.get_attribute('number_of_wheels')) == 4
-            and (spec.kind != KIND_VEHICLE_STATIC or spec.model != 'vehicle.*'
+            if (not generic_vehicle or (
+                bp.has_attribute('number_of_wheels')
+                and int(bp.get_attribute('number_of_wheels')) == 4
+            ))
+            and (spec.kind != KIND_VEHICLE_STATIC or not generic_vehicle
                  or not bp.has_attribute('base_type') or bp.get_attribute('base_type').as_str() == 'car')
             and (spec.door is None or (bp.has_attribute('has_dynamic_doors')
                                        and bp.get_attribute('has_dynamic_doors').as_bool()))
@@ -316,14 +337,57 @@ class SceneActorManager(object):
             )
         return blueprint
 
+    def _try_spawn_flow_vehicle(self, spec: ActorSpec) -> None:
+        spawn_loc = spec.spawn.location
+        if self._ego is not None:
+            try:
+                if spawn_loc.distance(self._ego.get_location()) < 14.0:
+                    return
+            except Exception:
+                return
+        active = 0
+        for item in self._actors:
+            if item._destroyed:
+                continue
+            if item.spec.actor_id == spec.actor_id:
+                active += 1
+            try:
+                if item.actor.get_location().distance(spawn_loc) < 12.0:
+                    return
+            except Exception:
+                continue
+        if active >= spec.flow_max_active:
+            return
+        blueprint = self._blueprint(spec)
+        if blueprint is None:
+            return
+        actor = self._world.try_spawn_actor(blueprint, spec.spawn)
+        if actor is None:
+            return
+        try:
+            wrapped = _VehicleActor(spec, actor, self._ego, self._world.get_map())
+        except Exception:
+            actor.destroy()
+            return
+        self._actors.append(wrapped)
+        self.spawned += 1
+
     def tick(self) -> None:
         for actor in self._actors:
             actor.tick()
+        for entry in self._flow_spawners:
+            spec, interval_ticks, cooldown = entry
+            cooldown -= 1
+            if cooldown <= 0:
+                self._try_spawn_flow_vehicle(spec)
+                cooldown = interval_ticks
+            entry[2] = cooldown
 
     def clean(self) -> None:
         for actor in self._actors:
             actor.clean()
         self._actors = []
+        self._flow_spawners = []
         self.spawned = 0
 
     def __len__(self) -> int:

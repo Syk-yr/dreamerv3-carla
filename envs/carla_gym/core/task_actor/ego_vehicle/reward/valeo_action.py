@@ -124,6 +124,22 @@ DEFAULT_WEIGHTS = {
     "lat_acc_max": 2.0,     # m/s^2
     "pedestrian_buffer": 1.5,  # additional gap ahead of the front bumper, m
     "lead_horizon": 25.0,   # centre distance: includes both vehicle half-lengths
+    "tl_dist_threshold": 18.0,  # m, traffic-light lookahead distance
+    # ---- P1: soft-gated legal detour around static/slow ego-lane obstacles
+    "detour_gate_enable": False,
+    "detour_block_dist": 18.0,
+    "detour_oncoming_ttc": 2.5,
+    "detour_lat_tol": 3.8,
+    "detour_psi_tol_deg": 35.0,
+    # ---- P1: anti-intersection-deadlock progressive idle penalty
+    "w_idle": 0.0,
+    "idle_v_des_min": 1.5,
+    "idle_v_long_max": 0.25,
+    "idle_v_resume": 0.5,
+    "idle_grace_steps": 15,
+    "idle_ramp_steps": 35,
+    "idle_min_pen": 0.15,
+    "idle_max_pen": 0.50,
 }
 
 
@@ -164,10 +180,92 @@ class ValeoAction(object):
         self._last_yaw = None
         self._last_ev_loc = None
         self._time_since_move = 0.0
+        self._idle_steps = 0
         self._has_last_action = False
 
+    def _detour_gate(self, ev_transform, wp_transform, v_long):
+        """Smooth gate m_pass in [0, 1] when a static/slow obstacle blocks the ego lane
+        and a passable adjacent/opposing driving lane is clear of oncoming traffic."""
+        w = self._w
+        if not w.get("detour_gate_enable", False):
+            return 0.0, math.inf
+
+        block_dist = float(w["detour_block_dist"])
+        ttc_safe = float(w["detour_oncoming_ttc"])
+        ego_box = self._ego_vehicle.vehicle.bounding_box
+        ev_loc = ev_transform.location
+        wp_loc = wp_transform.location
+        wp_fwd = wp_transform.rotation.get_forward_vector()
+        fx, fy = float(wp_fwd.x), float(wp_fwd.y)
+        rx, ry = -fy, fx  # right unit vector in CARLA LH frame
+
+        # Check whether an adjacent/opposing driving lane exists at the reference route.
+        lane_width = 3.5
+        has_passable_lane = False
+        try:
+            carla_map = self._ego_vehicle.vehicle.get_world().get_map()
+            ref_wp = carla_map.get_waypoint(
+                wp_loc, project_to_road=True, lane_type=carla.LaneType.Driving
+            )
+            if ref_wp is not None:
+                lane_width = float(ref_wp.lane_width) or 3.5
+                for side_wp in (ref_wp.get_left_lane(), ref_wp.get_right_lane()):
+                    if side_wp is not None and side_wp.lane_type == carla.LaneType.Driving:
+                        has_passable_lane = True
+                        break
+        except Exception:
+            has_passable_lane = False
+
+        if not has_passable_lane:
+            return 0.0, math.inf
+
+        block_score = 0.0
+        ttc_oncoming = math.inf
+        half_lane = 0.5 * lane_width
+        for kind, box, velocity in obstacle_boxes(self._ego_vehicle):
+            if kind in ("ego", "walker"):
+                continue
+            dz = abs(box.location.z - ev_loc.z)
+            if dz > ego_box.extent.z + box.extent.z + 0.8:
+                continue
+            dx_ev = box.location.x - ev_loc.x
+            dy_ev = box.location.y - ev_loc.y
+            s_obs = dx_ev * fx + dy_ev * fy  # along-route distance from ego
+            dx_wp = box.location.x - wp_loc.x
+            dy_wp = box.location.y - wp_loc.y
+            lat_obs = abs(dx_wp * rx + dy_wp * ry)  # lateral distance from reference route
+            obs_rad = max(float(box.extent.x), float(box.extent.y))
+            obs_speed = math.hypot(float(velocity.x), float(velocity.y))
+
+            # 1) Static or very slow obstacle blocking the ego reference lane
+            if (kind == "static" or obs_speed < 1.5) and lat_obs <= half_lane + min(obs_rad, 1.5):
+                s_front = s_obs - obs_rad - float(ego_box.extent.x)
+                s_rear = s_obs + obs_rad + float(ego_box.extent.x)
+                if s_front <= block_dist and s_rear >= -6.0:
+                    # Smooth ramp in [block_dist-4 .. block_dist] and ramp out [-6 .. -2]
+                    ramp_in = float(np.clip((block_dist - s_front) / 4.0, 0.0, 1.0))
+                    ramp_out = float(np.clip((s_rear + 6.0) / 4.0, 0.0, 1.0))
+                    block_score = max(block_score, min(ramp_in, ramp_out))
+
+            # 2) Dynamic oncoming vehicle approaching in adjacent/opposing lane ahead
+            if kind == "vehicle" and obs_speed >= 0.5 and s_obs > 0.0 and s_obs <= w["lead_horizon"] + 8.0:
+                v_along = float(velocity.x) * fx + float(velocity.y) * fy
+                if v_along < -0.5 and lat_obs <= lane_width * 2.0:
+                    closing = max(0.5, max(0.0, v_long) - v_along)
+                    gap = max(0.0, s_obs - obs_rad - float(ego_box.extent.x))
+                    ttc_oncoming = min(ttc_oncoming, gap / closing)
+
+        if block_score <= 0.0:
+            return 0.0, ttc_oncoming
+
+        if math.isfinite(ttc_oncoming):
+            safe_oncoming = float(np.clip((ttc_oncoming - ttc_safe) / 1.5, 0.0, 1.0))
+        else:
+            safe_oncoming = 1.0
+        return float(np.clip(block_score * safe_oncoming, 0.0, 1.0)), ttc_oncoming
+
     # ------------------------------------------------------------- utilities
-    def _conflicts(self, transform, speed, lateral):
+    def _conflicts(self, transform, speed, lateral, detour_gate=0.0):
         """Use one geometric query for the speed cap, headway and replay TTC."""
         w = self._w
         limit = w["v_max"]
@@ -195,7 +293,11 @@ class ValeoAction(object):
             # Use the travel direction so a clear detour releases the cap.
             gap = _box_entry(x, y, 1., lateral/max(speed, 1.), *args)
             if math.isfinite(gap) and (kind == 'static' or vx*vx + vy*vy < .09):
-                limit = min(limit, math.sqrt(2*w["a_brake"]*max(0., gap-2.)))
+                static_cap = math.sqrt(2*w["a_brake"]*max(0., gap-2.))
+                if detour_gate > 0.0 and hit >= w["ttc_min"] and gap > 1.5:
+                    # Do not let a static obstacle being legally bypassed crush safe_fraction to 0.
+                    static_cap = max(static_cap, detour_gate * min(w["v_max"], 4.5))
+                limit = min(limit, static_cap)
                 thw = min(thw, gap/max(speed, .1))
             elif kind == 'vehicle' and c > .7 and abs(vy) < 1. and math.isfinite(gap):
                 target = max(2., w["thw_target"]*max(speed, 0.))
@@ -206,7 +308,7 @@ class ValeoAction(object):
                 limit = min(limit, math.sqrt(2*w["a_brake"]*max(0., speed*hit-2.)))
         return limit, ttc, thw
 
-    def _safe_speed(self, ev_transform, ev_speed, lateral, light_state, light_loc):
+    def _safe_speed(self, ev_transform, ev_speed, lateral, light_state, light_loc, detour_gate=0.0):
         """min(v_limit, v_curve, v_lead, v_red, v_stop): an IDM/RSS-like profile."""
         w = self._w
         v_des = w["v_max"]
@@ -236,7 +338,7 @@ class ValeoAction(object):
         v_des = min(v_des, details["v_curve"])
 
         details["v_lead"], details["ttc"], details["thw"] = self._conflicts(
-            ev_transform, ev_speed, lateral)
+            ev_transform, ev_speed, lateral, detour_gate=detour_gate)
         v_des = min(v_des, details["v_lead"])
 
         # Match the stop/stuck check for a pedestrian crossing the ego lane.
@@ -294,10 +396,14 @@ class ValeoAction(object):
         speed = float(np.linalg.norm(vel_vec))
 
         light_state, light_loc, _ = TrafficLightHandler.get_light_state(
-            self._ego_vehicle.vehicle, offset=self._tl_offset, dist_threshold=18.0
+            self._ego_vehicle.vehicle, offset=self._tl_offset,
+            dist_threshold=float(w["tl_dist_threshold"]),
         ) if getattr(TrafficLightHandler, "num_tl", 0) else (None, None, None)
 
-        v_des, v_details = self._safe_speed(ev_transform, v_long, lateral, light_state, light_loc)
+        m_pass, ttc_oncoming = self._detour_gate(ev_transform, wp_transform, v_long)
+        v_des, v_details = self._safe_speed(
+            ev_transform, v_long, lateral, light_state, light_loc, detour_gate=m_pass
+        )
 
         # ---------------------------------------------------------- efficiency
         psi_err = abs(np.deg2rad(trans_utils.cast_angle(ev_transform.rotation.yaw - wp_transform.rotation.yaw)))
@@ -337,6 +443,22 @@ class ValeoAction(object):
         # Waiting on a free road costs time; a required stop has neutral time cost.
         r_time = 0.0 if v_des < 0.1 and abs(v_long) < 0.1 else -1.0
 
+        # Anti-intersection-deadlock progressive idle penalty: strictly 0 during mandatory stops.
+        if v_des < 0.2 or v_long >= w["idle_v_resume"] or v_des < w["idle_v_des_min"]:
+            self._idle_steps = 0
+            r_idle = 0.0
+        elif v_long < w["idle_v_long_max"]:
+            self._idle_steps += 1
+            grace = int(w["idle_grace_steps"])
+            if self._idle_steps > grace:
+                ramp = max(1.0, float(w["idle_ramp_steps"]))
+                frac = min(1.0, (self._idle_steps - grace - 1) / ramp)
+                r_idle = -(float(w["idle_min_pen"]) + (float(w["idle_max_pen"]) - float(w["idle_min_pen"])) * frac)
+            else:
+                r_idle = 0.0
+        else:
+            r_idle = 0.0
+
         # -------------------------------------------------------------- safety
         ttc, thw = v_details["ttc"], v_details["thw"]
         r_headway = 0.0
@@ -348,14 +470,16 @@ class ValeoAction(object):
 
         outside = ego_info.get("outside_route_lane") or {}
         r_outside = -1.0 if outside.get("outside_lane") else 0.0
-        r_wrong_lane = -1.0 if outside.get("wrong_lane") else 0.0
+        r_wrong_lane = (-1.0 if outside.get("wrong_lane") else 0.0) * (1.0 - m_pass)
         r_reverse = -1.0 if v_long < -0.5 else 0.0
 
         # continuous lane keeping: shaped so the agent gets a gradient *before*
         # the binary `outside_lane` flag fires at lane_width/2 + 1.3 m
         lat = self._lateral(ev_transform, wp_transform)
-        r_lateral = -float(np.clip((lat - w["lat_tol"]) / w["lat_span"], 0.0, 1.0))
-        r_heading = -float(np.clip((np.rad2deg(psi_err) - w["psi_tol_deg"]) / w["psi_span_deg"],0.0,1.0,))
+        lat_tol = w["lat_tol"] + m_pass * (w["detour_lat_tol"] - w["lat_tol"])
+        psi_tol_deg = w["psi_tol_deg"] + m_pass * (w["detour_psi_tol_deg"] - w["psi_tol_deg"])
+        r_lateral = -float(np.clip((lat - lat_tol) / w["lat_span"], 0.0, 1.0))
+        r_heading = -float(np.clip((np.rad2deg(psi_err) - psi_tol_deg) / w["psi_span_deg"],0.0,1.0,))
 
         # one-shot event penalties: cheap to compute, impossible to farm
         r_red_light = -1.0 if ego_info.get("run_red_light") is not None else 0.0
@@ -394,6 +518,7 @@ class ValeoAction(object):
             "reward_progress": w["w_progress"] * r_progress,
             "reward_speed": w["w_speed"] * r_speed,
             "reward_time": w["w_time"] * r_time,
+            "reward_idle": w["w_idle"] * r_idle,
             "reward_overspeed": w["w_overspeed"] * r_overspeed,
             "reward_headway": w["w_headway"] * r_headway,
             "reward_outside_lane": w["w_outside"] * r_outside,
@@ -445,6 +570,10 @@ class ValeoAction(object):
             "psi_err_deg": float(np.rad2deg(psi_err)),
             "light_state": -1 if light_state is None else int(getattr(light_state, "value", -1)),
             "light_name": "None" if light_state is None else str(getattr(light_state, "name", light_state)),
+            "detour_gate": float(m_pass),
+            "legal_detour": bool(m_pass >= 0.5 and outside.get("wrong_lane") and not outside.get("outside_lane")),
+            "ttc_oncoming": min(float(ttc_oncoming), 99.0),
+            "idle_steps": int(self._idle_steps),
         }
         return float(reward), reward_debug
 

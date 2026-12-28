@@ -5,7 +5,7 @@ from pathlib import Path
 import random
 import numpy as np
 import torch
-from utils.dataset import save_episodes,convert,add_to_cache,erase_over_episodes
+from utils.dataset import save_episodes,convert,add_to_cache,erase_over_episodes,unpack_binary_image
 
 def count_steps(folder):
     return sum(int(str(n).split("-")[-1][:-4]) - 1 for n in folder.glob("*.npz"))
@@ -38,6 +38,7 @@ def simulate(
     state=None,
     reset_pool=None,
     prefill=False,
+    pack_binary_bev=False,
 ):
     # initialize or unpack simulation state
     if state is None:
@@ -78,7 +79,7 @@ def simulate(
                 if reset_pool is not None:
                     t["sim_time"] = 0.
                     t["is_demo"] = False
-                add_to_cache(cache, episode_ids[index], t)
+                add_to_cache(cache, episode_ids[index], t, pack_binary_bev=pack_binary_bev)
                 # replace obs with done by initial state
                 obs[index] = result
         # step agents
@@ -134,7 +135,7 @@ def simulate(
             if reset_pool is not None:
                 transition["sim_time"] = info["sim_time"]
                 transition["is_demo"] = prefill
-            add_to_cache(cache, episode_id, transition)
+            add_to_cache(cache, episode_id, transition, pack_binary_bev=pack_binary_bev)
             if is_eval and d:
                 cache[episode_id]['done_info'] = info
 
@@ -169,7 +170,7 @@ def simulate(
                     logger.scalar("route_completion", record["rc"])
                 if logger.full_log:
                     if "image" in finished:
-                        video = finished["image"]
+                        video = unpack_binary_image(finished["image"], int(finished["_image_channels"])) if "_image_channels" in finished else finished["image"]
                 # record logs given from environments
                     for key in list(finished.keys()):
                         if "log_" in key:
