@@ -2,8 +2,9 @@
 # Inherit HR's server launcher, ValeoAction reward, terminal and route catalog.
 defaults:
   - train_dreamer_remote
-  - override agent: world4scorer
   - _self_
+  - discorl: legacy
+  - override agent: world4scorer
 
 planner: world4scorer
 actors:
@@ -17,7 +18,7 @@ carla_extra_args: -RenderOffScreen -nosound -unattended -graphicsadapter=0
 kill_running: false
 device: cuda:0
 logdir: /root/autodl-tmp/HR-discorl/${planner}/${mode}
-mode: meta                      # meta, frozen or ac (actor-critic control)
+mode: meta                      # meta, frozen, ac (actor-critic), aux (labels only)
 rule_from: null                 # optional .pt or .npz, transfer only the update rule
 steps: 1000                     # total update cycles, including restored cycles
 episodes: 39                    # evaluation only, 0 = all routes

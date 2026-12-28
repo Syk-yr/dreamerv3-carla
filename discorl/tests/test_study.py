@@ -13,7 +13,7 @@ from discorl.config import settings
 from discorl.control import HRTracker
 from discorl.core import utils
 from discorl.environment import PlannerWorker, PlannerEnv, RlBirdviewWrapper, SceneActorSpawnError
-from discorl.panel import arms, build_panel, schedule
+from discorl.panel import arms, build_panel, modes_for, schedule
 from discorl.rollout import collect_eval, LostEpisode, UnavailableScene
 from discorl.runner import evaluate, local_episode, summarize, town_schedule
 from discorl.study import pin, shadow, check_row, pending, worker_cases, available_steps, run_evaluations
@@ -22,6 +22,25 @@ from discorl.tests.test_learning import fixture, SmallPlanner, run_cycle
 
 
 class StudyTests(unittest.TestCase):
+    def test_prepare_preserves_old_manifest_and_separates_guided_controls(self):
+        import json
+        from discorl.study import main as run_study
+
+        with TemporaryDirectory() as tmp:
+            legacy, guided = Path(tmp) / "old", Path(tmp) / "guided"
+            run_study(["prepare", "--root", str(legacy)])
+            previous = json.loads((legacy / "plan.json").read_text())
+            self.assertEqual(previous["steps"], 24)
+            self.assertNotIn("profile", previous)
+            self.assertEqual(len(previous["arms"]), 8)
+            run_study(["prepare", "--root", str(legacy), "--profile", "legacy"])
+            run_study(["prepare", "--root", str(guided), "--profile", "guided", "--include-aux"])
+            updated = json.loads((guided / "plan.json").read_text())
+            self.assertEqual((updated["steps"], updated["profile"]), (12, "guided"))
+            self.assertEqual(len(updated["arms"]), 10)
+            with self.assertRaisesRegex(ValueError, "manifest changed"):
+                run_study(["prepare", "--root", str(legacy), "--profile", "guided"])
+
     def test_native_rgb_crash_is_bounded_and_never_replays_a_step(self):
         worker = object.__new__(PlannerWorker)
         worker._manager = Mock()
@@ -226,6 +245,16 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(list(available_steps(steps, omitted)), steps[3:])
         with self.assertRaisesRegex(ValueError, "one worker"):
             run_evaluations(None, {"cases": [a, b, c]}, {}, 3, None, workers=2)
+
+    def test_optional_labels_keep_original_order(self):
+        panel = dict(seed=987, cases=[dict(route=i) for i in range(3)])
+        seeds = [1002, 2003]
+        modes = modes_for(dict(include_aux=True))
+        before = list(schedule(panel, seeds))
+        extended = list(schedule(panel, seeds, modes))
+        self.assertEqual(len(extended), 3 * 10)
+        self.assertEqual(before, [x for x in extended if not x[-1].endswith("_aux")])
+        self.assertEqual(set(arms(seeds, modes)), {k for i, _, k in extended if i == 0})
 
     def test_strict_panel_and_reproducible_order(self):
         _, cfg = settings(["eval"])

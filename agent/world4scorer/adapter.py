@@ -83,7 +83,23 @@ def camera_tensor(sensors, device):
     return ((x - mean) / std).clamp(-5, 5).unsqueeze(0)
 
 
+def road_features(patches):
+    """Approximate projection on the unchanged 1600x900 FOV70 front rig."""
+    from discorl.maneuvers import POINTS
+    # Estimate the ground-aligned field at two heights. This uses RGB tokens only.
+    x,y = patches.new_tensor(POINTS).unbind(-1)
+    half_width = (x - .8) * np.tan(np.deg2rad(35.))
+    u = -y / half_width
+    heights = patches.new_tensor([.5, 1.05])
+    v = (1.6-heights[:,None]) / half_width[None] * (1600. / 900.)
+    grid = torch.stack((u.expand_as(v),v),-1)[None].expand(len(patches),-1,-1,-1)
+    value = F.grid_sample(patches.permute(0,3,1,2),grid,padding_mode="border",align_corners=False)
+    return F.layer_norm(value.mean(2).transpose(1,2), (patches.shape[-1],))
+
+
 class World4Scorer(Planner):
+    patch_width = 384
+
     def __init__(self, checkpoint, route_weight=4.0, vision_bf16=True):
         super().__init__()
         cfg = build_b2d_config("", ego_status_dim=13)
@@ -109,8 +125,13 @@ class World4Scorer(Planner):
         image = camera_tensor(frame["sensors"], device)
         amp = self.vision_bf16 and device.type == "cuda" and torch.cuda.is_bf16_supported()
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-            scene = model.image_backbone(image, model.scene_embeds).float()
-        return self.cache_features(scene, status, route, mask)
+            encoded = model.image_backbone(image, model.scene_embeds, return_front=self.need_patches)
+        if self.need_patches:
+            scene, patches = encoded
+            cache = self.cache_features(scene.float(), status, route, mask)
+            cache["patches"] = road_features(patches.float())
+            return cache
+        return self.cache_features(encoded.float(), status, route, mask)
 
     @torch.no_grad()
     def cache_features(self, scene, status, route, mask) -> Cache:
@@ -129,13 +150,40 @@ class World4Scorer(Planner):
         status[:, [3, 8, 11]] = status.new_tensor([4., 1., 20.])
         route = torch.zeros(batch_size, 32, 2, device=device)
         route[..., 0] = torch.arange(32, device=device)
-        return self.cache_features(scene, status, route, route[..., 0] < 31)
+        cache = self.cache_features(scene, status, route, route[..., 0] < 31)
+        if self.need_patches:
+            cache["patches"] = road_features(torch.randn(batch_size,48,82,self.patch_width,device=device))
+        return cache
+
+    @torch.no_grad()
+    def lateral_quality(self, cache, plans, refresh=False):
+        """Assess both actual transformed paths in the context of the native set."""
+        m = self.model
+        poses = plans.means
+        emb = m.pos_embed(poses.flatten(2))
+        states = m.future_predictor(emb, cache["scene"]) + cache["ego"]
+        predictions = m.scorer(poses, states)[0]
+        road = predictions["drivable_area_compliance"][:,-2:].sigmoid()
+        clear = predictions["no_at_fault_collisions"][:,-2:].sigmoid()
+        if refresh:
+            ttc = predictions["time_to_collision_within_bound"][:,-2:].sigmoid()
+            plans.safety[:,-2:] = (road * clear * ttc).pow(1./3.)
+            plans.progress[:,-2:] = predictions["ego_progress"][:,-2:].sigmoid()
+            alignment = differentiable_route_bonus(poses, cache["route"], cache["mask"])
+            plans.alignment[:,-2:] = alignment[:,-2:]
+        return road, clear
+
+    def refine_lateral(self, cache, plans):
+        return self.lateral_quality(cache, plans, refresh=True)
 
     def forward(self, cache: Cache) -> Plans:
         model = self.model
         scene, ego = cache["scene"], cache["ego"]
         means = model.traj_head[-1].mlp[-1](cache["hidden"]).reshape(
             len(scene), self.modes, self.horizon, 3)
+        if self.xy_only:
+            # Prevent exploitation of a score derivative through a yaw that HR never executes.
+            means = torch.cat((means[..., :2], cache["reference"][..., 2:3]), dim=-1)
         # Keep the scorer frozen, while retaining the coordinate Jacobian.
         emb = model.pos_embed(means.flatten(2))
         states = model.future_predictor(emb, scene) + ego
@@ -145,4 +193,12 @@ class World4Scorer(Planner):
         spread = physical.detach().std(-1, keepdim=True, unbiased=False)
         # The centerline is a selection prior, never a trajectory regression label.
         prior = physical + self.route_weight * spread * route.detach()
-        return Plans(means, cache["reference"], prior, scene.mean(1) + ego[:, 0], states)
+        plans = Plans(means, cache["reference"], prior, scene.mean(1) + ego[:, 0], states)
+        if self.xy_only:
+            with torch.no_grad():
+                plans.safety = (pred["no_at_fault_collisions"].sigmoid()
+                                * pred["time_to_collision_within_bound"].sigmoid()
+                                * pred["drivable_area_compliance"].sigmoid()).pow(1. / 3.)
+                plans.progress = pred["ego_progress"].sigmoid()
+                plans.alignment = route.detach()
+        return plans

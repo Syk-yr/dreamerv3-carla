@@ -17,7 +17,7 @@ from envs.gym_carla_rlbirdview import (
 )
 from .control import B2DTracker, HRTracker
 from .routes import split_tasks
-from .traffic import Traffic, scenario_order
+from .traffic import Traffic, paired_order, scenario_order
 
 
 def evaluation_order(tasks, seed):
@@ -34,7 +34,7 @@ def evaluation_order(tasks, seed):
 class PlannerEnv(RlBirdviewWrapper):
     """Use the same environment, actor population, reward and termination as Dreamer."""
     def __init__(self, env, id_suffix, interval, discount, seed, supports, controller,
-                 max_speed, route_split, sampler, traffic, panel=None):
+                 max_speed, route_split, sampler, traffic, panel=None, occupancy=False, v3_reward=False):
         super().__init__(env, id_suffix=id_suffix, acc_as_action=False, task_seed=seed)
         self.interval, self.gamma = interval, discount
         self.controller, self.max_speed = controller, max_speed
@@ -42,6 +42,10 @@ class PlannerEnv(RlBirdviewWrapper):
         self.route_split, self.partitions = route_split, None
         self.sampler, self.traffic, self.panel = sampler, traffic, panel
         self.base = env.unwrapped
+        self._occupancy = occupancy
+        self._v3_reward = bool(v3_reward)
+        self._clear_stall_ticks = 0
+        self._blocked_stall_ticks = 0
         self.dt = 1. / self.base.carla_fps
         self.ticks = round(interval / self.dt)
         if self.ticks < 1 or not math.isclose(self.dt * self.ticks, interval, abs_tol=1e-6):
@@ -53,7 +57,10 @@ class PlannerEnv(RlBirdviewWrapper):
         case = self.panel[global_step] if self.eval_mode and self.panel else None
         traffic = self.traffic if case is None else case["traffic"]
         if traffic == "mixed":
-            traffic = "dense" if global_step % 2 else "standard"
+            ordinal = global_step
+            if not self.eval_mode and self.sampler == "paired":
+                ordinal = global_step // (self.supports + 1)
+            traffic = "dense" if ordinal % 2 else "standard"
         if case is not None:
             indices = [i for i, task in enumerate(self.base._all_tasks)
                        if int(task["route_id"]) == case["route"]]
@@ -75,13 +82,17 @@ class PlannerEnv(RlBirdviewWrapper):
                 a, b = self.partitions
                 print(f"{self.base.carla_map} {self.route_split} split "
                       f"support={len(a)} query={len(b)}", flush=True)
-            indices = self.partitions[int(query)]
-            ordinal = cycle if query else cycle * self.supports + substep
-            epoch, offset = divmod(ordinal, len(indices))
-            key = self.seed + epoch + int(query)
-            order = (scenario_order(self.base._all_tasks, indices, key) if self.sampler == "balanced"
-                     else np.random.RandomState(key).permutation(indices))
-            indices = np.roll(order, -offset).tolist()
+            if self.sampler == "paired":
+                indices = paired_order(self.base._all_tasks, self.partitions, self.seed,
+                                       self.supports, cycle, substep)
+            else:
+                indices = self.partitions[int(query)]
+                ordinal = cycle if query else cycle * self.supports + substep
+                epoch, offset = divmod(ordinal, len(indices))
+                key = self.seed + epoch + int(query)
+                order = (scenario_order(self.base._all_tasks, indices, key) if self.sampler == "balanced"
+                         else np.random.RandomState(key).permutation(indices))
+                indices = np.roll(order, -offset).tolist()
         self.base.set_evaluation(bool(self.eval_mode))
         # HR may replace a failed training spawn. Never cross the route partition.
         for requested in indices[:5]:
@@ -107,7 +118,7 @@ class PlannerEnv(RlBirdviewWrapper):
                 # Keep the worker alive for the next case. No observation or score.
                 return dict(unavailable=type(exc).__name__ + " " + str(exc),
                             route=int(self.base.task["route_id"]), seed=seed)
-            if self.base._task_idx in indices:
+            if self.base._task_idx == requested or (self.sampler != "paired" and self.base._task_idx in indices):
                 break
         else:
             raise RuntimeError("HR repeatedly replaced a failed scene across the route split")
@@ -118,6 +129,8 @@ class PlannerEnv(RlBirdviewWrapper):
         summary = self.base.episode_summary()
         ego = self.base.ev_handler.ego_vehicles[self._ev_id].vehicle
         self.monitor = Traffic(self.base.world, ego)
+        self._clear_stall_ticks = 0
+        self._blocked_stall_ticks = 0
         if traffic == "dense" and list(self.base.task["num_zombie_vehicles"]) != [32, 40]:
             traffic = "standard_fallback"
         self.episode = dict(town=self.base.carla_map, route=int(self.base.task["route_id"]),
@@ -156,10 +169,20 @@ class PlannerEnv(RlBirdviewWrapper):
     def step(self, trajectory):
         state = self._kinematics()
         start_frame, start_time = state["frame"], state["time"]
+        cells = None
+        scene_truth = None
+        if getattr(self, "_occupancy", False) and not self.eval_mode:
+            from .maneuvers import occupied_cells
+            cells = occupied_cells(self.base.ev_handler.ego_vehicles[self._ev_id])
+        if getattr(self, "_v3_reward", False) and not self.eval_mode:
+            from .v3 import extract_scene_truth
+            scene_truth = extract_scene_truth(self.base.ev_handler.ego_vehicles[self._ev_id], v_legal=self.max_speed)
         self.tracker.plan(state["pose"], trajectory, start_time)
         discounted, raw, min_ttc = 0., 0., 99.
         controls, distance = [], 0.
         terms = {}
+        speed_limits = []
+        v_legal_start = None
         for i in range(self.ticks):
             action = self.tracker.control(state["pose"], state["speed"], state["time"])
             controls.append(action.tolist())
@@ -170,9 +193,26 @@ class PlannerEnv(RlBirdviewWrapper):
             if (state["frame"] != start_frame + i + 1 or
                     abs(state["time"] - start_time - (i + 1) * self.dt) > .001):
                 raise RuntimeError("Lost a CARLA physics tick within a plan")
-            raw += float(reward)
-            discounted += self.gamma ** i * float(reward)
             debug = info["reward_debug"]
+            if getattr(self, "_v3_reward", False) and v_legal_start is None:
+                vmax = float(getattr(self, "max_speed", 8.0))
+                v_legal_start = min(float(debug.get("v_light", vmax)),
+                                    float(debug.get("v_stop", vmax)),
+                                    float(debug.get("v_curve", vmax)), vmax)
+            step_reward = float(reward)
+            if getattr(self, "_v3_reward", False) and not self.eval_mode:
+                from .v3 import multiplicative_tick_reward
+                outcome_tick = info["terminal_debug"]["outcome"] if done else "running"
+                step_reward, self._clear_stall_ticks, self._blocked_stall_ticks, v3_terms = multiplicative_tick_reward(
+                    debug, outcome_tick, float(debug.get("terminal_reward", 0.0)),
+                    self._clear_stall_ticks, self._blocked_stall_ticks, self.max_speed,
+                )
+                for k_v3, v_v3 in v3_terms.items():
+                    terms[k_v3] = terms.get(k_v3, 0.) + float(v_v3)
+            raw += step_reward
+            discounted += self.gamma ** i * step_reward
+            if "v_des" in debug and not self.eval_mode:
+                speed_limits.append(float(debug["v_des"]))
             min_ttc = min(min_ttc, float(debug["ttc"]))
             for name, value in debug.items():
                 if name.startswith("reward_") or name == "terminal_reward":
@@ -189,6 +229,15 @@ class PlannerEnv(RlBirdviewWrapper):
                       controls=controls, distance_m=distance, full_interval=(i + 1 == self.ticks),
                       outcome=terminal["outcome"], ttc=min_ttc, terms=terms,
                       completion=float(terminal["end_info"]["route_completion_ratio"]))
+        if cells is not None:
+            result["occupancy"] = cells
+        if scene_truth is not None:
+            if v_legal_start is not None:
+                scene_truth["v_legal"] = float(v_legal_start)
+            result["scene_truth"] = scene_truth
+        if speed_limits:
+            # Supervision only. Never expose a reward component through the sensor frame.
+            result["safe_speed"] = min(speed_limits)
         return self._frame(sensors), discounted, bool(done), result
 
 
@@ -234,6 +283,8 @@ def simulator(cfg, planner, town_index=0, evaluation=False, panel=None, *,
         kwargs=dict(interval=float(planner.interval), discount=cfg.discount,
                     seed=cfg.seed, supports=cfg.support_episodes, controller=cfg.controller,
                     route_split=cfg.route_split, sampler=cfg.sampler, traffic=cfg.traffic, panel=panel,
+                    occupancy=cfg.credit_profile in ("maneuver", "v3") and not evaluation,
+                    v3_reward=cfg.credit_profile == "v3" and not evaluation,
                     max_speed=local.actors[local.ev_id].reward.get("kwargs", {}).get("v_max", 8.)))
     manager = start_carla_servers(local)
     worker = None

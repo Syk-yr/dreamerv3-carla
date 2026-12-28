@@ -22,6 +22,17 @@ class Plans:
     scene: Tensor       # [N, D], deterministic state representation
     candidates: Tensor  # [N, K, D], features of the current proposals
 
+    # Optional predictions from the planner itself. No HR reward or simulator labels.
+    safety: Tensor | None = None    # [N, K], estimated probability of a safe proposal
+    progress: Tensor | None = None  # [N, K], normalized progress
+    alignment: Tensor | None = None # [N, K], route score
+
+    patches: Tensor | None = None   # [N, P, F], optional camera field for maneuver exploration
+
+    execution: tuple | None = None  # optional history and changed-path scores
+
+    source_slots: Tensor | None = None  # immutable discrete identities for sampled proposals
+
     def check(self, planner):
         n = len(self.means)
         k, h, d = planner.modes, planner.horizon, planner.width
@@ -29,6 +40,9 @@ class Plans:
                 or self.prior.shape != (n, k) or self.scene.shape != (n, d)
                 or self.candidates.shape != (n, k, d)):
             raise ValueError(f"Invalid planner outputs for K={k}, H={h}, D={d}")
+        for extra in (self.safety, self.progress, self.alignment):
+            if extra is not None and extra.shape != self.prior.shape:
+                raise ValueError("Planner score shape must match the candidate logits")
         if self.reference.requires_grad:
             raise ValueError("The reference generator must be frozen")
 
@@ -41,7 +55,10 @@ class Planner(nn.Module, ABC):
     Frozen encoders can be cached. Trainable operations belong in forward().
     """
     # Set to True only for a classifier / black-box prior with no coordinate Jacobian.
+    patch_width: int = 0
+    need_patches: bool = False
     sampled_credit: bool = False
+    xy_only: bool = False  # the controller ignores heading
     modes: int
     horizon: int
     width: int

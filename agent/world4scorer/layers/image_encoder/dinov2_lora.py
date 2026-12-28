@@ -336,7 +336,7 @@ class ImgEncoder(torch.nn.Module):
 
 
     # def forward(self, data_dict):
-    def forward(self, img, scene_tokens):
+    def forward(self, img, scene_tokens, *, return_front=False):
 
 
         B, N, C, H, W = img.size()
@@ -358,6 +358,9 @@ class ImgEncoder(torch.nn.Module):
             # with torch.no_grad():
             tokens = self.model.forward_features(img, scene_tokens)
 
+        if return_front:
+            h, w = H // self.patch_size, W // self.patch_size
+            front_tokens = tokens[::N, -h*w:].reshape(B, h, w, -1)
         if self.use_feature_pooling:
             B_, T, D = tokens.shape  # (B*N, num_tokens, dim)
             # Project the sequence of tokens to `num_prefix_tokens` summary tokens
@@ -386,4 +389,4 @@ class ImgEncoder(torch.nn.Module):
         if not self.focus_front_cam:
             tokens = rearrange(tokens, '(b n) t c -> b (n t) c', b=B, n=N)
 
-        return tokens
+        return (tokens, front_tokens) if return_front else tokens

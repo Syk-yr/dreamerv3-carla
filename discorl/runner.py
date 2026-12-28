@@ -77,6 +77,12 @@ def train(policy, cfg):
                     result["seconds"] = time.monotonic() - start
                     if learner.step % cfg.save_every == 0 or learner.step == end:
                         checkpoint.save(latest, learner, spec)
+                        if cfg.credit_profile != "legacy" and learner.step % 12 == 0:
+                            # latest.pt is replaced atomically. A hard link preserves
+                            # the exact cycle for independent development evaluation.
+                            snapshot = path / f"step_{learner.step:07d}.pt"
+                            if not snapshot.exists():
+                                snapshot.hardlink_to(latest)
                     checkpoint.write_json(path / "cycles" / f"{learner.step:07d}.json", result)
                     print(f"cycle {learner.step}/{cfg.steps} {cfg.towns[index]}  "
                           f"decisions={learner.decisions} ticks={learner.ticks} "
@@ -118,6 +124,8 @@ def evaluate(policy, cfg, baseline):
     spec = checkpoint.training_spec(cfg)
     environment = {k: spec[k] for k in ("actors", "train_envs", "carla_quality", "carla_extra_args",
                                         "traffic", "protocol")}
+    if cfg.credit_profile == "maneuver":
+        environment["calibrated"] = cfg.calibrated
     checkpoint.write_json(path / "run.json", dict(
         identity=expected, weights=model_id, trained_with=trained_with, seed=cfg.seed,
         requested=cfg.episodes, route_sha256=checkpoint.digest(split), environment=environment))

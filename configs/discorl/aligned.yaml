@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+  - maneuver
+  - _self_
+# Match the behavior policy, learner replay and greedy deployment.
+joint_execution: true
+logdir: /root/autodl-tmp/HR-discorl/aligned/${planner}/${mode}
+generator_lr: 0.00004
+calibration_lr: 0.012
+speed_cost: 0.35
+xy_cost: 0.003

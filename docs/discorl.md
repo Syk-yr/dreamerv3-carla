@@ -1,5 +1,37 @@
 # 在 HR 中用 DiscoRL 微调轨迹
 
+## 本轮优化版
+
+在新主机上进入 `/root/HR` 并执行 `conda activate hr`。训练、续训和评测沿用 HR 的入口格式。以下三条命令分别启动或续训工作副本、评测该副本、评测本次独立对照所用的已发布权重。
+
+```bash
+python train_discorl.py discorl=guided
+python train_discorl.py eval discorl=guided
+python train_discorl.py eval discorl=release
+```
+
+- `guided` 按开发集选择的 12 个周期运行。每周期 2 个支持回合和 1 个查询回合。地图池为 Town12 和 Town15，默认调度在第 19 周期才切入 Town15。前 12 周期实际只训练 Town12。训练车流为混合，单模型评估默认标准车流。加 `traffic=dense` 切换高密度评估。
+- `release` 只用于评估。默认加载训练种子 1002 的在线模型。加 `seed=2003` 选择另一训练种子，加 `mode=frozen`、`mode=ac` 或 `mode=aux` 选择同预算对照。工作目录在 `/root/autodl-tmp/HR-discorl/guided`，发布权重在 `/root/autodl-tmp/HR-discorl/release/credit_1226`，两者都按规划器、种子、模式隔离。默认使用已有的 W4S 基础权重和 Disco103。
+- `python train_discorl.py baseline discorl=guided` 使用原始 64 个候选中的最高分轨迹。单模型评估使用普通 Town13 目录和独立时间戳，默认 39 个回合。Bench2Drive 子集、HR 辅助分析与配对方式另见 [本次研究](discorl_credit_results.md)。单模型命令不会复现研究集汇总。
+- `python -m discorl.study prepare --profile guided --include-aux` 可在空研究目录准备同样的四种微调对照，随后依次使用下文的 train、eval、report。默认生成全新的研究路线清单。已固定的研究不得更换配置或结果目录。换规划器时先查看文末的接口和 [联合版本所需特征](discorl_credit_results.md#如何换用其他规划器)。
+
+## Bench2Drive 子集
+
+使用本地 Bench2Drive 0.0.4 的 Leaderboard 和 ScenarioRunner 跑同一批已发布权重。默认只选 44 条，`--count 22` 固定选择这批路线的前 22 条。运行指令会先核对清单、模型、已有分数和轨迹，完整的回合不会重跑。
+
+```bash
+python -m discorl.b2d
+python -m discorl.b2d --report
+```
+
+默认读取 `/root/autodl-tmp/Bench2Drive-0.0.4` 和 `/root/CARLA_0.9.15`。新主机已有 CARLA，另从本地副本准备了 Bench2Drive 评估所需模块。若另设环境，可用 `--bench` 和 `--carla` 指定。Python 3.10 的路线解析兼容处理见研究报告。这个单独的入口使用 MAP 配置、四路 RGB、仿真器自车状态及导航路线，场景和评分由 Bench2Drive 执行。每条路线对照原模型、独立复跑和两次训练的四组权重，共 10 个回合。只计完整配对。只因场景生成失败统一剔除，所有正常的驾驶失败计分。
+
+默认用 4 个 CARLA 进程，起始端口 34300、34310、34320、34330，各自还需端口加 1、2 和 6000。显存较小时用 `--workers 1`。默认目录是 `/root/autodl-tmp/HR-discorl/credit_1226/bench44`，选 22 条时为同级 `bench22`。若要独立复现，指定全新的 `--root`，续跑和汇总都使用同一目录。汇总只读回合，写入 `analysis`，无需启动 CARLA。单模型训练与 Town13 评测不依赖 Bench2Drive 代码。
+
+## 旧版兼容入口
+
+以下未指定 `discorl` 的单模型命令保持原来的训练目标、配置和目录。
+
 在 `/root/HR` 使用已有的 `hr` 环境。默认用 World4Scorer 检验更新规则能否改变轨迹。训练直接从 HR 的 CARLA 采集回合，无需启动 Dreamer、另开 CARLA、运行外部仓库服务或加载世界模型权重。
 
 ```bash
@@ -59,7 +91,7 @@ python -m discorl.study report
 
 测试环境已有 PyTorch 2.5.1+cu124、SciPy 1.14.1、Hydra 1.3.2、CARLA 0.9.15、Gym 0.23.1、timm 1.0.15、NumPy 1.26.4、einops、safetensors、dm_env 和 ml_collections。使用现有 HR 的 CARLA 安装和 `carla_runner` 账号。四路 RGB 需要开启渲染，默认使用 Epic 和离屏渲染。短测中 Low 在 Town03 加载时曾出现 Unreal 原生崩溃。这里没有调整世界模型训练的渲染设置。
 
-模型路径为 `/root/autodl-tmp/HR-discorl/weights/w4s_b2d_route_tp_ep14_stripped.ckpt`，严格匹配 431 个键。如果保留了原始 B2D epoch 14 文件 `/root/autodl-tmp/w4s_b2d_route_tp_ep14.ckpt`，可执行 `python -m agent.world4scorer.prepare` 生成或核对安全加载的权重。它只支持摘要匹配的这个发布版本，不会覆盖其他文件。换机器时在 agent 配置中指定本地文件。更新规则位于 `discorl/core/checkpoint/disco_103.npz`。源码包包含后者，前者复用远端已有文件。无运行时外部仓库依赖。
+模型路径为 `/root/autodl-tmp/HR-discorl/weights/w4s_b2d_route_tp_ep14_stripped.ckpt`，严格匹配 431 个键。如果保留了原始 B2D epoch 14 文件 `/root/autodl-tmp/w4s_b2d_route_tp_ep14.ckpt`，可执行 `python -m agent.world4scorer.prepare` 生成或核对安全加载的权重。它只支持摘要匹配的这个发布版本，不会覆盖其他文件。换机器时在 agent 配置中指定本地文件。更新规则位于 `discorl/core/checkpoint/disco_103.npz`。源码包包含后者，前者复用远端已有文件。常规 HR 训练与评估无需额外仓库，Bench2Drive 子集评测使用上方的本地评估模块。
 
 ## 一个回合的数据如何流动
 

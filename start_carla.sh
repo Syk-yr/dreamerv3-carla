@@ -21,7 +21,7 @@ cat << 'EOF' > /root/start_carla.sh
 #!/bin/bash
 RPC_PORT="${1:-2000}"
 GPU_ID="${2:-0}"
-CARLA_DIR="${3:-/root/autodl-tmp/CARLA_0.9.15}"
+CARLA_DIR="${3:-/root/CARLA_0.9.15}"
 RUN_USER="carla_runner"
 
 if [ ! -d "$CARLA_DIR" ]; then

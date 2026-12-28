@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from . import checkpoint
-from .panel import MODES
+from .panel import modes_for
 from .report import csv_table
 
 
@@ -75,7 +75,7 @@ def audit(root, save=True):
     all_rows, all_eps = [], []
     for seed in plan["seeds"]:
         ref = None
-        for mode in MODES:
+        for mode in modes_for(plan):
             label = f"s{seed}_{mode}"
             path = root / f"s{seed}" / mode
             rows, events = read_cycles(path, mode, plan["steps"])

@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+  - guided
+  - _self_
+
+# Separate read-only weight selection from the resumable working run.
+evaluation_only: true
+logdir: /root/autodl-tmp/HR-discorl/release/credit_1226/${planner}/s${seed}/${mode}

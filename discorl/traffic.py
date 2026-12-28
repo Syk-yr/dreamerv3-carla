@@ -30,6 +30,40 @@ def scenario_order(tasks, indices, seed):
     return np.asarray(interleave(families), dtype=int)
 
 
+def paired_order(tasks, partitions, seed, supports, cycle, substep):
+    """Choose the query first, then cycle through disjoint support roads in its family.
+
+    Only training tasks enter this function. A pure function of the local cycle
+    allows resume and server restarts without serializing hidden sampler state.
+    """
+    support, query = partitions
+    epoch, offset = divmod(cycle, len(query))
+    query_order = scenario_order(tasks, query, seed + epoch + 1)
+
+    def family(i):
+        return scenario_family(tasks[i]["scenario_type"])
+
+    match = family(query_order[offset])
+    if substep == supports:
+        order = np.roll(query_order, -offset).tolist()
+    else:
+        pool = [i for i in support if family(i) == match]
+        if not pool:
+            pool = support
+        # Fall back to other training families only when one family cannot fill a cycle.
+        count = sum(family(i) == match for i in query_order[:offset])
+        visits = sum(family(i) == match for i in query_order)
+        ordinal = (epoch * visits + count) * supports + substep
+        start = (ordinal - substep) // len(pool)
+        order = np.roll(scenario_order(tasks, pool, seed + start), -(ordinal % len(pool))).tolist()
+        if len(pool) < supports:
+            rest = [i for i in support if i not in set(pool)]
+            if rest:
+                order += scenario_order(tasks, rest, seed + cycle).tolist()
+                if substep >= len(pool):
+                    return list(np.roll(order, -substep))
+    return [i for i in order if family(i) == match] + [i for i in order if family(i) != match]
+
 def movers(dx, dy, dz, vx, vy, evx, evy, yaw):
     """Return (near, conflict) for a moving traffic participant in world coordinates."""
     d2 = dx*dx + dy*dy

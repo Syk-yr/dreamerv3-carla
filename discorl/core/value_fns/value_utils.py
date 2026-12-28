@@ -49,15 +49,39 @@ def scalar_to_categorical_value(num_bins, value, max_abs_value):
             torch.nn.functional.one_hot(upper, num_bins)*upper_weight.unsqueeze(-1))
 
 
-def get_values_from_net_outs(x, categorical_value, max_abs_value, nonlinear_transform):
-    value = value_logits_to_scalar(x, max_abs_value) if categorical_value else x.squeeze(-1)
-    return signed_parabolic(value) if nonlinear_transform else value
+def paired_expectation(logits, max_abs_value):
+    """A symmetric support must give *exactly* zero for symmetric logits.
+
+    A plain parallel sum can leave a small residual. With zero rewards the
+    normalizer can amplify it to an order-one change in the learned rule.
+    """
+    n = logits.shape[-1]
+    _check_support(max_abs_value, n)
+    probs = logits.softmax(-1)
+    k = n // 2
+    weights = torch.linspace(-max_abs_value, max_abs_value, n,
+                             device=logits.device, dtype=logits.dtype)[n-k:]
+    return ((probs[..., n-k:] - probs[..., :k].flip(-1)) * weights).sum(-1)
+
+
+def stable_parabolic(x, eps=1e-3):
+    """Invert h(s) = sign(s) * (sqrt(1 + abs(s)) - 1) + eps*s near zero."""
+    a = 1. + 2. * eps
+    scale = 2. / (a + (a*a + 4.*eps*x.abs()).sqrt())
+    return x * scale * (2. + x.abs() * scale)
+
+
+def get_values_from_net_outs(x, categorical_value, max_abs_value, nonlinear_transform, *, stable=False):
+    decode = paired_expectation if stable else value_logits_to_scalar
+    inverse = stable_parabolic if stable else signed_parabolic
+    value = decode(x, max_abs_value) if categorical_value else x.squeeze(-1)
+    return inverse(value) if nonlinear_transform else value
 
 
 def extract_scalar_values_from_net_out(value_net_out, q_net_out, pi_logits,
-                                       categorical_value, max_abs_value, nonlinear_transform):
+                                       categorical_value, max_abs_value, nonlinear_transform, *, stable=False):
     def extract(x):
-        return get_values_from_net_outs(x, categorical_value, max_abs_value, nonlinear_transform)
+        return get_values_from_net_outs(x, categorical_value, max_abs_value, nonlinear_transform, stable=stable)
     values = extract(value_net_out) if value_net_out is not None else None
     q_values = utils.tree_map(extract, q_net_out)
     if values is None:
@@ -141,7 +165,7 @@ def get_value_outs(value_net_out, q_net_out, target_value_net_out, target_q_net_
                    nonlinear_transform=False, categorical_value=False, max_abs_value=None,
                    drop_last=True, adv_ema_state=None, adv_ema_fn=None,
                    td_ema_state=None, td_ema_fn=None, axis_name=None,
-                   *, sampled_q=None, target_sampled_q=None):
+                   *, sampled_q=None, target_sampled_q=None, stable=False):
     if (adv_ema_state is None) != (adv_ema_fn is None) or (td_ema_state is None) != (td_ema_fn is None):
         raise ValueError('Each EMA state must be supplied together with its MovingAverage.')
     rewards, actions = rollout.rewards, rollout.actions
@@ -156,12 +180,12 @@ def get_value_outs(value_net_out, q_net_out, target_value_net_out, target_q_net_
             raise ValueError('Behaviour policy outputs are required for importance sampling.')
         mu_logits = rollout.behaviour_agent_out['logits']
     values, q_values = extract_scalar_values_from_net_out(value_net_out, q_net_out, pi_logits,
-        categorical_value, max_abs_value, nonlinear_transform)
+        categorical_value, max_abs_value, nonlinear_transform, stable=stable)
     if target_value_net_out is None and target_q_net_out is None:
         target_values, target_q_values = values, q_values
     else:
         target_values, target_q_values = extract_scalar_values_from_net_out(target_value_net_out,
-            target_q_net_out, pi_logits, categorical_value, max_abs_value, nonlinear_transform)
+            target_q_net_out, pi_logits, categorical_value, max_abs_value, nonlinear_transform, stable=stable)
     if drop_last:
         rewards, env_discounts = rewards[:-1], env_discounts[:-1]
     if rewards.shape != values[:-1].shape or env_discounts.shape != rewards.shape:

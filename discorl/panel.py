@@ -15,8 +15,12 @@ from .traffic import DYNAMIC
 MODES = ("meta", "frozen", "ac")
 
 
-def arms(seeds):
-    return ["base", "repeat"] + [f"s{s}_{m}" for s in seeds for m in MODES]
+def modes_for(plan):
+    return MODES + ("aux",) if plan.get("include_aux") else MODES
+
+
+def arms(seeds, modes=MODES):
+    return ["base", "repeat"] + [f"s{s}_{m}" for s in seeds for m in modes]
 
 
 def interleave(groups, rng):
@@ -99,12 +103,17 @@ def build_panel(xml, exclude=(), seed=28121):
                          "Count completed pairs. Report missing and partial cases, never substitute routes.")
 
 
-def schedule(panel, seeds):
+def schedule(panel, seeds, modes=MODES):
     """An independent randomized order per route balances time and reset effects."""
     labels = arms(seeds)
     rng = random.Random(panel["seed"] + 17)
+    extra = [label for label in arms(seeds, modes) if label not in labels]
+    insert = random.Random(panel["seed"] + 19)
     for ix, case in enumerate(panel["cases"]):
         order = rng.sample(labels, len(labels))
+        # Additional controls keep the original ordering between all primary arms.
+        for label in extra:
+            order.insert(insert.randrange(len(order) + 1), label)
         for label in order:
             yield ix, case, label
 

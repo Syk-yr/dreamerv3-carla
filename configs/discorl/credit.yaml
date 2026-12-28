@@ -1,0 +1,12 @@
+# @package _global_
+credit_profile: credit
+logdir: /root/autodl-tmp/HR-discorl/credit/${planner}/${mode}
+towns: [Town12, Town15]
+town_cycles: 6
+sampler: paired
+steps: 48
+residual_cap: 2.5
+head_lr: 0.0008
+calibration_lr: 0.018
+xy_cost: 0.001
+speed_cost: 1.0

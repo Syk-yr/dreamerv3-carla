@@ -18,9 +18,16 @@ def sample_episode(policy, params, cache, ordinal, terminal=True):
     rewards[-1] = -1. if terminal else .75
     end = torch.zeros(n, dtype=torch.bool, device=logits.device)
     end[-1] = terminal
-    return Episode(cache, actions, selected, logits, means, rewards, end,
+    episode = Episode(cache, actions, selected, logits, means, rewards, end,
                    torch.full_like(rewards, .997 ** 5),
                    dict(town="synthetic", route=ordinal, ticks=n * 5, decisions=n))
+    if policy.expanded or getattr(policy, "signed", False):
+        episode.safe_speed = torch.linspace(8., 0., n, device=logits.device)
+    if policy.expanded:
+        episode.occupancy = (cache["patches"][:-1, :, 0] > 1.).float()
+    if getattr(policy, "v3", False):
+        episode.cf_scores = torch.linspace(-1.0, 1.2, logits.shape[-1], device=logits.device)[None].expand_as(logits).clone()
+    return episode
 
 
 def probe_meta_xy(learner, cache):

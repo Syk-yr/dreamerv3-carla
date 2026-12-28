@@ -1,0 +1,25 @@
+# @package _global_
+defaults:
+  - aligned
+  - _self_
+# V3.1: De-biased drivable counterfactual EPO + strong anti-collision / detour handoff + regularized MetaAdapter.
+credit_profile: v3
+steps: 18
+towns: [Town12, Town15]
+town_cycles: 3
+sampler: paired
+traffic: mixed
+temperature: 0.35
+residual_cap: 3.0
+guided_exploration: true
+actor_beta1: 0.5
+speed_cost: 0.0
+xy_cost: 0.004
+cf_weight: 0.6
+outer_cf_weight: 0.5
+adapter_meta_lr: 0.0015
+meta_lr: 0.00012
+generator_lr: 0.000035
+head_lr: 0.0008
+calibration_lr: 0.015
+logdir: /root/autodl-tmp/HR-discorl/v3_1/${planner}/s${seed}/${mode}

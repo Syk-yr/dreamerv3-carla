@@ -1,0 +1,3 @@
+# @package _global_
+# Compatibility with the original bounded-target model and its saved training spec.
+credit_profile: legacy

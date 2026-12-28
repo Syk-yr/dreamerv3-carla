@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from . import checkpoint
-from .panel import MODES, arms
+from .panel import MODES, arms, modes_for
 
 METRICS = ("completion_pct", "success_pct", "collision_pct", "off_route_pct", "rule_pct",
            "stalled_pct", "low_ttc_pct", "raw_return", "distance_m", "brake_pct")
@@ -52,10 +52,10 @@ def bootstrap(roads, samples=10000, seed=98123):
     return weights / weights.sum(1, keepdims=True)
 
 
-def comparisons(blocks, seeds, name, cohort, samples=10000):
+def comparisons(blocks, seeds, name, cohort, samples=10000, modes=MODES):
     data = {label: np.stack([measures(rows[label]["stats"]) for _, rows in blocks])
-            for label in arms(seeds)}
-    seed_labels = {m: [f"s{s}_{m}" for s in seeds] for m in MODES}
+            for label in arms(seeds, modes)}
+    seed_labels = {m: [f"s{s}_{m}" for s in seeds] for m in modes}
     for m, labels in seed_labels.items():
         data[m] = np.mean([data[k] for k in labels], 0)
     data["base_mean"] = (data["base"] + data["repeat"]) / 2
@@ -71,14 +71,17 @@ def comparisons(blocks, seeds, name, cohort, samples=10000):
         rate = float(values[:, 2].sum() / km) if km > 0 else None
         scores.append(dict(**index, model=label, **dict(zip(METRICS, values.mean(0).tolist())),
                            collisions_per_100km=rate))
-    pairs = [(a, b, "mean") for a, b in PAIRS]
+    comparisons_ = PAIRS
+    if "aux" in modes:
+        comparisons_ += (("aux", "base"), ("meta", "aux"), ("ac", "aux"))
+    pairs = [(a, b, "mean") for a, b in comparisons_]
     for s in seeds:
-        pairs.extend((a, b, str(s)) for a, b in PAIRS if a != "repeat" and b != "base_mean")
+        pairs.extend((a, b, str(s)) for a, b in comparisons_ if a != "repeat" and b != "base_mean")
     for a, b, seed in pairs:
         if selected_on_repeat and (a == "repeat" or b == "base_mean"):
             continue
         key_a = f"s{seed}_{a}" if seed != "mean" else a
-        key_b = f"s{seed}_{b}" if seed != "mean" and b in MODES else b
+        key_b = f"s{seed}_{b}" if seed != "mean" and b in modes else b
         diff = data[key_a] - data[key_b]
         if weights is not None:
             lo, hi = np.quantile(weights @ diff, [.025, .975], axis=0).tolist()
@@ -153,7 +156,7 @@ def read_study(root):
     run = checkpoint.digest(root / "models.json")
     if (models["plan_sha256"] != checkpoint.digest(root / "plan.json")
             or plan["panel_sha256"] != checkpoint.digest(root / "panel.json")
-            or plan["arms"] != arms(plan["seeds"])):
+            or plan["arms"] != arms(plan["seeds"], modes_for(plan))):
         raise ValueError("Experiment inputs differ from those used during evaluation")
     complete, partial, missing = [], {}, []
     for ix, case in enumerate(panel["cases"]):
@@ -234,13 +237,13 @@ def report(root):
             summary.update(outcomes={k: dict(Counter(r[k]["stats"]["outcome"] for _, r in matched))
                                      for k in plan["arms"]})
             meta["summaries"][f"{cohort}/{name}"] = summary
-            s, e = comparisons(matched, plan["seeds"], name, cohort)
+            s, e = comparisons(matched, plan["seeds"], name, cohort, modes=modes_for(plan))
             scores.extend(s)
             effects.extend(e)
             if name in ("all", "standard", "dense", "multi", "dense_multi", "two_conflicts"):
                 print(f"{cohort} {name} n={len(matched)}")
                 for row in s:
-                    if row["model"] in ("base", "repeat", *MODES):
+                    if row["model"] in ("base", "repeat", *modes_for(plan)):
                         print(f"  {row['model']:6} progress={row['completion_pct']:5.1f}% "
                               f"success={row['success_pct']:5.1f}% collision={row['collision_pct']:5.1f}%")
     checkpoint.write_json(out / "quality.json", meta)

@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - v3
+  - _self_
+# V4: Unblocked detours (native-only anchor KL + neutral open-road offset CF + T=0.45) + GPU-batched meta-trained rule.
+temperature: 0.45
+native_anchor_only: true
+cf_weight: 0.55
+outer_cf_weight: 0.25
+adapter_meta_lr: 0.002
+meta_lr: 0.0001
+steps: 18
+logdir: /root/autodl-tmp/HR-discorl/v4/${planner}/s${seed}/${mode}

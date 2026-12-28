@@ -1,0 +1,12 @@
+# @package _global_
+defaults:
+  - aligned
+  - _self_
+# Town03 pilot selected the 12-cycle checkpoint. The original HR jobs are unaffected.
+steps: 12
+traffic: mixed
+guided_exploration: true
+actor_beta1: 0.5
+# Approximate the previous generator step scale on the recorded HR supports.
+generator_lr: 0.000027
+logdir: /root/autodl-tmp/HR-discorl/guided/${planner}/s${seed}/${mode}

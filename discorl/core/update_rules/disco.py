@@ -158,6 +158,7 @@ class DiscoUpdateRule(base.UpdateRule):
         adv_ema_fn=self._adv_ema,
         td_ema_state=meta_state['td_ema_state'],
         td_ema_fn=self._td_ema,
+        stable=hyper_params.get('stable_values', False),
         axis_name=axis_name,
     )
 

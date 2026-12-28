@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+  - credit
+  - _self_
+credit_profile: maneuver
+logdir: /root/autodl-tmp/HR-discorl/maneuver/${planner}/${mode}
+residual_cap: 3.5
+speed_cost: 0.7
+calibrated: true
+steps: 48

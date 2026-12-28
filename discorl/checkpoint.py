@@ -28,7 +28,14 @@ def identity(cfg):
     """Identity of the frozen weights, projection semantics and observation rig."""
     planner = OmegaConf.to_container(cfg.agent[cfg.planner], resolve=True)
     checkpoint = planner["kwargs"].pop("checkpoint", None)
-    return dict(format=FORMAT, planner=planner, mode=cfg.mode, controller=cfg.controller,
+    version = FORMAT if cfg.credit_profile == "legacy" else f"hr-discorl-{cfg.credit_profile}-v1"
+    if cfg.get("joint_execution", False):
+        version = "hr-discorl-aligned-v2"
+    if cfg.get("guided_exploration", False):
+        version = "hr-discorl-guided-v2"
+    if cfg.credit_profile == "v3":
+        version = "hr-discorl-v4" if cfg.get("native_anchor_only", False) else "hr-discorl-v3"
+    return dict(format=version, planner=planner, mode=cfg.mode, controller=cfg.controller,
                 temperature=cfg.temperature,
                 cap=cfg.residual_cap, xy_std=list(cfg.xy_std),
                 base_sha256=digest(checkpoint) if checkpoint else None,
@@ -40,6 +47,18 @@ def training_spec(cfg):
             "discount", "reward_scale", "xy_cost", "carla_quality", "carla_extra_args", "actors", "train_envs")
     spec = {k: v for k, v in OmegaConf.to_container(cfg, resolve=True).items() if k in keys}
     spec["protocol"] = "hr-planner-v2"
+    if cfg.credit_profile != "legacy":
+        spec.update(protocol=f"hr-planner-{cfg.credit_profile}-v1", calibration_lr=cfg.calibration_lr,
+                    speed_cost=cfg.speed_cost)
+    if cfg.get("joint_execution", False):
+        spec.update(protocol="hr-planner-aligned-v2", joint_execution=True, stable_values=True)
+    if cfg.get("guided_exploration", False):
+        spec.update(protocol="hr-planner-guided-v2", guided_exploration=True, actor_beta1=cfg.actor_beta1)
+    if cfg.credit_profile == "v3":
+        spec.update(protocol=("hr-planner-v4" if cfg.get("native_anchor_only", False) else "hr-planner-v3"),
+                    cf_weight=float(cfg.cf_weight),
+                    outer_cf_weight=float(cfg.outer_cf_weight),
+                    adapter_meta_lr=float(cfg.adapter_meta_lr))
     for server in spec["train_envs"]:
         env = server["env_configs"]
         env["route_sha256"] = digest(env.pop("route_file"))
@@ -99,6 +118,8 @@ def save(path, learner, spec):
         **spec, step=learner.step, decisions=learner.decisions, ticks=learner.ticks,
         weights=utils.detach(learner.policy.parameters_for_update()),
         meta_model=learner.rule.meta_net.state_dict(),
+        meta_adapter=(learner.rule.adapter.state_dict()
+                      if getattr(learner.rule, "adapter", None) is not None else None),
         outer=learner.outer.state_dict() if learner.outer else None,
         inner=vars(learner.inner_state), target=state["target_params"],
         recurrent=tuple(state["rnn_state"]), adv=vars(state["adv_ema_state"]),
@@ -137,6 +158,8 @@ def resume(path, learner, spec):
         raise ValueError("Training settings or route files changed")
     restore_policy(learner.policy, payload)
     learner.rule.meta_net.load_state_dict(payload["meta_model"], strict=True)
+    if getattr(learner.rule, "adapter", None) is not None and payload.get("meta_adapter") is not None:
+        learner.rule.adapter.load_state_dict(payload["meta_adapter"], strict=True)
     if learner.outer:
         learner.outer.load_state_dict(payload["outer"])
     device = learner.cfg.device

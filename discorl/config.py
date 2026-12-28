@@ -36,19 +36,41 @@ def settings(argv=None):
             cfg[name] = getattr(args, name)
     # Resolve only the private copy. No writes to HR's configs or outputs.
     cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
-    if cfg.sampler not in ("balanced", "uniform"):
-        raise ValueError("sampler must be balanced or uniform")
+    if cfg.get("evaluation_only", False) and not evaluation:
+        raise ValueError("discorl=release is for evaluation. Use discorl=guided for training or check.")
+    if (evaluation and cfg.get("guided_exploration", False) and cfg.traffic == "mixed"
+            and not any(x.split("=")[0].lstrip("+~") == "traffic" for x in pairs)):
+        # A validation run has one traffic level. Paired studies set it per case.
+        cfg.traffic = "standard"
+    if cfg.credit_profile not in ("legacy", "credit", "maneuver", "v3") or any(x.split("=")[0].lstrip("+~") == "credit_profile" for x in pairs):
+        raise ValueError("Use discorl=v3, discorl=guided, discorl=aligned, discorl=credit, discorl=maneuver or discorl=legacy to select the update profile")
+    if not 0. <= cfg.get("actor_beta1", .9) < 1.:
+        raise ValueError("Adam actor_beta1 must be in [0, 1)")
+    if cfg.get("guided_exploration", False) and not cfg.get("joint_execution", False):
+        raise ValueError("A maneuver entry prior requires joint execution")
+    if cfg.get("joint_execution", False) and (cfg.credit_profile not in ("maneuver", "v3") or not cfg.calibrated):
+        raise ValueError("Aligned training requires calibrated maneuver execution")
+    if cfg.credit_profile != "legacy":
+        if not math.isfinite(cfg.calibration_lr) or cfg.calibration_lr <= 0:
+            raise ValueError("calibration_lr must be positive")
+        if not math.isfinite(cfg.speed_cost) or cfg.speed_cost < 0:
+            raise ValueError("speed_cost must be non-negative")
+    if cfg.sampler not in ("balanced", "uniform", "paired"):
+        raise ValueError("sampler must be paired, balanced or uniform")
     if cfg.traffic not in ("standard", "dense", "mixed") or (evaluation and cfg.traffic == "mixed"):
         raise ValueError("Use standard or dense traffic. mixed is available during training.")
     if cfg.route_split not in ("road", "id"):
         raise ValueError("route_split must be road or id")
     if cfg.controller not in ("hr", "b2d"):
         raise ValueError("controller must be hr or b2d")
-    if cfg.mode not in ("meta", "frozen", "ac"):
-        raise ValueError("mode must be meta, frozen or ac")
+    if cfg.mode not in ("meta", "frozen", "ac", "aux"):
+        raise ValueError("mode must be meta, frozen, ac or aux")
+    if cfg.mode == "aux" and (cfg.credit_profile == "legacy" or (
+            cfg.credit_profile == "credit" and cfg.speed_cost == 0.)):
+        raise ValueError("mode=aux requires speed supervision or the maneuver profile")
     if cfg.rule_from is not None:
-        if cfg.mode == "ac":
-            raise ValueError("Actor-critic does not use learned rule targets")
+        if cfg.mode in ("ac", "aux"):
+            raise ValueError("Actor-critic and auxiliary controls do not use learned rule targets")
         cfg.rule_from = str(Path(cfg.rule_from).expanduser().resolve(strict=True))
     if cfg.planner not in cfg.agent or cfg.actors[cfg.ev_id].agent != cfg.planner:
         raise ValueError("Planner configuration and HR actor disagree")

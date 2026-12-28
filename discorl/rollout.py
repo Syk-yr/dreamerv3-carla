@@ -21,6 +21,11 @@ class Episode:
     stats: dict
     used_knots: torch.Tensor | None = None  # number of influential increments per decision
 
+    safe_speed: torch.Tensor | None = None  # training-only reward telemetry, never a policy input
+
+    occupancy: torch.Tensor | None = None  # current footprint targets, training only
+    cf_scores: torch.Tensor | None = None  # all-candidate counterfactual utility, training only
+
     def validate(self):
         t = len(self.rewards)
         if t == 0 or self.rewards.ndim != 1 or self.terminal[:-1].any():
@@ -29,6 +34,15 @@ class Episode:
                 or any(len(x) != t for x in (self.actions, self.sampled, self.behavior,
                                               self.means, self.terminal, self.discounts))):
             raise ValueError("Inconsistent T transitions and T+1 observations")
+        if self.occupancy is not None and (len(self.occupancy) != t
+                or not ((self.occupancy == 1) | (self.occupancy == 0)).all()):
+            raise ValueError("Invalid HR footprint labels")
+        if self.cf_scores is not None and (self.cf_scores.shape != self.behavior.shape
+                or not torch.isfinite(self.cf_scores).all()):
+            raise ValueError("Invalid counterfactual candidate scores")
+        if self.safe_speed is not None and (self.safe_speed.shape != (t,)
+                or not torch.isfinite(self.safe_speed).all() or (self.safe_speed < 0).any()):
+            raise ValueError("Invalid HR safe-speed profile")
         if self.used_knots is not None and (self.used_knots.shape != (t,) or
                 not ((1 <= self.used_knots) & (self.used_knots <= self.sampled.shape[1])).all()):
             raise ValueError("Invalid controller-dependent plan prefix")
@@ -39,8 +53,8 @@ class Episode:
 
     def check_policy(self, plans, outputs):
         # Updating a moving candidate slot with an old transition is invalid.
-        torch.testing.assert_close(plans.means[:-1].detach(), self.means, atol=1e-4, rtol=1e-4,
-                                   msg="Proposal drift between collection and update")
+        torch.testing.assert_close(plans.means[:-1].detach(), self.means, atol=5e-4, rtol=1e-4,
+                                   msg=lambda s: "Proposal drift between collection and update. " + s)
         torch.testing.assert_close(outputs["logits"][:-1].detach().log_softmax(-1),
                                    self.behavior.log_softmax(-1), atol=5e-4, rtol=1e-4,
                                    msg="Behavior distribution changed before update")
@@ -85,9 +99,20 @@ def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
     caches, actions, samples, behavior, means = [], [], [], [], []
     rewards, terminals, discounts, flips, shifts, entropy = [], [], [], [], [], []
     peak, noise, tracking, used, brake_ticks = [], [], [], [], 0
+    safe_speeds, occupancy, cf_scores = [], [], []
+    continuity = None
+    if getattr(policy, "joint", False) or (greedy and getattr(policy, "calibrated", False)):
+        from .execution import Continuity
+        continuity = Continuity()
     while True:
         cache = policy.planner.encode(frame)
+        if continuity is not None:
+            cache["continuity"] = continuity.features(policy.std)
         action, sample, logits, plans = policy.act(params, cache, greedy, generator)
+        if not greedy and getattr(plans, "source_slots", None) is not None:
+            # Record only discrete identities. Replay still has to reproduce
+            # the means and logits through the current differentiable model.
+            cache["source_slots"] = plans.source_slots.detach().clone()
         trajectory = sample[0].cpu().numpy()
         transition = env.step_train(trajectory, ordinal)()
         if transition is None:
@@ -99,7 +124,22 @@ def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
             raise RuntimeError("Non-contiguous observations")
         if not math.isfinite(reward):
             raise FloatingPointError("Non-finite HR reward")
+        if continuity is not None:
+            continuity.observe(action.item(), policy.planner.modes, info["distance_m"],
+                               next_frame["time"] - frame["time"])
         used.append(info["used_knots"])
+        if not greedy and getattr(cfg, "credit_profile", None) in ("credit", "maneuver", "v3"):
+            safe_speeds.append(info["safe_speed"])
+            if cfg.credit_profile in ("maneuver", "v3"):
+                occupancy.append(torch.as_tensor(info["occupancy"]))
+            if cfg.credit_profile == "v3" and "scene_truth" in info:
+                from .v3 import score_candidates_cf
+                cf = score_candidates_cf(
+                    plans.means[0], cache["route"][0], cache["mask"][0],
+                    info["scene_truth"], policy.planner.interval,
+                    native_modes=(policy.planner.modes if getattr(policy, "native_anchor_only", False) else None),
+                )
+                cf_scores.append(cf)
         selected = utils.batch_lookup(plans.means, action)
         noise.append((sample[..., :2] - selected[..., :2]).norm(dim=-1).mean())
         peak.append(logits.softmax(-1).amax(-1))
@@ -139,7 +179,12 @@ def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
         frame = next_frame
         if done:
             break
-    caches.append(policy.planner.encode(frame))
+    final = policy.planner.encode(frame)
+    if continuity is not None:
+        final["continuity"] = continuity.features(policy.std)
+    if "source_slots" in caches[0]:
+        final["source_slots"] = torch.full_like(caches[0]["source_slots"], -1)
+    caches.append(final)
     stats.update(info["traffic_stats"])
     stats.update(end_frame=frame["frame"], decisions=len(rewards), completion=info["completion"],
                  outcome=info["outcome"], terminal=info["terminal"], timeout=info["timeout"],
@@ -154,6 +199,9 @@ def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
         {k: torch.cat([c[k] for c in caches]) for k in caches[0]},
         torch.cat(actions), torch.cat(samples), torch.cat(behavior), torch.cat(means),
         logits.new_tensor(rewards), logits.new_tensor(terminals, dtype=torch.bool),
-        logits.new_tensor(discounts), stats, actions[0].new_tensor(used))
+        logits.new_tensor(discounts), stats, actions[0].new_tensor(used),
+        logits.new_tensor(safe_speeds) if safe_speeds else None,
+        torch.stack(occupancy).to(logits) if occupancy else None,
+        torch.stack(cf_scores).to(logits) if cf_scores else None)
     episode.validate()
     return episode

@@ -19,7 +19,7 @@ import torch
 from . import checkpoint
 from .config import ROOT, settings
 from .core import utils
-from .panel import MODES, arms, build_panel, exclusions, schedule
+from .panel import arms, build_panel, exclusions, modes_for, schedule
 from .planner import build_planner
 from .policy import Policy
 
@@ -43,9 +43,9 @@ def pin(path, value):
     return checkpoint.digest(path)
 
 
-def training_args(root, seed, mode, steps, planner):
+def training_args(root, seed, mode, steps, planner, profile="legacy"):
     return ["--steps", str(steps), "--logdir", str(root / f"s{seed}" / mode),
-            f"seed={seed}", f"mode={mode}", "traffic=mixed", f"planner={planner}"]
+            f"seed={seed}", f"mode={mode}", "traffic=mixed", f"planner={planner}", f"discorl={profile}"]
 
 
 def load_arms(policy, root, cfg, plan):
@@ -57,10 +57,12 @@ def load_arms(policy, root, cfg, plan):
     spec = checkpoint.training_spec(cfg)
     manifest["evaluation"] = {k: spec[k] for k in (
         "actors", "train_envs", "carla_quality", "carla_extra_args", "discount", "protocol")}
+    if cfg.credit_profile == "maneuver":
+        manifest["evaluation"]["calibrated"] = cfg.calibrated
     for seed in plan["seeds"]:
-        for mode in MODES:
+        for mode in modes_for(plan):
             label = f"s{seed}_{mode}"
-            _, trained = settings(training_args(root, seed, mode, plan["steps"], plan["planner"]))
+            _, trained = settings(training_args(root, seed, mode, plan["steps"], plan["planner"], plan.get("profile", "legacy")))
             path = Path(trained.logdir) / "latest.pt"
             expected = dict(identity, mode=mode)
             sha = checkpoint.digest(path)
@@ -186,7 +188,7 @@ def save_failure(root, run, ix, case, label, info):
 
 
 def pending(root, panel, plan, run, count, indices=None):
-    for ix, case, label in schedule(panel, plan["seeds"]):
+    for ix, case, label in schedule(panel, plan["seeds"], modes_for(plan)):
         if ix >= count:
             break
         if indices is not None and ix not in indices:
@@ -221,7 +223,8 @@ def evaluate(root, panel, plan, count, hours, first=0, rank=0, workers=1, port=N
     stop = time.monotonic() + hours * 3600 if hours else None
     indices = worker_cases(first, count, rank, workers)
     options = [] if port is None else [f"port={port}"]
-    _, cfg = settings(["eval", f"seed={panel['seed']}", "planner=" + plan["planner"], *options])
+    _, cfg = settings(["eval", f"seed={panel['seed']}", "planner=" + plan["planner"],
+                       "discorl=" + plan.get("profile", "legacy"), *options])
     if cfg.port + rank * 10 > 59535:
         raise ValueError("Invalid worker CARLA port")
     cfg.port += rank * 10
@@ -305,7 +308,9 @@ def main(argv=None):
     parser.add_argument("command", choices=["prepare", "train", "eval", "report"])
     parser.add_argument("--root", default="/root/autodl-tmp/HR-discorl/paired")
     parser.add_argument("--seeds", nargs="+", type=int, default=[1002, 2003], help="prepare only")
-    parser.add_argument("--steps", type=int, default=24, help="prepare only")
+    parser.add_argument("--steps", type=int, help="prepare only, defaults to 12 for guided and 24 otherwise")
+    parser.add_argument("--profile", choices=("credit", "maneuver", "aligned", "guided", "legacy"), default="legacy", help="prepare only")
+    parser.add_argument("--include-aux", action="store_true", help="prepare only: add a labels-only control")
     parser.add_argument("--planner", default="world4scorer", help="prepare only")
     parser.add_argument("--exclude", help="prepare only: optional audit_routes JSON report")
     parser.add_argument("--omit", nargs="+", type=int, default=[], help="prepare only: route IDs")
@@ -322,24 +327,32 @@ def main(argv=None):
         return
     with exclusive(root):
         if args.command == "prepare":
+            if args.steps is None:
+                args.steps = 12 if args.profile == "guided" else 24
             if args.steps < 1 or len(set(args.seeds)) != len(args.seeds) or not all(
                     0 <= s < 2**31 for s in args.seeds):
                 parser.error("Use a positive step count and distinct valid training seeds")
-            _, cfg = settings(["eval", f"planner={args.planner}"])
+            if args.include_aux and args.profile == "legacy":
+                parser.error("Label-only control requires the credit or maneuver profile")
+            _, cfg = settings(["eval", f"planner={args.planner}", f"discorl={args.profile}"])
             panel = build_panel(cfg.train_envs[0].env_configs.route_file, exclusions(args.exclude, args.omit))
             sha = pin(root / "panel.json", panel)
-            pin(root / "plan.json", dict(steps=args.steps, seeds=args.seeds, planner=args.planner,
-                                         panel_sha256=sha, arms=arms(args.seeds)))
+            plan = dict(steps=args.steps, seeds=args.seeds, planner=args.planner, panel_sha256=sha)
+            if args.profile != "legacy":
+                plan["profile"] = args.profile
+            if args.include_aux:
+                plan["include_aux"] = True
+            pin(root / "plan.json", dict(**plan, arms=arms(args.seeds, modes_for(plan))))
             print(root, sha, Counter((c["stage"], c["traffic"]) for c in panel["cases"]))
             return
         plan = json.loads((root / "plan.json").read_text())
         panel = json.loads((root / "panel.json").read_text())
-        if plan["panel_sha256"] != checkpoint.digest(root / "panel.json") or plan["arms"] != arms(plan["seeds"]):
+        if plan["panel_sha256"] != checkpoint.digest(root / "panel.json") or plan["arms"] != arms(plan["seeds"], modes_for(plan)):
             raise ValueError("Panel or treatment list changed")
         if args.command == "train":
             for seed in plan["seeds"]:
-                for mode in MODES:
-                    args_ = training_args(root, seed, mode, plan["steps"], plan["planner"])
+                for mode in modes_for(plan):
+                    args_ = training_args(root, seed, mode, plan["steps"], plan["planner"], plan.get("profile", "legacy"))
                     subprocess.run([sys.executable, "-u", "train_discorl.py", *args_], cwd=ROOT, check=True)
         else:
             count = panel["primary_cases"] if args.limit is None else args.limit
