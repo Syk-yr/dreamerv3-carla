@@ -1,5 +1,6 @@
 """Comprehensive pytest suite for DinoDrift-HR (zero World4Scorer dependency)."""
 from pathlib import Path
+import os
 import re
 import sys
 
@@ -32,14 +33,17 @@ def _safe_is_file(p: Path) -> bool:
 
 
 _LOCAL_REF = Path("/home/syk/.config/orca/chat-scratch/ed814c11696f208ea3492fa192ca5c08/hr_v2_ref/ckpt")
-_REMOTE_HR = Path("/root/autodl-tmp/HR-v2-multitown")
+_REMOTE_HR = Path(os.environ.get("DINODRIFT_HR_DIR", "/root/autodl-tmp/HR-v2-multitown"))
 if _safe_is_file(_REMOTE_HR / "1200000.pt"):
     HR_CKPT = _REMOTE_HR / "1200000.pt"
     HR_CFG = _REMOTE_HR / "config.json"
 else:
     HR_CKPT = _LOCAL_REF / "15004.pt"
     HR_CFG = _LOCAL_REF / "config.json"
-VISUAL_WARMSTART = Path("/home/syk/workspace/planner-navsim/bench2drive/exp/crzr_b2d_v2_scene_align/epoch_20.ckpt")
+VISUAL_WARMSTART = Path(os.environ.get(
+    "DINODRIFT_VISUAL_WARMSTART",
+    "/home/syk/workspace/planner-navsim/bench2drive/exp/crzr_b2d_v2_scene_align/epoch_20.ckpt",
+))
 
 
 def _make_cfg(**overrides) -> DinoDriftHRConfig:

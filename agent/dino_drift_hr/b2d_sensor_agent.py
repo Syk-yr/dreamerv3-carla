@@ -36,6 +36,7 @@ except ImportError:  # Allows offline unit testing of pure control/scoring helpe
 from dino_drift_hr.config import B2D_CAMERA_ORDER, B2D_MODEL_SIZE, B2D_RAW_SIZE, DinoDriftHRConfig
 from dino_drift_hr.encoder import preprocess_four_view_rgb
 from dino_drift_hr.model import DinoDriftHRModel
+from dino_drift_hr.inference import load_inference_weights
 
 
 def get_entry_point() -> str:
@@ -471,23 +472,10 @@ def load_policy(manifest_path: str) -> Tuple[DinoDriftHRModel, Dict]:
         load_visual_warmstart=bool(mcfg.visual_warmstart_path and not spec.get("weights")),
         use_hr_teacher=use_hr_teacher,
     )
-    if spec.get("weights") and Path(spec["weights"]).is_file():
-        payload = torch.load(spec["weights"], map_location="cpu", weights_only=False)
-        sd = dict(payload.get("state_dict", payload))
-        if bool(spec.get("use_ema", True)) and isinstance(payload, dict) and payload.get("ema_state_dict"):
-            sd.update(payload["ema_state_dict"])
-        # Drop training-only aux head keys cleanly if present.
-        sd = {k: v for k, v in sd.items() if not k.startswith(("belief_adapter.aux_bev_head.", "future_dino_head."))}
-        missing, _ = model.load_state_dict(sd, strict=False)
-        core_prefixes = (
-            ("vision.", "planner.", "phys_scorer.", "belief_adapter.", "cliv_scorer.")
-            if use_hr_teacher
-            else ("vision.", "planner.", "phys_scorer.")
-        )
-        core_missing = [k for k in missing if k.startswith(core_prefixes)]
-        if core_missing:
-            raise RuntimeError(f"Missing core weights when loading {spec['weights']}: {core_missing[:8]}")
-    model.strip_training_heads()
+    if spec.get("weights"):
+        load_inference_weights(model, spec["weights"], use_ema=bool(spec.get("use_ema", True)))
+    else:
+        model.strip_training_heads()
     model = model.to(device).eval().requires_grad_(False)
     return model, spec
 
