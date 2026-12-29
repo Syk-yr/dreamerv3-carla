@@ -10,7 +10,7 @@ from .core import utils
 from .credit import tracking_speed
 
 
-def multiplicative_tick_reward(debug, outcome, terminal_reward, clear_stall_ticks, blocked_stall_ticks, v_max=8.0):
+def multiplicative_tick_reward(debug, outcome, terminal_reward, clear_stall_ticks, blocked_stall_ticks, v_max=8.0, *, balanced_stall=False):
     """CaRL/EPDMS-inspired multiplicative progress + explicit anti-stall reward.
 
     Keeps HR's ValeoAction completely untouched; computes a clean RL signal from
@@ -41,7 +41,7 @@ def multiplicative_tick_reward(debug, outcome, terminal_reward, clear_stall_tick
     f_hw = max(0.0, 1.0 + r_hw)
     f_ovs = max(0.0, 1.0 + r_ovs / 0.8)
     f_comfort = max(0.75, 1.0 + 0.25 * (r_jerk + r_lat_acc) / 0.35)
-    r_pos = 1.6 * r_prog * f_lane * f_hw * f_ovs * f_comfort
+    r_pos = (2.0 if balanced_stall else 1.6) * r_prog * f_lane * f_hw * f_ovs * f_comfort
 
     # Bounded active-violation penalties (no free reward for sitting still).
     r_viol = 0.65 * r_ovs + 0.85 * r_hw + 0.45 * r_out + 0.55 * r_wrong + 0.6 * r_rev
@@ -53,11 +53,16 @@ def multiplicative_tick_reward(debug, outcome, terminal_reward, clear_stall_tick
     # Explicit immediate anti-stall penalty on passable roads.
     legal_clear = (v_light > 1.0) and (v_stop > 1.0)
     r_stall = 0.0
-    if v_des >= 1.0 and v_long < 0.35:
+    stall_v = 0.45 if balanced_stall else 0.35
+    stall_grace = 5 if balanced_stall else 10
+    if v_des >= 1.0 and v_long < stall_v:
         clear_stall_ticks += 1
         blocked_stall_ticks = 0
-        if clear_stall_ticks > 10:
-            r_stall = -0.45 * min(3.0, 1.0 + (clear_stall_ticks - 10) / 25.0)
+        if clear_stall_ticks > stall_grace:
+            if balanced_stall:
+                r_stall = -0.70 * min(3.5, 1.0 + (clear_stall_ticks - stall_grace) / 20.0)
+            else:
+                r_stall = -0.45 * min(3.0, 1.0 + (clear_stall_ticks - stall_grace) / 25.0)
     elif legal_clear and v_long < 0.25:
         clear_stall_ticks = 0
         blocked_stall_ticks += 1
@@ -347,9 +352,10 @@ class MetaAdapter(nn.Module):
     STEP_DIM = 6
     CAND_DIM = 5
 
-    def __init__(self, hidden=48, *, v5_general=False):
+    def __init__(self, hidden=48, *, v5_general=False, balanced_anchor=False):
         super().__init__()
         self.v5_general = bool(v5_general)
+        self.balanced_anchor = bool(balanced_anchor)
         self.cand_mlp = nn.Sequential(
             nn.LayerNorm(self.STEP_DIM + self.CAND_DIM),
             nn.Linear(self.STEP_DIM + self.CAND_DIM, hidden),
@@ -416,9 +422,14 @@ class MetaAdapter(nn.Module):
         gates = self.gate_head(self.step_mlp(step_feat))
         w_rl = 0.25 + 1.5 * torch.sigmoid(gates[..., 0])         # init 1.0
         if self.v5_general:
-            cf_scale = 0.8 * torch.sigmoid(gates[..., 1])        # init 0.40
-            disco_scale = 1.1 * torch.sigmoid(gates[..., 2])     # init 0.55
-            w_anchor = 0.02 + 0.16 * torch.sigmoid(gates[..., 3])# init 0.10
+            if self.balanced_anchor:
+                cf_scale = 0.9 * torch.sigmoid(gates[..., 1])         # init 0.45
+                disco_scale = 1.1 * torch.sigmoid(gates[..., 2])      # init 0.55 (still > cf_scale!)
+                w_anchor = 0.04 + 0.20 * torch.sigmoid(gates[..., 3]) # init 0.14 (prevents flip drift)
+            else:
+                cf_scale = 0.8 * torch.sigmoid(gates[..., 1])         # init 0.40
+                disco_scale = 1.1 * torch.sigmoid(gates[..., 2])      # init 0.55
+                w_anchor = 0.02 + 0.16 * torch.sigmoid(gates[..., 3]) # init 0.10
         else:
             cf_scale = 1.2 * torch.sigmoid(gates[..., 1])        # init 0.60
             disco_scale = 0.4 * torch.sigmoid(gates[..., 2])     # init 0.20

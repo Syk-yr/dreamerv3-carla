@@ -35,7 +35,7 @@ class PlannerEnv(RlBirdviewWrapper):
     """Use the same environment, actor population, reward and termination as Dreamer."""
     def __init__(self, env, id_suffix, interval, discount, seed, supports, controller,
                  max_speed, route_split, sampler, traffic, panel=None, occupancy=False, v3_reward=False,
-                 v5_lane_grid=False):
+                 v5_lane_grid=False, v5_balanced_reward=False):
         super().__init__(env, id_suffix=id_suffix, acc_as_action=False, task_seed=seed)
         self.interval, self.gamma = interval, discount
         self.controller, self.max_speed = controller, max_speed
@@ -46,6 +46,7 @@ class PlannerEnv(RlBirdviewWrapper):
         self._occupancy = occupancy
         self._v3_reward = bool(v3_reward)
         self._v5_lane_grid = bool(v5_lane_grid)
+        self._v5_balanced_reward = bool(v5_balanced_reward)
         self._clear_stall_ticks = 0
         self._blocked_stall_ticks = 0
         self.dt = 1. / self.base.carla_fps
@@ -210,6 +211,7 @@ class PlannerEnv(RlBirdviewWrapper):
                 step_reward, self._clear_stall_ticks, self._blocked_stall_ticks, v3_terms = multiplicative_tick_reward(
                     debug, outcome_tick, float(debug.get("terminal_reward", 0.0)),
                     self._clear_stall_ticks, self._blocked_stall_ticks, self.max_speed,
+                    balanced_stall=self._v5_balanced_reward,
                 )
                 for k_v3, v_v3 in v3_terms.items():
                     terms[k_v3] = terms.get(k_v3, 0.) + float(v_v3)
@@ -291,6 +293,7 @@ def simulator(cfg, planner, town_index=0, evaluation=False, panel=None, *,
                     occupancy=(cfg.credit_profile in ("maneuver", "v3")
                                and cfg.get("use_maneuvers", True) and not evaluation),
                     v5_lane_grid=cfg.get("cf_v5_lane_check", False) and not evaluation,
+                    v5_balanced_reward=cfg.get("v5_balanced_reward", False) and not evaluation,
                     v3_reward=cfg.credit_profile == "v3" and not evaluation,
                     max_speed=local.actors[local.ev_id].reward.get("kwargs", {}).get("v_max", 8.)))
     manager = start_carla_servers(local)

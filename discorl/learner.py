@@ -114,9 +114,15 @@ class Learner:
     def __init__(self, policy, cfg):
         self.cfg, self.policy = cfg, policy
         self.meta = cfg.mode == "meta"
+        v5_bal = bool(cfg.get("v5_balanced_reward", False))
+        if v5_bal:
+            policy.v5_balanced = True
+        if cfg.get("actor_weight", None) is not None:
+            policy.actor_weight = float(cfg.actor_weight)
         self.rule = load_rule(cfg.device, self.meta, cfg.rule_from,
                               v3=getattr(policy, "v3", False),
-                              v5_general=getattr(policy, "v5_general", False))
+                              v5_general=getattr(policy, "v5_general", False),
+                              balanced_anchor=v5_bal)
         if getattr(policy, "v3", False):
             policy.cf_weight = float(cfg.get("cf_weight", 0.6))
         params = policy.parameters_for_update()

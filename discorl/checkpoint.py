@@ -81,6 +81,8 @@ def training_spec(cfg):
                                     "cliv_lr", "actor_beta1", "use_maneuvers", "steps")})
         if cfg.get("v5_general", False):
             spec.update(v5_general=True, train_on_query=bool(cfg.get("train_on_query", False)))
+            if cfg.get("v5_balanced_reward", False):
+                spec.update(v5_balanced_reward=True, actor_weight=float(cfg.get("actor_weight", 0.65)))
     for server in spec["train_envs"]:
         env = server["env_configs"]
         env["route_sha256"] = digest(env.pop("route_file"))

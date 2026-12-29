@@ -1,0 +1,21 @@
+# @package _global_
+defaults:
+  - v5_general
+  - _self_
+
+# V5.2: Fixes RL discount-asymmetry stall trap while preserving all V5.1 general fixes
+v5_balanced_reward: true
+actor_weight: 0.65
+cf_weight: 0.42
+outer_cf_weight: 0.20
+xy_cost: 0.020
+generator_lr: 0.000015
+head_lr: 0.0010
+calibration_lr: 0.0025
+cliv_lr: 0.015
+target_kl_stop: 0.30
+steps: 20
+snapshot_steps: [12, 16, 20]
+exp_name: v5_2
+seed: 1002
+logdir: /root/autodl-fs/HR-discorl-dinodrift/runs/${exp_name}/${mode}_s${seed}

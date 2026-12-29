@@ -15,6 +15,8 @@ def cache_contract(cfg):
     for key in ("reward_scale", "discount", "credit_profile", "cf_v5_lane_check",
                 "cf_v5_yield_margin", "use_maneuvers", "guided_exploration"):
         spec[key] = cfg.get(key)
+    if cfg.get("v5_balanced_reward", False):
+        spec["v5_balanced_reward"] = True
     return spec
 
 
