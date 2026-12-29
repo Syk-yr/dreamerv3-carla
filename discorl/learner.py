@@ -29,15 +29,19 @@ def actor_step(names, learner, gradients, state):
     return updates, new
 
 
-def trust_loss(means, reference, interval):
+def trust_loss(means, reference, interval, *, v5_general=False):
     """Keep each slot near its own frozen base, with a wider tube farther ahead."""
     delta = means - reference
     xy = delta[..., :2]
     yaw = delta[..., 2]
     disp = (xy.square().sum(-1) + 1e-10).sqrt()
     radius = .4 * interval * torch.arange(1, means.shape[-2] + 1, device=means.device)
-    loss = (F.smooth_l1_loss(xy, torch.zeros_like(xy), beta=.2)
-            + .2 * (1. - yaw.cos()).mean() + 2. * (disp - radius).relu().square().mean())
+    if v5_general:
+        loss = (0.04 * F.smooth_l1_loss(xy, torch.zeros_like(xy), beta=.2)
+                + 0.05 * (1. - yaw.cos()).mean() + 2. * (disp - radius).relu().square().mean())
+    else:
+        loss = (F.smooth_l1_loss(xy, torch.zeros_like(xy), beta=.2)
+                + .2 * (1. - yaw.cos()).mean() + 2. * (disp - radius).relu().square().mean())
     return loss, (disp > radius).float().mean()
 
 
@@ -110,7 +114,9 @@ class Learner:
     def __init__(self, policy, cfg):
         self.cfg, self.policy = cfg, policy
         self.meta = cfg.mode == "meta"
-        self.rule = load_rule(cfg.device, self.meta, cfg.rule_from, v3=getattr(policy, "v3", False))
+        self.rule = load_rule(cfg.device, self.meta, cfg.rule_from,
+                              v3=getattr(policy, "v3", False),
+                              v5_general=getattr(policy, "v5_general", False))
         if getattr(policy, "v3", False):
             policy.cf_weight = float(cfg.get("cf_weight", 0.6))
         params = policy.parameters_for_update()
@@ -120,7 +126,7 @@ class Learner:
         self.inner = optimizers.Adam(learning_rate=1., eps=1e-5)
         beta = float(cfg.get("actor_beta1", .9))
         self.actor_opt = optimizers.Adam(learning_rate=1., eps=1e-5, b1=beta) if beta != self.inner.b1 else None
-        self.actor_names = tuple(k for k in params if k.startswith("planner.") or k in (
+        self.actor_names = tuple(k for k in params if k.startswith(("planner.", "heads.context_")) or k in (
             "heads.calibration", "heads.expansion.preference", "heads.delta.weight"))
         self.inner_state = self.inner.init(params)
         if self.meta:
@@ -164,7 +170,8 @@ class Learner:
                 mode_loss = mode_loss * 0.
                 conditional = conditional * 0.
             trust, violations = trust_loss(plans.means[:-1], plans.reference[:-1],
-                                           self.policy.planner.interval)
+                                           self.policy.planner.interval,
+                                           v5_general=getattr(self.policy, "v5_general", False))
             weighted_xy = self.cfg.xy_cost * conditional
             # With black-box scores, use the learned relative target probability of
             # the sampled mode to reinforce or suppress only its sampled XY noise.
@@ -288,6 +295,10 @@ class Learner:
         if (query.stats["town"], query.stats["route"]) in routes:
             raise ValueError("Support/query route overlap")
         stats.append(dict(query.stats, role="query"))
+        if not self.meta and bool(self.cfg.get("train_on_query", False)):
+            fast, state, adam, q_metrics = self.inner_update(fast, state, adam, query)
+            support.append(q_metrics)
+            n = len(support)
         metrics = {k: sum(s[k] for s in support) / n for k in support[0]}
         metrics["rho_error"] = max(s["rho_error"] for s in support)
         if self.meta:

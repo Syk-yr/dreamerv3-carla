@@ -132,10 +132,15 @@ def extend(plans, cache, interval, joint=False):
         return torch.cat((x, y),1)
     def duplicate(x):
         return append(x, x[batch,idx])
+    world = None
+    if getattr(plans, "world_features", None) is not None:
+        w_pad = plans.world_features.new_zeros(len(idx), EXTRA, plans.world_features.shape[-1])
+        world = append(plans.world_features, w_pad)
     return Plans(append(plans.means,new), append(plans.reference,ref),
                  append(plans.prior, original - margin), plans.scene, duplicate(plans.candidates),
                  duplicate(plans.safety), duplicate(plans.progress), duplicate(plans.alignment),
-                 patches=cache["patches"], source_slots=torch.cat([idx,top],1))
+                 patches=cache["patches"], source_slots=torch.cat([idx,top],1),
+                 world_features=world)
 
 
 @torch.no_grad()
@@ -150,13 +155,14 @@ def contact(xy, cells):
 
 class Maneuvers(nn.Module):
     """Estimate occupancy from camera features, then calibrate the learned actor."""
-    def __init__(self, width, joint=False, v3=False):
+    def __init__(self, width, joint=False, v3=False, v5_general=False):
         super().__init__()
         self.sensor = nn.Linear(width, 1)
         nn.init.zeros_(self.sensor.weight)
         nn.init.constant_(self.sensor.bias, -3.5)
         self.joint = joint
         self.v3 = v3
+        self.v5_general = v5_general
         self.preference = nn.Parameter(torch.zeros(9 if joint else 5))
 
     def forward(self, plans, interval, temperature=.5):
@@ -179,11 +185,15 @@ class Maneuvers(nn.Module):
             # Distinct actor coefficients for free-flow and conflict states
             # avoid averaging opposite speed corrections into one global bias.
             # This gate uses planner predictions only, also when replaying.
-            top = (plans.source_slots[:,EXTRA:] if getattr(plans, "source_slots", None) is not None
-                   else prior.argmax(-1, keepdim=True))
-            native_safety = plans.safety.gather(-1, top)
-            caution = ((.965 - native_safety) / .12).clamp(0., 1.)
-            caution = torch.maximum(caution, (native_risk * 1.8).clamp_max(1.))
+            if self.v5_general:
+                from .credit import caution_gate
+                caution = caution_gate(plans, native_risk=native_risk, native_modes=prior.shape[-1])
+            else:
+                top = (plans.source_slots[:,EXTRA:] if getattr(plans, "source_slots", None) is not None
+                       else prior.argmax(-1, keepdim=True))
+                native_safety = plans.safety.gather(-1, top)
+                caution = ((.965 - native_safety) / .12).clamp(0., 1.)
+                caution = torch.maximum(caution, (native_risk * 1.8).clamp_max(1.))
             hold = torch.zeros_like(v)
             hold[:,-EXTRA] = 1.
             offset = torch.zeros_like(v)

@@ -1,0 +1,22 @@
+# @package _global_
+defaults:
+  - v5_dinodrift
+  - _self_
+
+# V5.1: General representation- & generator-level DiscoRL fine-tuning
+v5_general: true
+train_on_query: true
+use_maneuvers: true
+cf_weight: 0.25
+outer_cf_weight: 0.15
+xy_cost: 0.020
+generator_lr: 0.000025
+head_lr: 0.0015
+calibration_lr: 0.0025
+cliv_lr: 0.015
+target_kl_stop: 0.35
+steps: 20
+snapshot_steps: [12, 16, 20, 24]
+exp_name: v5_1
+seed: 1002
+logdir: /root/autodl-fs/HR-discorl-dinodrift/runs/${exp_name}/${mode}_s${seed}

@@ -48,6 +48,8 @@ def identity(cfg):
         planner.update(assets_sha256=assets, **{
             key: cfg.get(key, False) for key in
             ("use_maneuvers", "calibrated", "joint_execution", "guided_exploration", "native_anchor_only")})
+        if cfg.get("v5_general", False):
+            planner["v5_general"] = True
     return dict(format=version, planner=planner, mode=cfg.mode, controller=cfg.controller,
                 temperature=cfg.temperature,
                 cap=cfg.residual_cap, xy_std=list(cfg.xy_std),
@@ -73,9 +75,12 @@ def training_spec(cfg):
                     outer_cf_weight=float(cfg.outer_cf_weight),
                     adapter_meta_lr=float(cfg.adapter_meta_lr))
     if cfg.planner == "dinodrift":
-        spec.update(protocol="hr-planner-dinodrift-v5", stable_values=True, **{
+        spec.update(protocol=("hr-planner-dinodrift-v5_1" if cfg.get("v5_general", False) else "hr-planner-dinodrift-v5"),
+                    stable_values=True, **{
             k: cfg.get(k) for k in ("cf_v5_lane_check", "cf_v5_yield_margin", "target_kl_stop",
                                     "cliv_lr", "actor_beta1", "use_maneuvers", "steps")})
+        if cfg.get("v5_general", False):
+            spec.update(v5_general=True, train_on_query=bool(cfg.get("train_on_query", False)))
     for server in spec["train_envs"]:
         env = server["env_configs"]
         env["route_sha256"] = digest(env.pop("route_file"))

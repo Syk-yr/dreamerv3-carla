@@ -15,7 +15,7 @@ HYPER = dict(pi_cost=1., y_cost=1., z_cost=1., value_cost=.2, aux_policy_cost=1.
              target_params_coeff=.9, value_fn_td_lambda=.95)
 
 
-def load_rule(device, meta, source=None, v3=False):
+def load_rule(device, meta, source=None, v3=False, v5_general=False):
     net = ConfigDict(dict(
         name="lstm", prediction_size=600, hidden_size=256, embedding_size=(16, 1),
         policy_target_channels=(16,), policy_channels=(16, 2), output_stddev=.3,
@@ -31,7 +31,7 @@ def load_rule(device, meta, source=None, v3=False):
     rule.meta_net.requires_grad_(meta)
     if v3:
         from .v3 import MetaAdapter
-        rule.adapter = MetaAdapter().to(device)
+        rule.adapter = MetaAdapter(v5_general=v5_general).to(device)
         if source and str(source).endswith(".pt"):
             payload = torch.load(source, map_location="cpu", weights_only=True)
             if isinstance(payload, dict) and payload.get("meta_adapter") is not None:
@@ -89,16 +89,19 @@ def support_targets(rule, state, policy, params, episode, plans, output, mode, *
         cf_scores = (episode.cf_scores[:, None] if episode.cf_scores is not None
                      else torch.zeros_like(logits))
         cf_adv, cf_spread, cf_mean = v3mod.cf_relative_advantage(cf_scores, logits)
+        v5g = bool(getattr(policy, "v5_general", False))
         if mode == "ac":
             hyper = dict(hyper, pi_cost=0., y_cost=0., z_cost=0., aux_policy_cost=0.5)
             probs = logits.detach().softmax(-1)
-            delta_logits = 0.6 * cf_adv.detach().clamp(-4.0, 4.0)
+            ac_cf = 0.40 if v5g else 0.60
+            delta_logits = ac_cf * cf_adv.detach().clamp(-4.0, 4.0)
             delta_logits = delta_logits - (probs * delta_logits).sum(-1, keepdim=True)
             delta_logits = 2.5 * torch.tanh(delta_logits / 2.5)
             w_rl = torch.ones_like(targets["adv"])
-            w_anchor = torch.full_like(targets["adv"], 0.08)
-            cf_scale = torch.full_like(targets["adv"], 0.6)
+            w_anchor = torch.full_like(targets["adv"], 0.10 if v5g else 0.08)
+            cf_scale = torch.full_like(targets["adv"], ac_cf)
             disco_scale = torch.zeros_like(targets["adv"])
+            eff_gain = w_rl
         else:
             # Keep y/z alive for Disco103 semantics without drowning out the actor.
             hyper = dict(hyper, pi_cost=0., y_cost=0.5, z_cost=0.5, aux_policy_cost=0.5)
@@ -120,7 +123,15 @@ def support_targets(rule, state, policy, params, episode, plans, output, mode, *
             delta_logits = mod["delta_logits"]
             w_rl, w_anchor = mod["w_rl"], mod["w_anchor"]
             cf_scale, disco_scale = mod["cf_scale"], mod["disco_scale"]
-        targets["gain"] = w_rl
+            if v5g:
+                # Restore true reward-conditioned Disco103 modulation on discrete & XY updates.
+                d_gain = reward_gain(delta_disco, logits, actions[:-1], targets["adv"])
+                if mode != "meta":
+                    d_gain = d_gain.detach()
+                eff_gain = w_rl * d_gain
+            else:
+                eff_gain = w_rl
+        targets["gain"] = eff_gain
         per_step, log = rule.agent_loss(roll, targets, hyper, backprop=mode == "meta")
         q_loss, q_log = rule.agent_loss_no_meta(roll, targets, HYPER)
         log.update(q_log)
@@ -131,18 +142,19 @@ def support_targets(rule, state, policy, params, episode, plans, output, mode, *
             cur_lp = utils.batch_lookup(logits.detach().log_softmax(-1), actions[:-1])
             beh_lp = utils.batch_lookup(roll.behaviour_agent_out["logits"][:-1].detach().log_softmax(-1), actions[:-1])
             is_rho = (cur_lp - beh_lp).exp().clamp(0.1, 2.0)
-            actor = signed_actor(logits, actions[:-1], targets["adv"], w_rl * is_rho)
+            actor = signed_actor(logits, actions[:-1], targets["adv"], eff_gain * is_rho)
         else:
-            actor = signed_actor(logits, actions[:-1], targets["adv"], w_rl)
+            actor = signed_actor(logits, actions[:-1], targets["adv"], eff_gain)
         anc = v3mod.anchor_kl(
             plans.prior[:-1, None], logits, policy.heads.temperature,
             native_modes=(policy.planner.modes if getattr(policy, "native_anchor_only", False) else None),
         )
         cf_w = float(getattr(policy, "cf_weight", 0.6))
-        per_step = per_step + 0.6 * actor + cf_w * meta_kl + w_anchor * anc
+        actor_w = 0.85 if v5g else 0.60
+        per_step = per_step + actor_w * actor + cf_w * meta_kl + w_anchor * anc
         log["ac_policy"] = actor.mean()
-        log["gain"] = w_rl.mean()
-        log["gain_std"] = w_rl.std(unbiased=False)
+        log["gain"] = eff_gain.mean()
+        log["gain_std"] = eff_gain.std(unbiased=False)
         log["cf_kl"] = meta_kl.mean()
         log["anchor_kl"] = anc.mean()
         log["cf_mean"] = cf_mean.mean()

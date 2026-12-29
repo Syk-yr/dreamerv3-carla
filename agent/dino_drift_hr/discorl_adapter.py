@@ -46,6 +46,7 @@ class CLIVFusionPrior(nn.Module):
 class DinoDriftHR(Planner):
     modes, horizon, width, interval = 20, 8, 192, .5
     patch_width = 384
+    world_width = 4
     sampled_credit = False
 
     def __init__(self, checkpoint, hr_ckpt_path, hr_config_path, anchor_path=None,
@@ -59,6 +60,8 @@ class DinoDriftHR(Planner):
         self.robust_route_scale = bool(robust_route_scale)
         self.vision_bf16 = bool(vision_bf16)
         self.use_cliv = bool(use_cliv)
+        self.world_width = 4 if self.use_cliv else 0
+        self.v5_general = False
         if use_cliv and not (hr_ckpt_path and hr_config_path):
             raise ValueError("CLIV needs a pretrained HR teacher and configuration")
         cfg = DinoDriftHRConfig(
@@ -210,6 +213,25 @@ class DinoDriftHR(Planner):
         scene = cache["scene_mean"]
         probs = scorer(modes, means, scene[:, None]).sigmoid()
         log_phys = composite_physical_score(probs).clamp(1e-4, 1.).log()
+        if self.v5_general:
+            # Retain coordinate Jacobian through route alignment alongside physical safety.
+            route = differentiable_route_bonus(means, cache["route"], cache["mask"])
+            with torch.no_grad():
+                safety = probs[..., :3].prod(-1).pow(1./3.)
+                world_feat = (torch.stack((
+                    torch.tanh(cache["cliv_q_adv"] / 2.),
+                    cache["cliv_p_col"],
+                    cache["cliv_p_off"],
+                    cache["cliv_u_epist"].clamp_max(2.) / 2.,
+                ), dim=-1) if self.use_cliv else None)
+            prior = log_phys + self.route_weight * route_scale(log_phys, self.robust_route_scale) * route
+            if self.use_cliv:
+                prior = self.cliv_fusion(prior, cache["cliv_q_adv"], cache["cliv_p_col"],
+                                         cache["cliv_p_off"], cache["cliv_u_epist"])
+            cand_repr = modes if self.tune_last else modes.detach()
+            return Plans(means, ref, prior, scorer.scene_proj(scene).detach(), cand_repr,
+                         safety=safety, progress=probs[..., 3].detach(), alignment=route.detach(),
+                         patches=cache.get("patches"), world_features=world_feat)
         with torch.no_grad():
             route = differentiable_route_bonus(means, cache["route"], cache["mask"])
             safety = probs[..., :3].prod(-1).pow(1./3.)

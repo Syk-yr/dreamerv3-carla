@@ -23,9 +23,13 @@ def bounded_target(meta_logits, prior, temperature, cap):
 
 
 class Heads(nn.Module):
-    def __init__(self, width, modes, temperature, cap, *, interval=.5, signed=False, patch_width=0, joint=False, guided=False, v3=False):
+    def __init__(self, width, modes, temperature, cap, *, interval=.5, signed=False, patch_width=0,
+                 joint=False, guided=False, v3=False, v5_general=False, world_width=0, detach_candidates=True):
         super().__init__()
         self.guided = guided
+        self.v5_general = bool(v5_general)
+        self.world_width = int(world_width) if self.v5_general else 0
+        self.detach_candidates = bool(detach_candidates)
         self.temperature = float(temperature)
         self.cap = float(cap)
         self.interval, self.signed = float(interval), signed
@@ -39,9 +43,19 @@ class Heads(nn.Module):
         self.q = nn.Linear(128, 601)
         nn.init.zeros_(self.q.weight)
         nn.init.zeros_(self.q.bias)
-        self.expansion = maneuvers.Maneuvers(patch_width, joint, v3=v3) if patch_width else None
+        self.expansion = (maneuvers.Maneuvers(patch_width, joint, v3=v3, v5_general=self.v5_general)
+                          if patch_width else None)
+        if self.v5_general:
+            # Scene + candidate + physical + world-model residual scorer, strictly zero at init.
+            ctx_dim = 128 + credit.NUM_FEATURES + self.world_width
+            self.context_mlp = nn.Sequential(nn.LayerNorm(ctx_dim), nn.Linear(ctx_dim, 64), nn.SiLU())
+            self.context_out = nn.Linear(64, 1, bias=False)
+            nn.init.zeros_(self.context_out.weight)
+        else:
+            self.context_mlp = self.context_out = None
         if signed:
-            shape = (credit.NUM_FEATURES, 2) if patch_width else (credit.NUM_FEATURES,)
+            two_regime = bool(patch_width) or self.v5_general
+            shape = (credit.NUM_FEATURES, 2) if two_regime else (credit.NUM_FEATURES,)
             self.calibration = nn.Parameter(torch.zeros(shape))
             # HR returns after signed_hyperbolic cluster near zero. Retain all
             # Disco103 bins but avoid a uniform distribution over [-300,300].
@@ -51,14 +65,31 @@ class Heads(nn.Module):
 
     def forward(self, plans: Plans, acting=False):
         scene = self.shared(plans.scene.detach())
-        features = self.shared(plans.candidates.detach()) + scene[:, None]
+        cand_in = plans.candidates.detach() if self.detach_candidates else plans.candidates
+        features = self.shared(cand_in) + scene[:, None]
         raw = self.delta(features).squeeze(-1)
         raw = raw - raw.mean(-1, keepdim=True)
         if self.signed:
-            adapt = credit.features(plans, self.interval, self.temperature) @ self.calibration
+            feat = credit.features(plans, self.interval, self.temperature, v5_general=self.v5_general)
+            if self.v5_general:
+                parts = [features, feat]
+                if self.world_width > 0:
+                    if plans.world_features is not None:
+                        w = plans.world_features.detach()
+                        weights = (plans.prior.detach() / self.temperature).softmax(-1)
+                        w = w - (weights[..., None] * w).sum(-2, keepdim=True)
+                    else:
+                        w = features.new_zeros(*features.shape[:-1], self.world_width)
+                    parts.append(w)
+                ctx_raw = self.context_out(self.context_mlp(torch.cat(parts, dim=-1))).squeeze(-1)
+                raw = raw + (ctx_raw - ctx_raw.mean(-1, keepdim=True))
+            adapt = feat @ self.calibration
             if self.expansion is not None:
                 delta, occupancy, caution = self.expansion(plans, self.interval, self.temperature)
                 adapt = torch.lerp(adapt[...,0], adapt[...,1], caution) + delta
+            elif self.v5_general:
+                caution = credit.caution_gate(plans)
+                adapt = torch.lerp(adapt[...,0], adapt[...,1], caution)
             raw = raw + adapt
         residual = self.cap * torch.tanh(raw / self.cap)
         logits = (plans.prior + residual) / self.temperature
@@ -84,6 +115,8 @@ class Policy(nn.Module):
         super().__init__()
         self.planner = planner
         self.v3 = getattr(cfg, "credit_profile", None) == "v3"
+        self.v5_general = bool(getattr(cfg, "v5_general", False))
+        self.planner.v5_general = self.v5_general
         self.native_anchor_only = bool(getattr(cfg, "native_anchor_only", False))
         self.signed = getattr(cfg, "credit_profile", None) in ("credit", "maneuver", "v3")
         self.expanded = (bool(getattr(cfg, "use_maneuvers", True)) and
@@ -98,10 +131,14 @@ class Policy(nn.Module):
         self.planner.xy_only = self.signed
         self.xy_cost = float(getattr(cfg, "xy_cost", 0.))
         self.modes = planner.modes + (maneuvers.EXTRA if self.expanded else 0)
+        world_width = getattr(planner, "world_width", 0) if self.v5_general else 0
+        detach_candidates = not (self.v5_general and getattr(planner, "tune_last", False))
         self.heads = Heads(planner.width, self.modes, cfg.temperature, cfg.residual_cap,
                            interval=planner.interval, signed=self.signed,
                            patch_width=planner.patch_width if self.expanded else 0, joint=self.joint,
-                           guided=self.joint and cfg.get("guided_exploration", False), v3=self.v3)
+                           guided=self.joint and cfg.get("guided_exploration", False), v3=self.v3,
+                           v5_general=self.v5_general, world_width=world_width,
+                           detach_candidates=detach_candidates)
         self.register_buffer("std", torch.tensor(list(cfg.xy_std)) * math.sqrt(planner.interval / .5))
         self.eval()
 

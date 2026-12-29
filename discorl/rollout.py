@@ -140,6 +140,7 @@ def collect(env, ordinal, policy, params, cfg, *, greedy=False, trace=None):
                     plans.means[0], cache["route"][0], cache["mask"][0],
                     info["scene_truth"], policy.planner.interval,
                     v5_yield_margin=getattr(cfg, "cf_v5_yield_margin", False),
+                    v5_general=getattr(policy, "v5_general", False),
                     native_modes=(policy.planner.modes if getattr(policy, "native_anchor_only", False) else None),
                 )
                 cf_scores.append(cf)

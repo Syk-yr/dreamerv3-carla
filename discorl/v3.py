@@ -189,7 +189,7 @@ def lane_compliance(xy, grid):
 
 @torch.no_grad()
 def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
-                        native_modes=None, v5_yield_margin=False):
+                        native_modes=None, v5_yield_margin=False, v5_general=False):
     """De-biased EPDMS-like counterfactual utility U_cf[k] for all K candidates.
 
     Key properties:
@@ -327,7 +327,10 @@ def score_candidates_cf(means, route, mask, scene_truth, interval, v_max=8.0, *,
             native_mean = utility[:native_modes].mean()
             utility = utility.clone()
             detours = slice(native_modes + 1, None)
-            if road is None and not v5_yield_margin:
+            if v5_general or (road is None and not v5_yield_margin):
+                # On open roads entry_log_prior already suppresses lateral slots;
+                # neutralizing unexecuted detour slots prevents global negative bias
+                # while keeping full lane_grid/clearance enforcement whenever lane_blocked.
                 utility[detours] = native_mean
             else:
                 # V4 neutralization must never overwrite evidence of an unsafe detour.
@@ -344,8 +347,9 @@ class MetaAdapter(nn.Module):
     STEP_DIM = 6
     CAND_DIM = 5
 
-    def __init__(self, hidden=48):
+    def __init__(self, hidden=48, *, v5_general=False):
         super().__init__()
+        self.v5_general = bool(v5_general)
         self.cand_mlp = nn.Sequential(
             nn.LayerNorm(self.STEP_DIM + self.CAND_DIM),
             nn.Linear(self.STEP_DIM + self.CAND_DIM, hidden),
@@ -411,9 +415,14 @@ class MetaAdapter(nn.Module):
 
         gates = self.gate_head(self.step_mlp(step_feat))
         w_rl = 0.25 + 1.5 * torch.sigmoid(gates[..., 0])         # init 1.0
-        cf_scale = 1.2 * torch.sigmoid(gates[..., 1])            # init 0.6
-        disco_scale = 0.4 * torch.sigmoid(gates[..., 2])         # init 0.2
-        w_anchor = 0.01 + 0.14 * torch.sigmoid(gates[..., 3])    # init 0.08
+        if self.v5_general:
+            cf_scale = 0.8 * torch.sigmoid(gates[..., 1])        # init 0.40
+            disco_scale = 1.1 * torch.sigmoid(gates[..., 2])     # init 0.55
+            w_anchor = 0.02 + 0.16 * torch.sigmoid(gates[..., 3])# init 0.10
+        else:
+            cf_scale = 1.2 * torch.sigmoid(gates[..., 1])        # init 0.60
+            disco_scale = 0.4 * torch.sigmoid(gates[..., 2])     # init 0.20
+            w_anchor = 0.01 + 0.14 * torch.sigmoid(gates[..., 3])# init 0.08
 
         energy = (cf_adv.detach().abs().amax(dim=-1, keepdim=True)
                   + d_norm.abs().amax(dim=-1, keepdim=True)

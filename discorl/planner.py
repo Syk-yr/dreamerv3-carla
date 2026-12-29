@@ -32,6 +32,7 @@ class Plans:
     execution: tuple | None = None  # optional history and changed-path scores
 
     source_slots: Tensor | None = None  # immutable discrete identities for sampled proposals
+    world_features: Tensor | None = None  # [N, K, W], optional world-model candidate channels
 
     def check(self, planner):
         n = len(self.means)
@@ -43,6 +44,8 @@ class Plans:
         for extra in (self.safety, self.progress, self.alignment):
             if extra is not None and extra.shape != self.prior.shape:
                 raise ValueError("Planner score shape must match the candidate logits")
+        if self.world_features is not None and self.world_features.shape[:2] != self.prior.shape:
+            raise ValueError("World-model feature shape must match the candidate logits")
         if self.reference.requires_grad:
             raise ValueError("The reference generator must be frozen")
 
@@ -56,6 +59,7 @@ class Planner(nn.Module, ABC):
     """
     # Set to True only for a classifier / black-box prior with no coordinate Jacobian.
     patch_width: int = 0
+    world_width: int = 0
     need_patches: bool = False
     sampled_credit: bool = False
     xy_only: bool = False  # the controller ignores heading

@@ -16,7 +16,30 @@ NUM_FEATURES = 12
 
 
 @torch.no_grad()
-def features(plans, interval, temperature):
+def caution_gate(plans, native_risk=None, native_modes=None):
+    """Planner-invariant [0, 1] conflict/hazard gate combining safety drop and contrast."""
+    prior = plans.prior[:, :native_modes] if native_modes is not None else plans.prior
+    safety = (plans.safety[:, :native_modes] if (plans.safety is not None and native_modes is not None)
+              else plans.safety)
+    if safety is None:
+        gate = prior.new_zeros(len(prior), 1)
+    else:
+        if (native_modes is not None and getattr(plans, "source_slots", None) is not None
+                and plans.source_slots.shape[1] > 3):
+            top = plans.source_slots[:, 3:]
+        else:
+            top = prior.argmax(-1, keepdim=True)
+        top_s = safety.gather(-1, top)
+        danger = ((0.86 - top_s) / 0.28).clamp(0., 1.)
+        gap = ((safety.amax(-1, keepdim=True) - top_s) / 0.18).clamp(0., 1.)
+        gate = torch.maximum(danger, gap)
+    if native_risk is not None:
+        gate = torch.maximum(gate, (native_risk * 1.8).clamp_max(1.))
+    return gate
+
+
+@torch.no_grad()
+def features(plans, interval, temperature, *, v5_general=False):
     """Slot-equivariant calibration basis on policy observations only.
 
     Zero coefficients reproduce the input planner exactly. A planner with no
@@ -30,7 +53,7 @@ def features(plans, interval, temperature):
     # Average proposal risk under the original policy. A single global preference
     # for faster or slower plans cannot handle both stops and an open road.
     risk = (weights * (1. - safety)).sum(-1, keepdim=True)
-    risk = (risk * 5.).clamp(0., 1.)
+    risk = (risk * (2.5 if v5_general else 5.)).clamp(0., 1.)
     v = (speed / 4.).clamp(0., 2.5)
     stopped = torch.exp(-speed)
     end = plans.means[..., -1, :2]

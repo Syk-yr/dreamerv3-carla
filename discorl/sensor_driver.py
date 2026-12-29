@@ -61,6 +61,7 @@ def load_actor(manifest):
     verify_assets(spec, ident)
     cfg = OmegaConf.create(dict(credit_profile="v3", temperature=ident["temperature"],
                                 residual_cap=ident["cap"], xy_std=ident["xy_std"],
+                                v5_general=bool(p.get("v5_general", False)),
                                 **{k: p[k] for k in ("calibrated", "joint_execution", "guided_exploration",
                                                     "native_anchor_only", "use_maneuvers")}))
     device = spec.get("device", "cuda:0")
