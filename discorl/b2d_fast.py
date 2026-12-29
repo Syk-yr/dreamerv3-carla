@@ -1,20 +1,19 @@
-"""Fast 4-arm Bench2Drive 0.0.4 (22-route) official closed-loop verification for V3.1/V4 policies."""
+"""Paired local Track.MAP runs on a locked Bench2Drive 0.0.4 panel."""
 import argparse
 from contextlib import redirect_stdout, redirect_stderr
 import json
 import multiprocessing as mp
-import os
 from pathlib import Path
 import random
+import re
 import signal
-import statistics as st
 import sys
 import time
 from types import SimpleNamespace
 
 from .b2d import configure, install_camera_settings
 from .b2d_panel import build
-from .b2d_report import actions, endpoint
+from .b2d_report import endpoint
 from .checkpoint import digest, identity, read as read_ckpt, restore_policy, write_json
 from .config import ROOT, settings
 from .study import exclusive, pin
@@ -34,6 +33,47 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf8"))
 
 
+def load_specs(path=None):
+    """Read a locked, ordered list of independent evaluation arms."""
+    if path is None:
+        raw, directory = DEFAULT_SPECS, ROOT
+    else:
+        value, directory = read_json(path), path.parent
+        raw = value.get("specs") if isinstance(value, dict) else value
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("Expected an array of arm specifications")
+    specs, seen = [], set()
+    for row in raw:
+        if not isinstance(row, dict) or set(row) != {"arm", "overrides", "checkpoint"}:
+            raise ValueError("Each specification needs arm, overrides and checkpoint")
+        arm, options = row["arm"], row["overrides"]
+        if not isinstance(arm, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", arm) or (
+                arm in seen or arm == "unavailable"):
+            raise ValueError(f"Duplicate, reserved or invalid arm identifier {arm}")
+        if (not isinstance(options, list) or not options or options[0] != "eval" or
+                any(not isinstance(opt, str) or "=" not in opt for opt in options[1:])):
+            raise ValueError("Expected overrides beginning with eval followed by key=value options")
+        if (arm in ("base", "repeat")) and row["checkpoint"] is not None:
+            raise ValueError("The untuned controls must not load a fine-tuned checkpoint")
+        entry = dict(row, sha256=None)
+        if row["checkpoint"] is not None:
+            model = (directory / row["checkpoint"]).resolve(strict=True)
+            entry.update(checkpoint=str(model), sha256=digest(model))
+        if path is not None:
+            _, cfg = settings(options)
+            entry["identity"] = identity(cfg)
+            if entry["checkpoint"]:
+                payload = read_ckpt(entry["checkpoint"], entry["identity"])
+                entry.update(seed=payload["training"]["seed"], step=payload["step"],
+                             towns=[s["env_configs"]["carla_map"] for s in payload["training"]["train_envs"]])
+        seen.add(arm)
+        specs.append(entry)
+    if specs[0]["arm"] != "base" or "repeat" in seen and specs[0].get("identity") != next(
+            s.get("identity") for s in specs if s["arm"] == "repeat"):
+        raise ValueError("Start with base. Repeat, if specified, must exactly match that policy")
+    return specs
+
+
 def prepare(args):
     from leaderboard.leaderboard_evaluator import RouteIndexer, RouteScenario
     xml = args.bench / "leaderboard/data/bench2drive_0.0.4_val.xml"
@@ -50,19 +90,9 @@ def prepare(args):
         if cfg.town != case["town"] or scene.type != case["scenario"] or scene.type not in types:
             raise ValueError("Bench2Drive scenario mismatch")
 
-    specs = []
-    for sp in DEFAULT_SPECS:
-        item = dict(sp)
-        if item["checkpoint"] is not None:
-            p = Path(item["checkpoint"]).resolve(strict=True)
-            item["checkpoint"] = str(p)
-            item["sha256"] = digest(p)
-        else:
-            item["sha256"] = None
-        specs.append(item)
-
+    specs = load_specs(args.spec_json)
     run = dict(
-        version="b2d-fast-v4-0.0.4",
+        version="b2d-fast-v5-0.0.4" if args.spec_json else "b2d-fast-v4-0.0.4",
         simulator_hz=20, controller_hz=10, decision_hz=2,
         panel=panel,
         arms=[s["arm"] for s in specs],
@@ -86,10 +116,13 @@ def todo(args, run, signature):
         if (folder / "unavailable.json").exists():
             continue
         for arm in order:
+            if (folder / "unavailable.json").exists():
+                break
             path = folder / f"{arm}.json"
             if path.exists():
                 x = read_json(path)
-                if x["manifest"] == signature and x["arm"] == arm:
+                if (x["manifest"] == signature and x["arm"] == arm
+                        and x["case"] == case and x["ix"] == ix):
                     continue
                 raise RuntimeError(f"Conflicting record {path}")
             yield ix, case, arm, path
@@ -101,35 +134,32 @@ def make_runtime(args, run):
     from .policy import Policy
 
     torch.set_num_threads(2)
-    torch.manual_seed(1002)
-    _, base_cfg = settings(run["specs"][0]["overrides"])
-    planner = build_planner(base_cfg.agent[base_cfg.planner], base_cfg.device)
-    base_policy = Policy(planner, base_cfg).to(base_cfg.device).eval()
-
-    policies = {}
-    arm_params = {}
+    policies, configs, arm_params = {}, {}, {}
     for sp in run["specs"]:
         arm = sp["arm"]
         _, cfg = settings(sp["overrides"])
+        expected = identity(cfg)
+        if sp.get("identity", expected) != expected:
+            raise ValueError(f"Frozen assets changed after manifest creation for {arm}")
+        torch.manual_seed(1002)
+        planner = build_planner(cfg.agent[cfg.planner], cfg.device)
         pol = Policy(planner, cfg).to(cfg.device).eval()
         if sp["checkpoint"] is not None:
-            expected = identity(cfg)
             payload = read_ckpt(sp["checkpoint"], expected)
+            if digest(sp["checkpoint"]) != sp["sha256"]:
+                raise ValueError(f"Checkpoint changed after manifest creation for {arm}")
             restore_policy(pol, payload)
-        policies[arm] = pol
+            del payload
+        if configs:
+            base = configs["base"]
+            if (cfg.agent[cfg.planner].obs_configs != base.agent[base.planner].obs_configs
+                    or cfg.controller != base.controller or cfg.carla_quality != base.carla_quality):
+                raise ValueError("Paired MAP arms must share the same rig, controller and renderer")
+        policies[arm], configs[arm] = pol, cfg
         arm_params[arm] = {k: v.detach().clone() for k, v in pol.parameters_for_update().items()}
-    # Reset live planner trainable weights back to base after restoring each arm into cloned tensors
-    for k, v in arm_params["base"].items():
-        if k.startswith("planner."):
-            pol_p = dict(base_policy.named_parameters())[k]
-            with torch.no_grad():
-                pol_p.copy_(v)
     return SimpleNamespace(
-        policy=base_policy,
-        policies=policies,
-        cfg=base_cfg,
-        arms=arm_params,
-        comparisons={},
+        policy=policies["base"], policies=policies, cfg=configs["base"], configs=configs,
+        arms=arm_params, comparisons={}, collect_shadow=run["version"] == "b2d-fast-v4-0.0.4",
     )
 
 
@@ -188,6 +218,7 @@ def worker(args, run, signature):
         seed = case["seed"]
         set_seed_everywhere(seed)
         runtime.policy = runtime.policies[arm]
+        runtime.cfg = runtime.configs[arm]
         runtime.label, runtime.current = arm, None
         out = args.root / "raw" / f"{ix:03d}" / arm
         path.parent.mkdir(exist_ok=True, parents=True)
@@ -238,6 +269,8 @@ def worker(args, run, signature):
             print(f"unavailable scene ix={ix:02d} route={rid} arm={arm}", flush=True)
             continue
         telemetry = runtime.current.finish()
+        if telemetry["gaps"]:
+            raise RuntimeError(f"Lost {telemetry['gaps']} simulator frames on {arm}, route {rid}")
         trace = runtime.current.trace
         trace_file = path.with_suffix(".trace.json")
         write_json(trace_file, trace)
@@ -261,7 +294,7 @@ def drive(args, run, signature):
     from envs.gym_carla_rlbirdview import _wait_carla_ready
     from omegaconf import OmegaConf
 
-    _, cfg = settings(["eval", "discorl=v4"])
+    _, cfg = settings(run["specs"][0]["overrides"])
     envs = OmegaConf.create([dict(gpu=[0], env_configs=dict(carla_fps=20))])
     server = CarlaServerManager(cfg.carla_sh_path, port=args.port, configs=envs, quality=cfg.carla_quality,
                                 extra_args=cfg.carla_extra_args, run_user=cfg.carla_run_user)
@@ -303,63 +336,66 @@ def drive(args, run, signature):
         print("Restarting CARLA port", args.port, "at", key, flush=True)
 
 
-def report_fast(root):
+def report_fast(root, out=None):
+    from .b2d_pairs import describe, export
+    from .b2d_panel import OFFICIAL_XML
+    from .b2d_report import METRICS, verify
+
     run = read_json(root / "manifest.json")
-    arms = run["arms"]
-    cases = run["panel"]["cases"]
-    paired = []
-    unavail = []
-    total_eps = 0
+    signature = digest(root / "manifest.json")
+    arms, panel = run["arms"], run["panel"]
+    cases = panel["cases"]
+    if (arms != [spec["arm"] for spec in run["specs"]] or len(set(arms)) != len(arms) or
+            panel["xml_sha256"] != OFFICIAL_XML or len(cases) != panel["count"]
+            or len({case["route"] for case in cases}) != len(cases)):
+        raise ValueError("Invalid manifest or duplicated routes")
+    paired, missing, unavailable = [], {}, {}
+    total = 0
     for ix, case in enumerate(cases):
         folder = root / "results" / f"{ix:03d}"
-        if not folder.exists():
-            continue
-        if (folder / "unavailable.json").exists():
-            unavail.append((ix, case["route"], case["scenario"]))
+        omission = folder / "unavailable.json"
+        if omission.exists():
+            info = read_json(omission)
+            if (info["case"] != case or info["manifest"] != signature or info["arm"] not in arms
+                    or info["reason"] not in ("spawn failed", "skipped") or not (root / info["log"]).is_file()):
+                raise ValueError(f"Unverified omission for {case}")
+            unavailable[str(case["route"])] = info["reason"]
             continue
         block = {}
         for arm in arms:
-            p = folder / f"{arm}.json"
-            if p.exists():
-                total_eps += 1
-                row = read_json(p)
-                tr = read_json(p.with_suffix(".trace.json"))
-                ep = endpoint(row["statistics"])
-                act = actions(tr, 64)
-                block[arm] = dict(**ep, **act, status=row["statistics"]["status"], elapsed=row["elapsed"])
+            path = folder / f"{arm}.json"
+            if not path.exists():
+                continue
+            row, _ = verify(root, path, ix, case, arm, signature)
+            if row["gaps"]:
+                raise ValueError(f"Noncontiguous physics ticks in {path}")
+            block[arm] = row
+            total += 1
         if len(block) == len(arms):
-            paired.append((ix, case, block))
-
-    print(f"=== BENCH2DRIVE-{len(cases)} OFFICIAL PROGRESS: {total_eps}/{len(cases)*len(arms)} eps | "
-          f"paired={len(paired)}/{len(cases)} | unavailable={len(unavail)} ===")
-    if unavail:
-        print("  Unavailable:", unavail)
+            paired.append((case, block))
+        else:
+            missing[str(case["route"])] = [a for a in arms if a not in block]
+    print(f"Bench2Drive-{len(cases)} MAP, {total} records, {len(paired)} complete pairs, "
+          f"{len(missing)} pending, unavailable={unavailable}")
     if not paired:
         return
-
-    def show_subset(title, subset):
-        if not subset:
-            return
-        print(f"\n--- {title} (n={len(subset)} paired routes) ---")
-        print(f"  {'arm':12s} {'DS':>6s} {'RC%':>6s} {'SR%':>6s} {'Coll%':>6s} {'Stall%':>7s} {'Rule%':>6s} {'Out%':>6s} {'Hold10%':>8s} {'Side%':>6s}")
-        for arm in arms:
-            xs = [b[arm] for _, _, b in subset]
-            m = lambda k: st.mean(x[k] for x in xs)
-            print(f"  {arm:12s} {m('ds'):6.2f} {m('completion_pct'):6.1f} {m('success_pct'):6.1f} "
-                  f"{m('collision_pct'):6.1f} {m('stalled_pct'):7.1f} {m('rule_pct'):6.1f} "
-                  f"{m('outside_pct'):6.1f} {m('hold_10s_pct'):8.1f} {m('side_pct')*100:6.1f}")
-
-    show_subset("ALL PAIRED ROUTES", paired)
-    show_subset("CROSS-TOWN (unseen maps, != Town12/15)", [x for x in paired if x[1]["town"] not in ("Town12", "Town15")])
-    show_subset("SAME-TOWN NEW ROADS (Town12/15)", [x for x in paired if x[1]["town"] in ("Town12", "Town15")])
-
-    print("\n--- ROUTE-BY-ROUTE PAIRED TABLE ---")
-    for ix, case, b in paired:
-        cols = " | ".join(
-            f"{a[:6]}:DS={b[a]['ds']:4.0f},SR={int(b[a]['success_pct']>0)},C={int(b[a]['collision_pct']>0)},S={int(b[a]['stalled_pct']>0)}"
-            for a in arms
-        )
-        print(f"  {ix:02d} r={case['route']:5d} {case['town']:6s} {case['scenario']:30s} | {cols}")
+    status = dict(manifest=signature, planned=len(cases), paired=len(paired), unavailable=unavailable,
+                  missing=missing, records=total)
+    if out is None and run["version"] == "b2d-fast-v5-0.0.4":
+        out = root / "report"
+    tables = (export(out, paired, arms, METRICS, status) if out is not None else
+              describe(paired, arms, METRICS))
+    for group in ("all", "train_towns", "cross_town", "unseen_towns", "same_spawn"):
+        if group not in tables:
+            continue
+        print(f"\n{group} n={tables[group]['n']}  (percentages except DS)")
+        for arm, r in tables[group]["means"].items():
+            print(f"{arm:20s} DS={r['ds']:6.2f} RC={r['completion_pct']:5.1f} SR={r['success_pct']:5.1f} "
+                  f"coll={r['collision_pct']:5.1f} stall={r['stalled_pct']:5.1f} "
+                  f"outside={r['outside_pct']:5.1f} side={r['side_pct']:5.1f}")
+    for case, block in paired:
+        print(f"{case['route']:5d} {case['town']:8s} {case['scenario']:36s} " +
+              " ".join(f"{a}={r['ds']:.1f}" for a, r in block.items()))
 
 
 def main():
@@ -372,13 +408,19 @@ def main():
     p.add_argument("--rank", type=int)
     p.add_argument("--port", type=int, default=34300)
     p.add_argument("--timeout", type=int, default=300)
+    p.add_argument("--spec-json", type=Path, help="Ordered arm list with overrides and checkpoint paths")
+    p.add_argument("--out", type=Path, help="Optional paired-report directory")
     p.add_argument("--check", action="store_true")
     p.add_argument("--report", action="store_true")
     args = p.parse_args()
     args.root = args.root.resolve()
     if args.report:
-        report_fast(args.root)
+        report_fast(args.root, args.out)
         return
+    if args.spec_json:
+        args.spec_json = args.spec_json.resolve(strict=True)
+    if not args.check and (args.rank is None or not 0 <= args.rank < args.workers):
+        p.error("Set a valid --rank for this worker")
     args.carla, args.bench = args.carla.resolve(), args.bench.resolve()
     configure(args.bench, args.carla)
     run, signature = prepare(args)
@@ -386,6 +428,7 @@ def main():
         rt = make_runtime(args, run)
         print("CHECK OK! Arms loaded:", list(rt.arms.keys()), "Towns:", sorted({c["town"] for c in run["panel"]["cases"]}))
         return
+    # --port is the shared first port, e.g. 34300 for all four workers.
     args.port += args.rank * 10
     with exclusive(args.root / "workers" / str(args.rank)):
         drive(args, run, signature)

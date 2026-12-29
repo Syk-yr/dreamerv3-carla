@@ -181,7 +181,7 @@ class DiscoBenchAgent(AutonomousAgent):
             self.trace.append(dict(frame=frame, tick=tick, timestamp=timestamp, pose=pose.tolist(),
                 selected=selected, prior_best=prior, top1_prob=logits.softmax(-1).amax().item(),
                 plan=trajectory.tolist(), controls=[], multi_ticks=self.monitor.simultaneous))
-            if self.label == "base":
+            if self.label == "base" and getattr(self.runtime, "collect_shadow", True):
                 self.caches.append((cache, action, sample, logits, plans.means))
         throttle, steer, brake = self.tracker.control(pose, math.hypot(v.x, v.y), timestamp).tolist()
         if not all(math.isfinite(x) and abs(x) <= 1.00001 for x in (throttle, steer, brake)):
@@ -203,7 +203,8 @@ class DiscoBenchAgent(AutonomousAgent):
                 for j, k in enumerate(("actions", "sampled", "behavior", "means"), 1)})
             extra = shadow(self.policy, ep, self.runtime.arms, self.runtime.comparisons)
             self.caches.clear()
-        return dict(steps=len(self.metrics), decisions=len(self.trace), ticks_20hz=self.calls,
+        return dict(native_modes=self.policy.planner.modes, modes=self.policy.modes,
+                    steps=len(self.metrics), decisions=len(self.trace), ticks_20hz=self.calls,
                     gaps=self.gaps, distance_m=self.distance, spawn_sha256=self.monitor.initial,
                     shadow=extra, **self.monitor.stats())
 

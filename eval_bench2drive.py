@@ -88,6 +88,9 @@ def pin_checkpoint(cfg, suite, xml):
             amp=bool(cfg.get('amp', True)),
             amp_dtype=str(cfg.get('amp_dtype', 'auto')),
         )
+    if cfg.get('discorl_ckpt'):
+        from discorl.sensor_driver import pin_actor
+        pin_actor(spec, cfg.discorl_ckpt)
     if spec['xml_sha256'] not in VALID_XML_SHA256S or suite.carla_fps != 20:
         raise ValueError('Expected the official 220-route validation XML and 20 Hz simulation')
     out = (Path(cfg.out_dir).expanduser().resolve() if cfg.get('out_dir')
@@ -382,13 +385,15 @@ def main(cfg):
     with (out / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         manifest = out / 'manifest.json'
+        routes, ids = inspect_routes(cfg, xml, spec)
+        if 'discorl_ckpt' in spec:
+            spec['route_ids'] = ids
         if manifest.exists() and json.loads(manifest.read_text()) != spec:
             raise ValueError('Weights or configuration changed. Set a new eval_suffix.')
         if not manifest.exists():
             manifest.write_text(json.dumps(spec, indent=2))
         (out / 'routes').mkdir(exist_ok=True)
         print(f"Checkpoint: {spec['weights']} | output: {out}", flush=True)
-        routes, ids = inspect_routes(cfg, xml, spec)
         pending = []
         for rid in ids:
             path = out / 'routes' / f'{rid}.json'
@@ -410,4 +415,12 @@ def main(cfg):
 
 
 if __name__ == '__main__':
+    # Keep the regular Hydra discorl_ckpt=... spelling, and allow the CLI flag.
+    if '--discorl-ckpt' in sys.argv:
+        i = sys.argv.index('--discorl-ckpt')
+        if i + 1 == len(sys.argv):
+            raise SystemExit('--discorl-ckpt needs a file')
+        sys.argv[i:i + 2] = ['discorl_ckpt=' + sys.argv[i + 1]]
+    sys.argv[1:] = [a.replace('--discorl-ckpt=', 'discorl_ckpt=', 1) if a.startswith('--discorl-ckpt=')
+                    else a for a in sys.argv[1:]]
     main()

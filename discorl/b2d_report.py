@@ -76,10 +76,11 @@ def verify(root, path, ix, case, label, signature):
     # Published W4S has 64 native candidates. Never infer the native count from
     # the winner, since there is no reason all candidates will ever be chosen.
     native = tel.get("native_modes", 64)
-    if (not trace or len(trace) != tel["decisions"] or (tel["ticks_20hz"] + 1) // 2 != tel["steps"]
+    modes = tel.get("modes", native + 3)
+    if (modes not in (native, native + 3) or not trace or len(trace) != tel["decisions"] or (tel["ticks_20hz"] + 1) // 2 != tel["steps"]
             or sum(len(t["controls"]) for t in trace) != tel["steps"]
             or any(t["tick"] != i * 5 or len(t["controls"]) != min(5, tel["steps"] - i * 5)
-                   or not 0 <= t["selected"] < native + 3 for i, t in enumerate(trace))
+                   or not 0 <= t["selected"] < modes for i, t in enumerate(trace))
             or (label in ("base", "repeat") and
                 any(t["selected"] != t["prior_best"] or t["selected"] >= native for t in trace))):
         raise ValueError(f"Trace and telemetry disagree at {path}")

@@ -2,7 +2,7 @@
 
 Implements the DiscoRL (Nature 2025) population-based batched meta-gradient paradigm:
 - Maintains P=4 live inner-learner agents at staggered training ages (resetting periodically)
-- Splits real Town12/Town15 episodes by disjoint (town, route) into Meta-Support & Meta-Query
+- Splits by (town, route) with optional validation folds pinned across buffer refreshes
 - Each outer step runs K_inner support updates per agent and evaluates on B_q unseen query
   episodes (P * B_q = 16 unseen query episodes per outer step!), producing a low-variance
   meta-gradient for both Disco103 and MetaAdapter in seconds on GPU.
@@ -20,6 +20,7 @@ import time
 import numpy as np
 import torch
 
+from .buffer import cache_contract, partition_buffer, validation_folds
 from .checkpoint import write_json
 from .config import settings
 from .core import utils
@@ -117,9 +118,82 @@ def sample_matched_pair(pool, by_family, rng, k_sup=2, k_qry=4, q_pool=None, q_b
     return sups, qrys
 
 
+def trust_penalty(parameters, original, weight):
+    if len(parameters) != len(original) or not parameters:
+        raise ValueError("Parameter anchor does not match the original rule")
+    return weight * sum((p - p0).square().sum() for p, p0 in zip(parameters, original))
+
+
+def validate_rule(learner, base_params, folds, to_device, cf_weight):
+    """Run fresh two-update inner learners, without touching live agents or optimizer state."""
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+    old_step, old_meta, old_mode = learner.step, learner.meta, learner.cfg.mode
+    losses, utilities = [], []
+    try:
+        learner.step, learner.meta, learner.cfg.mode = 0, False, "frozen"
+        for support, query_groups in folds:
+            agent = InnerAgent(base_params, learner)
+            params, state, adam = agent.params, agent.rule_state, agent.adam
+            for episode in support:
+                params, state, adam, _ = learner.inner_update(
+                    params, state, adam, to_device(episode), offline=True)
+                state = utils.detach(state)
+            with torch.no_grad(), sdpa_kernel(SDPBackend.MATH):
+                for episodes in query_groups:
+                    # Repeated routes after refresh still count only once.
+                    q_loss, utility = [], []
+                    for episode in episodes:
+                        query = to_device(episode)
+                        plans, outputs = learner.policy.run(params, query.cache)
+                        obj, _ = query_objective(learner.policy, query, plans, outputs,
+                                                 outer_cf_weight=cf_weight, offline=True)
+                        probs = outputs["logits"][:-1].softmax(-1)
+                        q_loss.append(obj.item())
+                        utility.append((probs * query.cf_scores).sum(-1).mean().item())
+                    losses.append(float(np.mean(q_loss)))
+                    utilities.append(float(np.mean(utility)))
+    finally:
+        learner.step, learner.meta, learner.cfg.mode = old_step, old_meta, old_mode
+    loss, util = float(np.mean(losses)), float(np.mean(utilities))
+    if not (np.isfinite(loss) and np.isfinite(util)):
+        raise FloatingPointError("Non-finite validation statistics")
+    return dict(val_routes=len(losses), val_cf_util=util, val_query_loss=loss, score=util - .15 * loss)
+
+
+def save_rule(path, learner, args, step, summary):
+    # Only deployment data here. No cached observations, labels or training optimizer state.
+    payload = dict(
+        format="hr-discorl-rule-v5" if args.val_frac else "hr-discorl-rule-v4",
+        outer_steps=step, population=args.population, k_inner=args.k_inner, k_query=args.k_query,
+        meta_model=learner.rule.meta_net.state_dict(),
+        meta_adapter=learner.rule.adapter.state_dict(), summary=summary,
+    )
+    tmp = path.with_suffix(".pt.tmp")
+    torch.save(payload, tmp)
+    os.replace(tmp, path)
+
+
+def save_best(out_path, learner, args, step, summary):
+    import shutil
+    best = out_path.with_suffix("") / "best_rule.pt"
+    save_rule(best, learner, args, step, summary)
+    tmp = out_path.with_suffix(".pt.tmp")
+    shutil.copyfile(best, tmp)
+    os.replace(tmp, out_path)
+
+
 def main():
     p = argparse.ArgumentParser(description="Batched GPU offline meta-training of Disco103 + MetaAdapter.")
-    p.add_argument("--buffer", required=True, help="Directory of collected .pt episodes")
+    p.add_argument("--buffer", action="append", required=True,
+                   help="Directory of collected .pt episodes. Repeat to merge refresh rounds")
+    p.add_argument("--planner", default="world4scorer")
+    p.add_argument("--discorl-cfg", default="v4")
+    p.add_argument("--override", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("--val-frac", type=float, default=0., help="Held-out fraction by distinct routes")
+    p.add_argument("--split-from", help="Previous split.json to pin earlier routes across rounds")
+    p.add_argument("--meta-trust-l2", type=float, default=0.)
+    p.add_argument("--val-every", type=int, default=5)
+    p.add_argument("--patience", type=int, default=5, help="Stop after N stale checks, 0 disables")
     p.add_argument("--out", required=True, help="Output path for learned_rule.pt")
     p.add_argument("--outer-steps", type=int, default=200)
     p.add_argument("--population", type=int, default=4, help="Parallel live agents per outer step")
@@ -132,23 +206,51 @@ def main():
     p.add_argument("--adapter-lr", type=float, default=2e-3)
     args = p.parse_args()
 
+    if min(args.outer_steps, args.population, args.k_inner, args.k_query, args.max_age, args.val_every) < 1:
+        p.error("Step, batch size, age and interval must be positive")
+    if not 0 <= args.val_frac < .75 or args.patience < 0:
+        p.error("Expected 0 <= val-frac < .75 and non-negative patience")
+    if not np.isfinite(args.meta_trust_l2) or args.meta_trust_l2 < 0:
+        p.error("L2 weight must be finite and non-negative")
+    if args.split_from and not args.val_frac:
+        p.error("Inheriting a held-out split requires --val-frac")
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    buf_dir = Path(args.buffer).expanduser().resolve()
-    files = sorted(buf_dir.glob("ep_*.pt"))
-    if len(files) < 10:
-        raise RuntimeError(f"Expected >=10 buffer episodes in {buf_dir}, found {len(files)}")
-
-    sup_files, qry_files = split_buffer(files, seed=args.seed)
-    print(f"Loaded buffer: total={len(files)} support={len(sup_files)} query={len(qry_files)} (route-disjoint)", flush=True)
+    folders = [Path(d).expanduser().resolve(strict=True) for d in args.buffer]
+    if len(set(folders)) != len(folders):
+        p.error("Each buffer may only be used once")
+    files = [path for d in folders for path in sorted(d.glob("ep_*.pt"))]
+    if len(files) < 10 or any(not any(d.glob("ep_*.pt")) for d in folders):
+        raise RuntimeError(f"Expected non-empty buffers with >=10 episodes in total, found {len(files)}")
+    work = out_path.with_suffix("")
+    if args.val_frac and (work.exists() or out_path.exists() or out_path.suffix != ".pt"):
+        p.error("Use an unused .pt output name for a new held-out run")
 
     _, cfg = settings([
-        "train", "discorl=v4", "mode=meta", f"seed={args.seed}",
+        "train", f"planner={args.planner}", f"discorl={args.discorl_cfg}",
+        "mode=meta", f"seed={args.seed}",
         f"outer_cf_weight={args.outer_cf_weight}",
         f"meta_lr={args.meta_lr}",
         f"adapter_meta_lr={args.adapter_lr}",
-        f"steps={max(18, args.max_age)}",
+        f"steps={max(20 if args.planner == 'dinodrift' else 18, args.max_age)}",
+        *args.override,
     ])
+    if cfg.mode != "meta" or cfg.rule_from is not None:
+        p.error("Offline training always starts from the original Disco103 rule")
+    val_files = []
+    if args.val_frac:
+        parts, manifest = partition_buffer(files, cache_contract(cfg), args.seed, args.val_frac,
+                                           args.split_from, strict=cfg.planner == "dinodrift")
+        sup_files, qry_files, val_files = parts["support"], parts["query"], parts["val"]
+        work.mkdir()
+        write_json(work / "split.json", manifest)
+        write_json(work / "run.json", vars(args))
+    else:
+        if cfg.planner == "dinodrift":
+            p.error("DinoDrift requires a route-disjoint --val-frac, recommend 0.20")
+        sup_files, qry_files = split_buffer(files, seed=args.seed)
+    print(f"Loaded buffer: total={len(files)} support={len(sup_files)} query={len(qry_files)} "
+          f"val={len(val_files)} (route-disjoint)", flush=True)
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -156,12 +258,20 @@ def main():
     planner = build_planner(cfg.agent[cfg.planner], cfg.device)
     policy = Policy(planner, cfg).to(cfg.device).eval()
     learner = Learner(policy, cfg)
+    if args.val_frac:
+        learner.outer.param_groups[1]["weight_decay"] = .005
+    rule_params = tuple(learner.rule.meta_net.parameters())
+    original = tuple(p.detach().clone() for p in rule_params)
     base_params = {k: v.detach().clone() for k, v in policy.parameters_for_update().items()}
 
     # Pre-load episodes onto CPU (fast transfer to GPU per step, low VRAM overhead)
     print("Pre-loading episodes into RAM...", flush=True)
     sup_eps = [load_episode(f, "cpu") for f in sup_files]
     qry_eps = [load_episode(f, "cpu") for f in qry_files]
+    val_eps = [load_episode(f, "cpu") for f in val_files]
+    for ep in sup_eps + qry_eps + val_eps:
+        ep.validate()
+    folds = list(validation_folds(val_eps, args.seed + 131)) if val_eps else []
     sup_by_fam = defaultdict(list)
     qry_by_fam = defaultdict(list)
     for ep in sup_eps:
@@ -193,9 +303,21 @@ def main():
         ag.age = (idx * args.max_age) // args.population
 
     meta_params = tuple(learner.rule.meta_net.parameters()) + tuple(learner.rule.adapter.parameters())
-    history = []
-    best_val = float("inf")
+    history, val_history = [], []
+    best_val, best_step, stale = -float("inf"), None, 0
     t_start = time.monotonic()
+
+    def score(step):
+        values = validate_rule(learner, base_params, folds, to_device, args.outer_cf_weight)
+        row = dict(step=step, **values)
+        val_history.append(row)
+        write_json(work / "val_history.json", val_history)
+        print("validation " + json.dumps(row), flush=True)
+        return row
+
+    if folds:
+        # Report unmodified Disco103 separately from the best learned checkpoint.
+        score(0)
 
     from torch.nn.attention import SDPBackend, sdpa_kernel
 
@@ -255,6 +377,9 @@ def main():
             ag.adam = utils.detach(adam)
             ag.age += 1
 
+        trust = trust_penalty(rule_params, original, args.meta_trust_l2)
+        if args.meta_trust_l2:
+            trust.backward()
         norm = torch.nn.utils.clip_grad_norm_(meta_params, 1.0, error_if_nonfinite=True).item()
         before = [p.detach().clone() for p in meta_params]
         learner.outer.step()
@@ -265,6 +390,8 @@ def main():
             loss=step_loss,
             cf_util=step_cf_util,
             meta_grad=norm,
+            meta_trust_penalty=trust.item(),
+            rule_drift_l2=torch.stack([(x.detach() - y).norm() for x, y in zip(rule_params, original)]).norm().item(),
             meta_update=m_upd,
             w_rl=float(np.mean(step_metrics["gain"])),
             cf_scale=float(np.mean(step_metrics["cf_scale"])),
@@ -285,25 +412,23 @@ def main():
                 flush=True,
             )
 
-        # Save rule checkpoint periodically and at end
-        if step % 25 == 0 or step == args.outer_steps:
-            payload = dict(
-                format="hr-discorl-rule-v4",
-                outer_steps=step,
-                population=args.population,
-                k_inner=args.k_inner,
-                k_query=args.k_query,
-                meta_model=learner.rule.meta_net.state_dict(),
-                meta_adapter=learner.rule.adapter.state_dict(),
-                summary=row,
-            )
-            tmp = out_path.with_suffix(".pt.tmp")
-            torch.save(payload, tmp)
-            os.replace(tmp, out_path)
-            if step_loss < best_val:
-                best_val = step_loss
-
-    write_json(out_path.with_suffix(".history.json"), dict(args=vars(args), history=history))
+        if folds:
+            if step % args.val_every == 0 or step == args.outer_steps:
+                val = score(step)
+                if val["score"] > best_val:
+                    best_val, best_step, stale = val["score"], step, 0
+                    save_best(out_path, learner, args, step, {**row, **val})
+                else:
+                    stale += 1
+                write_json(out_path.with_suffix(".history.json"), dict(
+                    args=vars(args), history=history, best_step=best_step, best_score=best_val,
+                    initial_score=val_history[0]["score"], val_history=val_history))
+                if args.patience and stale >= args.patience:
+                    print(f"Early stop at {step}, best trained step {best_step}", flush=True)
+                    break
+        elif step % 25 == 0 or step == args.outer_steps:
+            save_rule(out_path, learner, args, step, row)
+            write_json(out_path.with_suffix(".history.json"), dict(args=vars(args), history=history))
     print(f"SAVED META-TRAINED RULE TO {out_path} in {time.monotonic()-t_start:.1f}s", flush=True)
 
 

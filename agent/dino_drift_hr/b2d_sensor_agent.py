@@ -444,9 +444,12 @@ def _route_target_20m(route: np.ndarray, cursor: int, ex: float, ey: float, head
 
 
 @lru_cache(maxsize=1)
-def load_policy(manifest_path: str) -> Tuple[DinoDriftHRModel, Dict]:
+def load_policy(manifest_path: str) -> Tuple[torch.nn.Module, Dict]:
     """Load frozen DinoDrift-HR model (Stage-1 standalone or Stage-2 with HR-v2 core) once per worker."""
     spec = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    if spec.get("discorl_ckpt"):
+        from discorl.sensor_driver import load_actor
+        return load_actor(str(Path(manifest_path).resolve())), spec
     device = torch.device(spec.get("device", "cuda:0") if torch.cuda.is_available() else "cpu")
     use_hr_teacher = bool(spec.get("use_hr_teacher", True))
     condition_on_belief = bool(spec.get("condition_on_belief", use_hr_teacher))
@@ -499,6 +502,8 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         self.cliv_max_alpha = 0.0
         self.cliv_max_impasse_sec = 0.0
         self._last_cliv_active = False
+        if getattr(self, "disco", None) is not None:
+            self.disco.reset()
         super().set_global_plan(global_plan_gps, global_plan_world_coord)
 
     def setup(self, path_to_conf_file: str):
@@ -510,6 +515,10 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             manifest = path_to_conf_file
             self.metrics_path = None
         self.model, self.spec = load_policy(manifest)
+        self.disco = None
+        if self.spec.get("discorl_ckpt"):
+            from discorl.sensor_driver import SensorDriver
+            self.disco = SensorDriver(self.model)
         self.device = next(self.model.parameters()).device
         self.use_amp = bool(self.spec.get("amp", True)) and self.device.type == "cuda"
         native_bf16 = self.use_amp and torch.cuda.get_device_capability(self.device)[0] >= 8
@@ -649,7 +658,7 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         raw = torch.from_numpy(np.stack(arrs)).to(self.device).permute(0, 3, 1, 2).unsqueeze(0)
         return preprocess_four_view_rgb(raw, image_size=(MODEL_W, MODEL_H), clamp_val=5.0)
 
-    def _route_align_bonus(self, props: np.ndarray, pose: np.ndarray, horizon: float = 30.0) -> np.ndarray:
+    def _route_align_points(self, pose: np.ndarray, horizon: float = 30.0) -> list:
         plan = getattr(self, "_dense_plan_world", None) or self._global_plan_world_coord
         i0 = getattr(self, "_ra_cursor", 0)
         best, bestd = i0, float("inf")
@@ -670,6 +679,10 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             pts.append((dx * c - dy * s, dx * s + dy * c))
             if dist > horizon:
                 break
+        return pts
+
+    def _route_align_bonus(self, props: np.ndarray, pose: np.ndarray, horizon: float = 30.0) -> np.ndarray:
+        pts = self._route_align_points(pose, horizon)
         if len(pts) < 2:
             return np.zeros(len(props), dtype=np.float32)
         R = np.asarray(pts, dtype=np.float32)
@@ -689,6 +702,17 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         t0 = time.perf_counter()
         img_t = self._images_tensor(input_data)
         ego_t = self._build_ego_13d(pose)
+        if self.disco is not None:
+            traj = self.disco.plan(img_t, ego_t, self._route_align_points(pose),
+                                   [input_data[name][0] for name in B2D_CAMERA_ORDER],
+                                   timestamp, self.action_buf_10hz)
+            self.action_buf_10hz.clear()
+            self.replan_count += 1
+            self._last_cliv_active = self.disco.trace[-1]["cliv_max_delta"] > 1e-7
+            self.cliv_active_replans += int(self._last_cliv_active)
+            self._set_plan(traj, pose, timestamp)
+            self.step_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+            return
 
         real_actions = None
         if self.belief_state is not None and len(self.action_buf_10hz) > 0:
@@ -816,7 +840,10 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             if ssd > 1e-6:
                 score = score + self.route_align * ssd * self._route_align_bonus(props, pose)
         traj = props[int(np.argmax(score))]  # [8, 3]
+        self._set_plan(traj, pose, timestamp)
+        self.step_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
 
+    def _set_plan(self, traj: np.ndarray, pose: np.ndarray, timestamp: float) -> None:
         c, s = math.cos(pose[2]), math.sin(pose[2])
         R = np.array([[c, -s], [s, c]])
         knots = np.zeros((9, 3), dtype=np.float64)
@@ -825,7 +852,6 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             knots[i + 1, :2] = pose[:2] + R @ traj[i, :2]
             knots[i + 1, 2] = pose[2] + traj[i, 2]
         self.plan, self.plan_t0 = knots, timestamp
-        self.step_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
 
     def _plan_at(self, tau: float) -> np.ndarray:
         tau = max(0.0, min(tau, 3.99))
@@ -898,6 +924,8 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         speed_now = float(math.hypot(v.x, v.y))
         elapsed = DT if self._impasse_timestamp is None else float(timestamp) - self._impasse_timestamp
         distance = 0.0 if self._impasse_position is None else float(np.linalg.norm(pose[:2] - self._impasse_position))
+        if self.disco is not None:
+            self.disco.distance += distance
         self._impasse_timestamp = float(timestamp)
         self._impasse_position = pose[:2].copy()
         self.impasse_sec = update_impasse_integral(
@@ -945,8 +973,15 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             "cliv_max_alpha": round(float(self.cliv_max_alpha), 5),
             "cliv_max_impasse_sec": round(float(self.cliv_max_impasse_sec), 3),
         }
+        if self.disco is not None:
+            gate_stats.update(impasse_version="discorl_full_speed", modes=self.model.modes,
+                              discorl_sha256=self.spec.get("discorl_sha256"))
         if self.metrics_path is not None:
             self.metrics_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.disco is not None:
+                gate_stats["replan_ms"] = self.step_latencies_ms
+                (self.metrics_path.parent / "discorl_trace.json").write_text(
+                    json.dumps(self.disco.trace, allow_nan=False), encoding="utf-8")
             if self.metrics:
                 self.metrics_path.write_text(json.dumps(self.metrics, allow_nan=False), encoding="utf-8")
             (self.metrics_path.parent / "cliv_gate_stats.json").write_text(
@@ -956,6 +991,8 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
                 json.dumps({"columns": ["sim_sec", "speed_mps", "impasse_sec", "cliv_active"], "replans": self.cliv_gate_trace}), encoding="utf-8"
             )
         print(f"[DinoDriftHR] cliv_gate_stats={json.dumps(gate_stats)}", flush=True)
+        if self.disco is not None:
+            self.disco.reset()
         self.plan = None
         self.belief_state = None
         self.action_buf_10hz.clear()
