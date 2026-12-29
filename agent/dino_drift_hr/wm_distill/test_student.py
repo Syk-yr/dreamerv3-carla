@@ -41,6 +41,7 @@ def test_camera_only(m):
 
 def test_distill_empty_scene():
     b = {
+        "base": torch.randn(2, 40, 6),
         "logits": torch.randn(2, 40, 6),
         "phys": torch.rand(2, 40, 5),
         "risk": torch.zeros(2, 40, 4),

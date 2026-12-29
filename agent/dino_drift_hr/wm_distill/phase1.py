@@ -60,6 +60,7 @@ class Cache:
                 "ego",
             )
         }
+        self.data["base"] = torch.tensor(load(root, "x")[..., :6], device=device)
         self.data["risk"] = torch.tensor(load(root, "x")[..., 6:10], device=device)
         self.data["anchor"] = torch.tensor(load(w / "s1", "phys_probs"), device=device)
         if not np.array_equal(
@@ -86,9 +87,9 @@ def occupancy(batch):
 
 
 def distill(out, b, n):
-    z = b["logits"][:, :n]
+    z = b["base"][:, :n]
     risk = b["risk"][:, :n]
-    target = 0.6 * b["phys"][:, :n] + 0.4 * z[..., :5].sigmoid()
+    target = 0.6 * b["phys"][:, :n] + 0.4 * b["logits"][:, :n, :5].sigmoid()
     physical = F.binary_cross_entropy_with_logits(out["phys"], 0.97 * target + 0.015)
     danger = F.binary_cross_entropy_with_logits(out["risk"], risk, weight=1 + 2 * risk)
     stop = F.binary_cross_entropy_with_logits(out["stop"], b["stop"])
@@ -147,7 +148,7 @@ def validate(model, cache, bs, evolve=True):
     for ids in cache.val.split(bs):
         b = cache.batch(ids)
         out = model(b["history"], b["ego"], b["paths"][:, :20], aux=True, evolve=evolve)
-        z = b["logits"][:, :20]
+        z = b["base"][:, :20]
         r = b["risk"][:, :20]
         teacher = utility(z[..., :5].sigmoid(), z[..., 5], r)
         scores = utility(

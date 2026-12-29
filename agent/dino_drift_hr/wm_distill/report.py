@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import mean
 
 
-def report(split, shards, partial=False):
+def report(split, shards, partial=False, include_skipped=False):
     expected = json.loads(split.read_text())["routes"]
     ids = {int(x) for x in expected}
     if len(ids) != len(expected):
@@ -45,7 +45,10 @@ def report(split, shards, partial=False):
             if (
                 r["route_id"] != f"RouteScenario_{rid}_rep0"
                 or data["entry_status"] != "Finished"
-                or r.get("scenario_status") != "initialized"
+                or (
+                    r.get("scenario_status") != "initialized"
+                    and not (include_skipped and r.get("scenario_status") == "skipped")
+                )
                 or not metric.is_file()
                 or not metric.stat().st_size
                 or not all(math.isfinite(x) for x in r["scores"].values())
@@ -64,6 +67,9 @@ def report(split, shards, partial=False):
     )
     return {
         "n": len(rows),
+        "skipped": sorted(
+            k for k, r in records.items() if r["scenario_status"] == "skipped"
+        ),
         "success": successes,
         "sr": successes / len(rows),
         "ds": mean(r["scores"]["score_composed"] for r in rows),
@@ -81,5 +87,15 @@ if __name__ == "__main__":
     ap.add_argument("split", type=Path)
     ap.add_argument("shards", type=Path, nargs="+")
     ap.add_argument("--partial", action="store_true")
+    ap.add_argument(
+        "--include-skipped",
+        action="store_true",
+        help="Match eval_bench2drive aggregation, explicitly report skipped IDs",
+    )
     args = ap.parse_args()
-    print(json.dumps(report(args.split, args.shards, args.partial), indent=2))
+    print(
+        json.dumps(
+            report(args.split, args.shards, args.partial, args.include_skipped),
+            indent=2,
+        )
+    )
