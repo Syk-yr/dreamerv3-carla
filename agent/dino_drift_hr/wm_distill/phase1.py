@@ -193,7 +193,7 @@ def train(args):
     )
     scaler = torch.amp.GradScaler(
         device.type,
-        enabled=device.type == "cuda" and not torch.cuda.is_bf16_supported(),
+        enabled=device.type == "cuda" and torch.cuda.get_device_capability()[0] < 8,
     )
     dtype = torch.float16 if scaler.is_enabled() else torch.bfloat16
     best = float("inf")
