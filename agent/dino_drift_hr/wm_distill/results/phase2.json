@@ -1,0 +1,26 @@
+{
+  "n": 44,
+  "skipped": [
+    23930
+  ],
+  "success": 22,
+  "sr": 0.5,
+  "ds": 72.95847075,
+  "rc": 93.56477272727273,
+  "ip": 0.766905,
+  "status": {
+    "Completed": 38,
+    "Failed - TickRuntime": 4,
+    "Failed - Agent got blocked": 2
+  },
+  "violations": {
+    "min_speed_infractions": 786,
+    "collisions_vehicle": 18,
+    "stop_infraction": 1,
+    "collisions_layout": 10,
+    "outside_route_lanes": 7,
+    "red_light": 2,
+    "vehicle_blocked": 2,
+    "yield_emergency_vehicle_infractions": 1
+  }
+}

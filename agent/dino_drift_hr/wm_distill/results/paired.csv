@@ -1,0 +1,45 @@
+id,scenario,scenario_status,status,ds,rc,stage1,fp16,cliv,delta,events
+2397,VanillaNonSignalizedTurn_1,initialized,Completed,38.142355,100,100.0,24.792531,24.792531,-61.857645,collisions_layout=2 outside_route_lanes=1
+3712,VehicleTurningRoute_1,initialized,Completed,48.0,100,100.0,60.0,100.0,-52.0,collisions_vehicle=1 stop_infraction=1
+26956,SignalizedJunctionRightTurn_1,initialized,Completed,54.761778,100,95.848273,91.560772,50.058803,-41.086495000000006,collisions_vehicle=1 outside_route_lanes=1
+23658,HighwayExit_1,initialized,Completed,60.0,100,100.0,100.0,100.0,-40.0,collisions_vehicle=1
+17569,SequentialLaneChange_1,initialized,Completed,60.0,100,100.0,36.0,60.0,-40.0,collisions_vehicle=1
+3676,NonSignalizedJunctionRightTurn_1,initialized,Completed,51.79055,100,88.848012,51.106156,89.097805,-37.057461999999994,collisions_vehicle=1 outside_route_lanes=1
+4183,SignalizedJunctionLeftTurn_1,initialized,Failed - TickRuntime,23.256,38.76,60.0,60.0,60.0,-36.744,collisions_vehicle=1
+2201,EnterActorFlow_1,initialized,Completed,33.748886,100,60.0,60.0,40.8976,-26.251114,collisions_vehicle=2 outside_route_lanes=1
+28229,NonSignalizedJunctionLeftTurnEnterFlow_1,initialized,Completed,36.0,100,60.0,60.0,60.0,-24.0,collisions_vehicle=2
+2989,BlockedIntersection_1,initialized,Failed - Agent got blocked,28.035365,44.19,49.2424,48.759599,43.977693,-21.207035000000005,collisions_layout=1 outside_route_lanes=1 vehicle_blocked=1
+3144,VanillaSignalizedTurnEncounterRedLight_1,initialized,Completed,70.0,100,86.505562,86.505562,88.193374,-16.505561999999998,red_light=1
+24795,ConstructionObstacle_1,initialized,Completed,25.35,100,39.0,39.0,27.4625,-13.649999999999999,collisions_layout=2 collisions_vehicle=1
+3737,VehicleTurningRoutePedestrian_1,initialized,Completed,29.575,100,42.25,42.25,2.66175,-12.675,collisions_layout=2 red_light=1
+2881,NonSignalizedJunctionLeftTurn_1,initialized,Failed - TickRuntime,22.182,36.97,34.828971,19.801672,34.372426,-12.646971000000004,collisions_vehicle=1
+3255,ParkingCrossingPedestrian_1,initialized,Failed - Agent got blocked,94.88,94.88,100.0,100.0,100.0,-5.1200000000000045,vehicle_blocked=1
+3184,VanillaNonSignalizedTurnEncounterStopsign_1,initialized,Completed,97.83057,100,100.0,100.0,60.0,-2.1694300000000055,outside_route_lanes=1
+3564,InvadingTurn_1,initialized,Completed,100.0,100,100.0,100.0,60.0,0.0,
+23708,InterurbanAdvancedActorFlow_1,initialized,Completed,36.0,100,36.0,36.0,36.0,0.0,collisions_vehicle=2
+17752,DynamicObjectCrossing_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+24784,ControlLoss_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+23930,InterurbanActorFlow_1,skipped,Completed,100.0,100,100.0,100.0,100.0,0.0,
+3090,CrossingBicycleFlow_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+28099,SignalizedJunctionLeftTurnEnterFlow_1,initialized,Completed,100.0,100,100.0,60.0,60.0,0.0,
+1790,HazardAtSideLane_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+25854,HazardAtSideLaneTwoWays_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+2286,HighwayCutIn_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+25928,VehicleOpensDoorTwoWays_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+25318,ParkedObstacle_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+26458,T_Junction_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+25358,StaticCutIn_1,initialized,Completed,100.0,100,100.0,100.0,60.0,0.0,
+2273,MergerIntoSlowTraffic_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+18311,ParkingCutIn_1,initialized,Completed,100.0,100,100.0,100.0,100.0,0.0,
+3378,YieldToEmergencyVehicle_1,initialized,Completed,70.0,100,70.0,70.0,70.0,0.0,yield_emergency_vehicle_infractions=1
+14194,PedestrianCrossing_1,initialized,Completed,100.0,100,100.0,80.0,9.413715,0.0,
+24330,HardBreakRoute_1,initialized,Completed,100.0,100,100.0,100.0,60.0,0.0,
+25857,AccidentTwoWays_1,initialized,Failed - TickRuntime,22.116,36.86,22.116,22.116,22.116,0.0,collisions_vehicle=1
+14862,VanillaSignalizedTurnEncounterGreenLight_1,initialized,Completed,100.0,100,93.298349,100.0,100.0,6.701650999999998,
+2129,OppositeVehicleTakingPriority_1,initialized,Failed - TickRuntime,21.041709,65.19,10.101127,34.20985,6.844647,10.940582000000001,collisions_vehicle=2 outside_route_lanes=1
+20920,ConstructionObstacleTwoWays_1,initialized,Completed,27.4625,100,8.118464,10.710375,27.4625,19.344036,collisions_layout=3
+3307,Accident_1,initialized,Completed,100.0,100,60.0,60.0,100.0,40.0,
+2668,ParkedObstacleTwoWays_1,initialized,Completed,100.0,100,60.0,100.0,100.0,40.0,
+26393,ParkingExit_1,initialized,Completed,100.0,100,60.0,58.13271,60.0,40.0,
+23771,MergerIntoSlowTrafficV2_1,initialized,Completed,100.0,100,60.0,60.0,36.0,40.0,
+2847,OppositeVehicleRunningRedLight_1,initialized,Completed,60.0,100,17.199268,22.86,25.2,42.800731999999996,collisions_vehicle=1
