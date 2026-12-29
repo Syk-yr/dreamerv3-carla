@@ -38,7 +38,7 @@ def save_batch(root, arrays, i, n, **values):
 @torch.no_grad()
 def build(w, teacher, device, bs):
     cache, root = w / "s1", w / "oracle"
-    root.mkdir(exist_ok=True)
+    root.mkdir(exist_ok=False)
     meta = json.loads((cache / "meta.json").read_text())
     if meta["nan_batches"] or meta["ckpt_sha256"] != sha(w / "stage1.ckpt"):
         raise ValueError("invalid Stage-1 cache or checkpoint")
@@ -63,6 +63,16 @@ def build(w, teacher, device, bs):
         and np.array_equal(idx[~val], ds.idx)
     ):
         raise ValueError("Stage-1 and HR-v3 splits disagree")
+    lookup = {}
+    previous = np.load(cache / "prev_cache_idx.npy")
+    if len(previous) != len(idx):
+        raise ValueError("temporal cache length mismatch")
+    for pos, row_id in enumerate(idx):
+        r = data["rows"][row_id]
+        clip, t = r["clip"], int(r["t"])
+        if previous[pos] != lookup.get((clip, t - 5), -1):
+            raise ValueError(f"invalid predecessor for {clip} at {t}")
+        lookup[clip, t] = pos
     props = np.load(cache / "candidates.npy", mmap_mode="r")
     arrays = {}
     n = len(idx)
