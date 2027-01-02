@@ -132,7 +132,14 @@ class FourViewEncoder(nn.Module):
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
 
-    def forward(self, image: torch.Tensor, *, return_front: bool = False):
+    def forward(
+        self,
+        image: torch.Tensor,
+        *,
+        return_front: bool = False,
+        patch_pool_size: Optional[Tuple[int, int]] = None,
+        geo_bev_projector: Optional[nn.Module] = None,
+    ):
         if image.ndim != 5 or image.shape[1:3] != (4, 3):
             raise ValueError("FourViewEncoder expects [B, 4, 3, H, W] in F0,B0,L0,R0 order")
         batch = image.shape[0]
@@ -148,6 +155,9 @@ class FourViewEncoder(nn.Module):
             pixels = grid_mask(pixels)
         vit = self.backbone
         backbone_trainable = self.scene_embeds.requires_grad or any(p.requires_grad for p in vit.parameters())
+        front = None
+        pooled_patches = None
+        geo_bev_vis = None
         with torch.set_grad_enabled(torch.is_grad_enabled() and backbone_trainable):
             tokens = vit._pos_embed(vit.patch_embed(pixels))
             registers = self.scene_embeds.expand(batch, -1, -1, -1).flatten(0, 1).to(tokens.dtype)
@@ -160,12 +170,34 @@ class FourViewEncoder(nn.Module):
             else:
                 tokens = vit.blocks(tokens)
             registers = vit.norm(tokens[:, : registers.shape[1]])
-            if return_front:
+            if return_front or patch_pool_size is not None or geo_bev_projector is not None:
                 h, w = vit.patch_embed.grid_size
-                # F0 is the first of each four consecutive views. Exclude all prefix tokens.
-                front = vit.norm(tokens[0::4, -h * w:]).reshape(batch, h, w, -1)
+                patch_norm = vit.norm(tokens[:, -h * w:]).reshape(batch * 4, h, w, -1)
+                if return_front:
+                    # F0 is the first of each four consecutive views. Exclude all prefix tokens.
+                    front = patch_norm[0::4]
+                if patch_pool_size is not None:
+                    ph, pw = int(patch_pool_size[0]), int(patch_pool_size[1])
+                    pooled = F.adaptive_avg_pool2d(patch_norm.permute(0, 3, 1, 2), (ph, pw))
+                    pooled_patches = pooled.flatten(2).transpose(1, 2).reshape(batch, 4 * ph * pw, -1)
+                if geo_bev_projector is not None:
+                    geo_bev_vis = geo_bev_projector(patch_norm)
         scene = self.neck(registers).reshape(batch, -1, self.neck.out_features)
-        return (scene, front) if return_front else scene
+        if geo_bev_projector is not None:
+            if return_front and patch_pool_size is not None:
+                return scene, front, pooled_patches, geo_bev_vis
+            if return_front:
+                return scene, front, geo_bev_vis
+            if patch_pool_size is not None:
+                return scene, pooled_patches, geo_bev_vis
+            return scene, geo_bev_vis
+        if return_front and patch_pool_size is not None:
+            return scene, front, pooled_patches
+        if return_front:
+            return scene, front
+        if patch_pool_size is not None:
+            return scene, pooled_patches
+        return scene
 
 
 def _read_raw_state_dict(ckpt_path: str) -> Dict[str, torch.Tensor]:

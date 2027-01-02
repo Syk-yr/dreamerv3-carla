@@ -37,6 +37,7 @@ from dino_drift_hr.config import B2D_CAMERA_ORDER, B2D_MODEL_SIZE, B2D_RAW_SIZE,
 from dino_drift_hr.encoder import preprocess_four_view_rgb
 from dino_drift_hr.model import DinoDriftHRModel
 from dino_drift_hr.inference import load_inference_weights
+from dino_drift_hr.physical_metrics import composite_physical_score
 
 
 def get_entry_point() -> str:
@@ -451,8 +452,16 @@ def load_policy(manifest_path: str) -> Tuple[torch.nn.Module, Dict]:
         from discorl.sensor_driver import load_actor
         return load_actor(str(Path(manifest_path).resolve())), spec
     device = torch.device(spec.get("device", "cuda:0") if torch.cuda.is_available() else "cpu")
-    use_hr_teacher = bool(spec.get("use_hr_teacher", True))
-    condition_on_belief = bool(spec.get("condition_on_belief", use_hr_teacher))
+    distilled_ckpt = spec.get("distilled_scorer_ckpt")
+    scorer = None
+    if distilled_ckpt:
+        from dino_drift_hr.distilled_scorer import load_distilled_scorer
+
+        scorer, _ = load_distilled_scorer(
+            distilled_ckpt, device=device, use_ema=bool(spec.get("use_ema", True))
+        )
+    use_hr_teacher = False if distilled_ckpt else bool(spec.get("use_hr_teacher", True))
+    condition_on_belief = False if distilled_ckpt else bool(spec.get("condition_on_belief", use_hr_teacher))
     default_anchor = Path(__file__).resolve().parent / "assets" / "anchor_traj_20_b2d.pt"
     anchor_path = spec.get("anchor_path") or (str(default_anchor) if default_anchor.is_file() else None)
     mcfg = DinoDriftHRConfig(
@@ -474,12 +483,14 @@ def load_policy(manifest_path: str) -> Tuple[torch.nn.Module, Dict]:
         mcfg,
         load_visual_warmstart=bool(mcfg.visual_warmstart_path and not spec.get("weights")),
         use_hr_teacher=use_hr_teacher,
+        use_phys_scorer=not getattr(scorer, "independent_scoring", False),
     )
     if spec.get("weights"):
         load_inference_weights(model, spec["weights"], use_ema=bool(spec.get("use_ema", True)))
     else:
         model.strip_training_heads()
     model = model.to(device).eval().requires_grad_(False)
+    model.distilled_scorer = scorer
     return model, spec
 
 
@@ -504,6 +515,9 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         self._last_cliv_active = False
         if getattr(self, "disco", None) is not None:
             self.disco.reset()
+        if hasattr(self, "_scorer_bev_hist") and self._scorer_bev_hist is not None:
+            self._scorer_bev_hist.clear()
+        self.scorer_top1_rewrites = 0
         super().set_global_plan(global_plan_gps, global_plan_world_coord)
 
     def setup(self, path_to_conf_file: str):
@@ -515,6 +529,14 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             manifest = path_to_conf_file
             self.metrics_path = None
         self.model, self.spec = load_policy(manifest)
+        self.distilled_scorer = getattr(self.model, "distilled_scorer", None)
+        self.distilled_scorer_neutral_ep = bool(self.spec.get("distilled_scorer_neutral_ep", False))
+        self._scorer_bev_hist = (
+            deque(maxlen=self.distilled_scorer.num_frames)
+            if self.distilled_scorer is not None
+            else None
+        )
+        self.scorer_top1_rewrites = 0
         self.disco = None
         if self.spec.get("discorl_ckpt"):
             from discorl.sensor_driver import SensorDriver
@@ -714,115 +736,169 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
             self.step_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
             return
 
-        real_actions = None
-        if self.belief_state is not None and len(self.action_buf_10hz) > 0:
-            buf = self.action_buf_10hz[-5:]
-            while len(buf) < 5:
-                buf = [buf[0]] + buf
-            real_actions = torch.tensor(buf, device=self.device, dtype=torch.float32).unsqueeze(0)  # [1, 5, 2]
-        self.action_buf_10hz.clear()
+        if self.distilled_scorer is not None:
+            from dino_drift_hr.distilled_scorer import relative_pose_2d
 
-        with torch.amp.autocast(self.device.type, dtype=self.amp_dtype, enabled=self.use_amp):
-            out = self.model.infer_step(
-                img_t,
-                ego_t,
-                real_actions_10hz=real_actions,
-                belief_state=self.belief_state,
-                is_first=torch.tensor([1.0 if self.belief_state is None else 0.0], device=self.device),
-            )
-        self.belief_state = out.get("belief_state")
-        props = out["candidates"][0].float().cpu().numpy()  # [M, 8, 3]
-        phys_probs_np = None
-        decoupled_route_scale: Optional[float] = None
-        if "utility" in out:
-            if self.cliv_scoring_mode == "advantage_dual_tr" and "phys_scores" in out:
-                phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
-                q_h = out["q_h"][0].float().cpu().numpy()
-                u_ep = out["u_epist"][0].float().cpu().numpy()
-                p_col_np = out["p_col"][0].float().cpu().numpy() if "p_col" in out else None
-                p_off_np = out["p_off"][0].float().cpu().numpy() if "p_off" in out else None
-                beta_ep = float(getattr(self.model.cliv_scorer, "beta_epist", 0.25))
-                vel_vec = self.hero_actor.get_velocity()
-                ego_speed = float(math.hypot(vel_vec.x, vel_vec.y))
-                score, alpha_used, decoupled_route_scale = compute_cliv_advantage_dual_tr_score(
-                    phys_probs_np,
-                    q_h,
-                    u_ep,
-                    ego_speed,
-                    p_col=p_col_np,
-                    p_off=p_off_np,
-                    beta_epist=beta_ep,
-                    col_weight=self.cliv_col_weight,
-                    off_weight=self.cliv_off_weight,
-                    alpha_max=self.cliv_alpha_max,
-                    v_thresh=self.cliv_speed_thresh,
-                    tau_v=self.cliv_speed_tau,
-                    v_cutoff=self.cliv_speed_cutoff,
-                    trust_ratio=self.cliv_safety_env_ratio,
-                    step_idx=self.tick,
-                    warmup_ticks=self.cliv_warmup_ticks,
-                    impasse_sec=self.impasse_sec,
-                    impasse_t_min=self.cliv_impasse_t_min,
-                    impasse_t_full=self.cliv_impasse_t_full,
+            scorer = self.distilled_scorer
+            geo_proj = getattr(scorer, "geo_projector", None)
+            with torch.amp.autocast(self.device.type, dtype=self.amp_dtype, enabled=self.use_amp):
+                if geo_proj is not None:
+                    if scorer.patch_pool_size is not None:
+                        scene, patches, geo_bev_vis = self.model.vision(
+                            img_t, patch_pool_size=scorer.patch_pool_size, geo_bev_projector=geo_proj
+                        )
+                    else:
+                        scene, geo_bev_vis = self.model.vision(img_t, geo_bev_projector=geo_proj)
+                        patches = None
+                    bev_cur = scorer.encode_frame(geo_bev_vis, ego_t, patches=patches)
+                else:
+                    scene, patches = self.model.vision(img_t, patch_pool_size=scorer.patch_pool_size)
+                    bev_cur = scorer.encode_frame(patches, ego_t, scene=scene)
+                poses_t, modes_t, _, _ = self.model.planner(
+                    scene, ego_t, belief_feat=None, compute_overlap=False
                 )
-                self.replan_count += 1
-                self._last_cliv_active = bool(alpha_used > 1e-6)
-                if self._last_cliv_active:
-                    self.cliv_active_replans += 1
-                if alpha_used > self.cliv_max_alpha:
-                    self.cliv_max_alpha = float(alpha_used)
-                is_log_score = True
-            elif self.cliv_scoring_mode == "advantage_dual_v2" and "phys_scores" in out:
-                phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
-                q_h = out["q_h"][0].float().cpu().numpy()
-                u_ep = out["u_epist"][0].float().cpu().numpy()
-                p_col_np = out["p_col"][0].float().cpu().numpy() if "p_col" in out else None
-                p_off_np = out["p_off"][0].float().cpu().numpy() if "p_off" in out else None
-                beta_ep = float(getattr(self.model.cliv_scorer, "beta_epist", 0.25))
-                vel_vec = self.hero_actor.get_velocity()
-                ego_speed = float(math.hypot(vel_vec.x, vel_vec.y))
-                score, _ = compute_cliv_advantage_dual_v2_score(
-                    phys_probs_np,
-                    q_h,
-                    u_ep,
-                    ego_speed,
-                    p_col=p_col_np,
-                    p_off=p_off_np,
-                    beta_epist=beta_ep,
-                    col_weight=self.cliv_col_weight,
-                    off_weight=self.cliv_off_weight,
-                    alpha_min=self.cliv_alpha_min,
-                    alpha_max=self.cliv_alpha_max,
-                    speed_thresh=self.cliv_speed_thresh,
-                    speed_tau=self.cliv_speed_tau,
-                    safety_env_ratio=self.cliv_safety_env_ratio,
-                    unc_gate_scale=self.cliv_unc_gate_scale,
+                if not self._scorer_bev_hist:
+                    for _ in range(scorer.num_frames):
+                        self._scorer_bev_hist.append((bev_cur, pose.copy()))
+                else:
+                    self._scorer_bev_hist.append((bev_cur, pose.copy()))
+                rel_np = np.stack(
+                    [relative_pose_2d(p_k, pose) for _, p_k in self._scorer_bev_hist], axis=0
                 )
-                is_log_score = True
-            elif self.cliv_scoring_mode == "advantage_dual" and "phys_scores" in out:
-                # Policy-invariant advantage-normalized dual CLIV log-utility:
-                # anchors short-range safety on Stage-1 PhysSafetyScorerHead, adds BEV ch1 route
-                # compliance penalty p_off, and injects HR-v2 30-step counterfactual Bellman advantage.
-                phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
-                q_h = out["q_h"][0].float().cpu().numpy()
-                u_ep = out["u_epist"][0].float().cpu().numpy()
-                beta_ep = float(getattr(self.model.cliv_scorer, "beta_epist", 0.25))
-                net_q = q_h - beta_ep * u_ep
-                adv_q = (net_q - float(net_q.mean())) / max(float(net_q.std()), 1.0)
-                score = np.log(np.clip(phys_probs_np, 1e-4, 1.0)) + self.cliv_adv_weight * np.tanh(adv_q / 2.0)
-                if "p_off" in out and self.cliv_off_weight > 0.0:
-                    p_off = out["p_off"][0].float().cpu().numpy()
-                    score = score + self.cliv_off_weight * np.log(np.clip(1.0 - p_off, 1e-4, 1.0))
-                is_log_score = True
-            else:
-                score = out["utility"][0].float().cpu().numpy()  # [M]
-                is_log_score = False
-        else:
-            # Stage-1 PhysSafetyScorerHead: use exact log-utility log(NC*DAC*(5*TTC+5*EP+2*C)/12)
-            # so multiplicative safety gates preserve a strong log-barrier under route alignment.
-            phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
+                bev_stack = torch.stack([b_k for b_k, _ in self._scorer_bev_hist], dim=1)
+                rel_t = torch.from_numpy(rel_np).unsqueeze(0).to(self.device)
+                if getattr(scorer, "independent_scoring", False):
+                    base_logits = None
+                    sc_out = scorer.score_from_bev_history(bev_stack, rel_t, poses_t, ego=ego_t)
+                    phys_probs_t = sc_out["phys_probs"]
+                else:
+                    base_logits = self.model.phys_scorer(modes_t, poses_t, scene)
+                    sc_out = scorer.score_from_bev_history(bev_stack, rel_t, poses_t, base_logits)
+                    phys_probs_t = torch.sigmoid(sc_out["phys_logits"].float())
+            if getattr(self, "distilled_scorer_neutral_ep", False):
+                phys_probs_t = phys_probs_t.clone()
+                phys_probs_t[..., 3] = 1.0
+            phys_scores_t = composite_physical_score(phys_probs_t)
+            self.replan_count += 1
+            if base_logits is not None:
+                s1_scores_t = composite_physical_score(torch.sigmoid(base_logits.float()))
+                if int(phys_scores_t[0].argmax().item()) != int(s1_scores_t[0].argmax().item()):
+                    self.scorer_top1_rewrites += 1
+            props = poses_t[0].float().cpu().numpy()
+            phys_probs_np = phys_scores_t[0].float().cpu().numpy()
             score = np.log(np.clip(phys_probs_np, 1e-4, 1.0))
             is_log_score = True
+            decoupled_route_scale = None
+        else:
+            real_actions = None
+            if self.belief_state is not None and len(self.action_buf_10hz) > 0:
+                buf = self.action_buf_10hz[-5:]
+                while len(buf) < 5:
+                    buf = [buf[0]] + buf
+                real_actions = torch.tensor(buf, device=self.device, dtype=torch.float32).unsqueeze(0)  # [1, 5, 2]
+            self.action_buf_10hz.clear()
+
+            with torch.amp.autocast(self.device.type, dtype=self.amp_dtype, enabled=self.use_amp):
+                out = self.model.infer_step(
+                    img_t,
+                    ego_t,
+                    real_actions_10hz=real_actions,
+                    belief_state=self.belief_state,
+                    is_first=torch.tensor([1.0 if self.belief_state is None else 0.0], device=self.device),
+                )
+            self.belief_state = out.get("belief_state")
+            props = out["candidates"][0].float().cpu().numpy()  # [M, 8, 3]
+            phys_probs_np = None
+            decoupled_route_scale: Optional[float] = None
+            if "utility" in out:
+                if self.cliv_scoring_mode == "advantage_dual_tr" and "phys_scores" in out:
+                    phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
+                    q_h = out["q_h"][0].float().cpu().numpy()
+                    u_ep = out["u_epist"][0].float().cpu().numpy()
+                    p_col_np = out["p_col"][0].float().cpu().numpy() if "p_col" in out else None
+                    p_off_np = out["p_off"][0].float().cpu().numpy() if "p_off" in out else None
+                    beta_ep = float(getattr(self.model.cliv_scorer, "beta_epist", 0.25))
+                    vel_vec = self.hero_actor.get_velocity()
+                    ego_speed = float(math.hypot(vel_vec.x, vel_vec.y))
+                    score, alpha_used, decoupled_route_scale = compute_cliv_advantage_dual_tr_score(
+                        phys_probs_np,
+                        q_h,
+                        u_ep,
+                        ego_speed,
+                        p_col=p_col_np,
+                        p_off=p_off_np,
+                        beta_epist=beta_ep,
+                        col_weight=self.cliv_col_weight,
+                        off_weight=self.cliv_off_weight,
+                        alpha_max=self.cliv_alpha_max,
+                        v_thresh=self.cliv_speed_thresh,
+                        tau_v=self.cliv_speed_tau,
+                        v_cutoff=self.cliv_speed_cutoff,
+                        trust_ratio=self.cliv_safety_env_ratio,
+                        step_idx=self.tick,
+                        warmup_ticks=self.cliv_warmup_ticks,
+                        impasse_sec=self.impasse_sec,
+                        impasse_t_min=self.cliv_impasse_t_min,
+                        impasse_t_full=self.cliv_impasse_t_full,
+                    )
+                    self.replan_count += 1
+                    self._last_cliv_active = bool(alpha_used > 1e-6)
+                    if self._last_cliv_active:
+                        self.cliv_active_replans += 1
+                    if alpha_used > self.cliv_max_alpha:
+                        self.cliv_max_alpha = float(alpha_used)
+                    is_log_score = True
+                elif self.cliv_scoring_mode == "advantage_dual_v2" and "phys_scores" in out:
+                    phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
+                    q_h = out["q_h"][0].float().cpu().numpy()
+                    u_ep = out["u_epist"][0].float().cpu().numpy()
+                    p_col_np = out["p_col"][0].float().cpu().numpy() if "p_col" in out else None
+                    p_off_np = out["p_off"][0].float().cpu().numpy() if "p_off" in out else None
+                    beta_ep = float(getattr(self.model.cliv_scorer, "beta_epist", 0.25))
+                    vel_vec = self.hero_actor.get_velocity()
+                    ego_speed = float(math.hypot(vel_vec.x, vel_vec.y))
+                    score, _ = compute_cliv_advantage_dual_v2_score(
+                        phys_probs_np,
+                        q_h,
+                        u_ep,
+                        ego_speed,
+                        p_col=p_col_np,
+                        p_off=p_off_np,
+                        beta_epist=beta_ep,
+                        col_weight=self.cliv_col_weight,
+                        off_weight=self.cliv_off_weight,
+                        alpha_min=self.cliv_alpha_min,
+                        alpha_max=self.cliv_alpha_max,
+                        speed_thresh=self.cliv_speed_thresh,
+                        speed_tau=self.cliv_speed_tau,
+                        safety_env_ratio=self.cliv_safety_env_ratio,
+                        unc_gate_scale=self.cliv_unc_gate_scale,
+                    )
+                    is_log_score = True
+                elif self.cliv_scoring_mode == "advantage_dual" and "phys_scores" in out:
+                    # Policy-invariant advantage-normalized dual CLIV log-utility:
+                    # anchors short-range safety on Stage-1 PhysSafetyScorerHead, adds BEV ch1 route
+                    # compliance penalty p_off, and injects HR-v2 30-step counterfactual Bellman advantage.
+                    phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
+                    q_h = out["q_h"][0].float().cpu().numpy()
+                    u_ep = out["u_epist"][0].float().cpu().numpy()
+                    beta_ep = float(getattr(self.model.cliv_scorer, "beta_epist", 0.25))
+                    net_q = q_h - beta_ep * u_ep
+                    adv_q = (net_q - float(net_q.mean())) / max(float(net_q.std()), 1.0)
+                    score = np.log(np.clip(phys_probs_np, 1e-4, 1.0)) + self.cliv_adv_weight * np.tanh(adv_q / 2.0)
+                    if "p_off" in out and self.cliv_off_weight > 0.0:
+                        p_off = out["p_off"][0].float().cpu().numpy()
+                        score = score + self.cliv_off_weight * np.log(np.clip(1.0 - p_off, 1e-4, 1.0))
+                    is_log_score = True
+                else:
+                    score = out["utility"][0].float().cpu().numpy()  # [M]
+                    is_log_score = False
+            else:
+                # Stage-1 PhysSafetyScorerHead: use exact log-utility log(NC*DAC*(5*TTC+5*EP+2*C)/12)
+                # so multiplicative safety gates preserve a strong log-barrier under route alignment.
+                phys_probs_np = out["phys_scores"][0].float().cpu().numpy()
+                score = np.log(np.clip(phys_probs_np, 1e-4, 1.0))
+                is_log_score = True
         if not (np.isfinite(props).all() and np.isfinite(score).all()):
             raise RuntimeError(f"Non-finite DinoDrift-HR output at tick {self.tick}")
         if self.route_align > 0.0:
@@ -976,6 +1052,20 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         if self.disco is not None:
             gate_stats.update(impasse_version="discorl_full_speed", modes=self.model.modes,
                               discorl_sha256=self.spec.get("discorl_sha256"))
+        if self.distilled_scorer is not None:
+            gate_stats.update(
+                distilled_scorer_ckpt=self.spec.get("distilled_scorer_ckpt"),
+                distilled_scorer_sha256=self.spec.get("distilled_scorer_sha256"),
+                independent_scoring=getattr(self.distilled_scorer, "independent_scoring", False),
+                distilled_scorer_version=getattr(self.distilled_scorer.config, "version", None),
+                learned_ep=getattr(self.distilled_scorer, "ep_head", None) is not None,
+                neutral_ep=bool(getattr(self, "distilled_scorer_neutral_ep", False)),
+            )
+            if not gate_stats["independent_scoring"]:
+                gate_stats["scorer_top1_rewrites"] = int(self.scorer_top1_rewrites)
+                gate_stats["scorer_top1_rewrite_rate"] = round(
+                    float(self.scorer_top1_rewrites) / max(int(self.replan_count), 1), 5
+                )
         if self.metrics_path is not None:
             self.metrics_path.parent.mkdir(parents=True, exist_ok=True)
             if self.disco is not None:
@@ -993,6 +1083,9 @@ class DinoDriftHRSensorAgent(AutonomousAgent):
         print(f"[DinoDriftHR] cliv_gate_stats={json.dumps(gate_stats)}", flush=True)
         if self.disco is not None:
             self.disco.reset()
+        if self._scorer_bev_hist is not None:
+            self._scorer_bev_hist.clear()
+        self.scorer_top1_rewrites = 0
         self.plan = None
         self.belief_state = None
         self.action_buf_10hz.clear()

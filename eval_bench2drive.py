@@ -91,6 +91,16 @@ def pin_checkpoint(cfg, suite, xml):
     if cfg.get('discorl_ckpt'):
         from discorl.sensor_driver import pin_actor
         pin_actor(spec, cfg.discorl_ckpt)
+    if cfg.get('distilled_scorer_ckpt'):
+        sc_path = Path(str(cfg.distilled_scorer_ckpt)).expanduser().resolve()
+        if not sc_path.is_file():
+            raise FileNotFoundError(f'distilled_scorer_ckpt not found: {sc_path}')
+        spec['distilled_scorer_ckpt'] = str(sc_path)
+        spec['distilled_scorer_sha256'] = hashlib.sha256(sc_path.read_bytes()).hexdigest()
+    if bool(cfg.get('distilled_scorer_neutral_ep', False)):
+        if not cfg.get('distilled_scorer_ckpt'):
+            raise ValueError('distilled_scorer_neutral_ep requires distilled_scorer_ckpt')
+        spec['distilled_scorer_neutral_ep'] = True
     if spec['xml_sha256'] not in VALID_XML_SHA256S or suite.carla_fps != 20:
         raise ValueError('Expected the official 220-route validation XML and 20 Hz simulation')
     out = (Path(cfg.out_dir).expanduser().resolve() if cfg.get('out_dir')

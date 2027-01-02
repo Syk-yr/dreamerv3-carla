@@ -31,6 +31,8 @@ eval_track: MAP
 eval_agent: agent/hr_bench2drive_agent.py
 student_weights: null
 discorl_ckpt: null  # Optional frozen DinoDrift-HR actor. Keeps the original 20 Hz PID.
+distilled_scorer_ckpt: null  # Optional HR-v3 distilled TemporalBEVScorer on frozen Stage-1 planner.
+distilled_scorer_neutral_ep: false  # Optional inference ablation: fix EP channel to 1.0 while keeping NC/DAC/TTC/Comfort.
 hr_ckpt_path: null
 hr_config_path: null
 use_hr_teacher: true

@@ -17,6 +17,7 @@ EGO_HL: float = 2.45
 EGO_HW: float = 0.92
 EGO_R2C: float = 1.35
 DT: float = 0.5
+EP_SHORT_METERS: float = 5.0
 DRIVE_F0: float = -10.0
 DRIVE_L0: float = -25.0
 DRIVE_RES: float = 0.5
@@ -63,6 +64,16 @@ def _on_drivable(patch: torch.Tensor, xy: torch.Tensor) -> torch.Tensor:
     return torch.where(ok, v, torch.ones_like(v))
 
 
+def trajectory_comfort(ego_c: torch.Tensor, ego_y: torch.Tensor) -> torch.Tensor:
+    """Trajectory-only comfort using the same origin and timestep as offline labels."""
+    xy = torch.cat([torch.zeros_like(ego_c[..., :1, :]), ego_c], dim=-2)
+    yaw = torch.cat([torch.zeros_like(ego_y[..., :1]), ego_y], dim=-1)
+    v = torch.diff(xy, dim=-2).norm(dim=-1) / DT
+    acc = ((v[..., 2:] - v[..., :-2]) / (2.0 * DT)).abs()
+    yr = _wrap(torch.diff(yaw, dim=-1)).abs() / DT
+    return ((acc.amax(-1) < 9.0) & (yr.amax(-1) < 1.5)).float()
+
+
 @torch.no_grad()
 def label_candidates_physical(
     pool: torch.Tensor,
@@ -72,7 +83,6 @@ def label_candidates_physical(
     drive: torch.Tensor,
 ) -> Dict[str, torch.Tensor]:
     """Compute exact physical metrics ``[B, M]`` for candidate trajectories ``pool [B, M, 8, 3]``."""
-    B, M = pool.shape[:2]
     dev = pool.device
     pool_f = pool.float()
     boxes_f = boxes.to(dev).float()
@@ -112,13 +122,9 @@ def label_candidates_physical(
     gdir = gdir / gdir.norm(dim=-1, keepdim=True).clamp_min(1e-3)
     proj = (pool_f[:, :, -1, :2] * gdir[:, None]).sum(-1).clamp_min(0.0)
     ref = (gt_f[:, -1, :2] * gdir).sum(-1)[:, None]
-    prog = torch.where(ref > 5.0, proj / ref.clamp_min(1e-3), torch.ones_like(proj)).clamp(0.0, 1.0)
+    prog = torch.where(ref > EP_SHORT_METERS, proj / ref.clamp_min(1e-3), torch.ones_like(proj)).clamp(0.0, 1.0)
 
-    seg = torch.diff(torch.cat([torch.zeros(B, M, 1, 2, device=dev), ego_c], dim=2), dim=2).norm(dim=-1)
-    v = seg / DT
-    acc = ((v[:, :, 2:] - v[:, :, :-2]) / (2.0 * DT)).abs()
-    yr = _wrap(torch.diff(torch.cat([torch.zeros(B, M, 1, device=dev), ego_y], dim=2), dim=2)).abs() / DT
-    comfort = ((acc.amax(-1) < 9.0) & (yr.amax(-1) < 1.5)).float()
+    comfort = trajectory_comfort(ego_c, ego_y)
 
     dac = _on_drivable(drive.to(dev), ego_c).mean(-1)
     phys_score = noc * dac * (5.0 * prog + 5.0 * ttc + 2.0 * comfort) / 12.0

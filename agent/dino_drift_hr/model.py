@@ -66,6 +66,7 @@ class DinoDriftHRModel(nn.Module):
         hr_teacher: Optional[HRv2WorldModelCore] = None,
         load_visual_warmstart: bool = False,
         use_hr_teacher: bool = True,
+        use_phys_scorer: bool = True,
     ):
         super().__init__()
         config.validate()
@@ -112,7 +113,7 @@ class DinoDriftHRModel(nn.Module):
             hidden_dim=config.hidden_dim,
             scene_dim=config.scene_dim,
             xy_norm_bounds=config.xy_norm_bounds,
-        )
+        ) if use_phys_scorer else None
         # Stage-1 self-supervised +2s DINOv2 future feature predictor (training-only).
         self.future_dino_head: Optional[nn.Module] = nn.Sequential(
             nn.LayerNorm(config.scene_dim + config.hidden_dim),

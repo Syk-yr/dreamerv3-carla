@@ -12,6 +12,8 @@ def load_inference_weights(model, checkpoint, *, use_ema=True):
     ema = (payload.get("ema_state_dict") or {}) if use_ema else {}
     weights.update(ema)
     training_only = ("belief_adapter.aux_bev_head.", "future_dino_head.", "hr_teacher.")
+    if model.phys_scorer is None:
+        training_only += ("phys_scorer.",)
     weights = {k: v for k, v in weights.items() if not k.startswith(training_only)}
     core = ("vision.", "planner.", "phys_scorer.")
     if model.use_hr_teacher:

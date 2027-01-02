@@ -1,0 +1,46 @@
+"""HR-v3 distilled spatio-temporal BEV scorers for frozen Stage-1 DinoDrift-HR."""
+from .geo_bev import (
+    B2D_CAMS_SPEC,
+    EXT_BEV_HW,
+    EXT_X_RANGE,
+    EXT_Y_MAX,
+    GeoBEVPillarProjector,
+    GeoSTBEVConfig,
+    GeoSTBEVHDScorer,
+    build_vis_lr_perm,
+    warp_ext_bev_to_current,
+    xy_to_ext_bev_grid,
+)
+from .model import (
+    DistilledScorerConfig,
+    TemporalBEVScorer,
+    compose_se2,
+    load_distilled_scorer,
+    poses_to_bev_grid,
+    probs_to_safe_logits,
+    relative_pose_2d,
+    warp_bev_to_current,
+    xy_to_bev_grid,
+)
+
+__all__ = [
+    "B2D_CAMS_SPEC",
+    "EXT_BEV_HW",
+    "EXT_X_RANGE",
+    "EXT_Y_MAX",
+    "DistilledScorerConfig",
+    "GeoBEVPillarProjector",
+    "GeoSTBEVConfig",
+    "GeoSTBEVHDScorer",
+    "TemporalBEVScorer",
+    "build_vis_lr_perm",
+    "compose_se2",
+    "load_distilled_scorer",
+    "poses_to_bev_grid",
+    "probs_to_safe_logits",
+    "relative_pose_2d",
+    "warp_bev_to_current",
+    "warp_ext_bev_to_current",
+    "xy_to_bev_grid",
+    "xy_to_ext_bev_grid",
+]
